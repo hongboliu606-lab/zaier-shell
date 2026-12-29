@@ -53,19 +53,19 @@ class PlayerBar(
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(0x99000000.toInt())
+        setBackgroundColor(0x66000000)
         val d = { v: Int -> Ui.dp(ctx, v) }
-        setPadding(d(6), d(2), d(6), d(2))
+        setPadding(d(6), d(0), d(6), d(0))
 
         fun btn(text: String, size: Float = 15f): TextView = TextView(ctx).apply {
             this.text = text; textSize = size; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(d(8), d(6), d(8), d(6))
+            setPadding(d(6), d(3), d(6), d(3))
         }
-        addView(btn("⏪10s", 13f).apply {
+        addView(btn("⏪10s", 12f).apply {
             setOnClickListener { seekBy(-10_000) }
         })
-        playBtn = btn("⏸", 17f).apply {
+        playBtn = btn("⏸", 15f).apply {
             setOnClickListener {
                 val p = player() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
@@ -73,10 +73,10 @@ class PlayerBar(
             }
         }
         addView(playBtn)
-        addView(btn("10s⏩", 13f).apply {
+        addView(btn("10s⏩", 12f).apply {
             setOnClickListener { seekBy(10_000) }
         })
-        curText = btn("00:00", 12f); addView(curText)
+        curText = btn("00:00", 11f); addView(curText)
         seek = SeekBar(ctx).apply {
             max = 1000
             layoutParams = LayoutParams(0, -2, 1f)
@@ -97,8 +97,8 @@ class PlayerBar(
             })
         }
         addView(seek)
-        durText = btn("00:00", 12f); addView(durText)
-        speedBtn = btn(speedLabel(), 13f).apply {
+        durText = btn("00:00", 11f); addView(durText)
+        speedBtn = btn(speedLabel(), 12f).apply {
             setOnClickListener {
                 speedIdx = (speedIdx + 1) % speeds.size
                 val s = speeds[speedIdx]
