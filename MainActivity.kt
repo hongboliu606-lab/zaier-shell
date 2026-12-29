@@ -37,6 +37,9 @@ class MainActivity : Activity() {
     private var curTid: String? = null
     private var curPage = 1
     private var searching = false
+    private var loadingPage = false // 防重复触发加载下一页
+    private var hasMore = false // 当前分类是否还有下一页
+    private var loadSeq = 0 // 丢弃过期分类请求回调
     private lateinit var rootLayout: LinearLayout
     private var setupBox: LinearLayout? = null
 
@@ -138,9 +141,16 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setMargins(0, dp(2), 0, dp(6)) }
-            setOnClickListener { if (!searching) loadCategory(curTid, curPage + 1, true) }
+            setOnClickListener { loadMore() }
         }
         root.addView(moreBtn)
+        // 上滑到底部自动加载下一页(提前一屏触发,按钮保留作兜底)
+        grid.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(v: AbsListView?, s: Int) {}
+            override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) {
+                if (total > 0 && first + visible >= total - 6) loadMore()
+            }
+        })
 
         // 底部导航:首页 / 最近 / 设置
         val bottom = LinearLayout(this).apply {
@@ -361,6 +371,8 @@ class MainActivity : Activity() {
         prefs().edit().putString("lastSiteKey", curKey).apply()
         items.clear(); adapter.notifyDataSetChanged()
         catRow.removeAllViews()
+        loadingPage = false; hasMore = false; loadSeq++
+        moreBtn.visibility = View.GONE
         status.text = "正在加载源…"
         SpiderManager.loadSpider(this, curKey, apiUrlOf(site), extOf(site)) { err ->
             if (curSite !== site) return@loadSpider
@@ -562,7 +574,7 @@ class MainActivity : Activity() {
     private fun doSearchFromBox() {
         val kw = searchEdit.text.toString().trim()
         if (kw.isEmpty() || curKey.isEmpty()) return
-        searching = true
+        searching = true; hasMore = false; loadSeq++; loadingPage = false
         status.text = "正在搜索「$kw」…"
         SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
             val list = result?.optJSONArray("list")
@@ -619,7 +631,7 @@ class MainActivity : Activity() {
             if (key != curKey) return@call
             val list = result?.optJSONArray("list")
             if (list != null && list.length() > 0) {
-                searching = false; curTid = null; curPage = 1
+                searching = false; curTid = null; curPage = 1; hasMore = false
                 showList(list, false)
                 status.text = "首页推荐"
                 moreBtn.visibility = View.GONE
@@ -631,19 +643,62 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 滑动到底/点按钮加载下一页:防重复,到底提示。 */
+    private fun loadMore() {
+        if (searching || loadingPage || !hasMore || curTid == null) return
+        loadCategory(curTid, curPage + 1, true)
+    }
+
+    private fun updateMoreBtn() {
+        when {
+            loadingPage && hasMore -> {
+                moreBtn.text = "加载中…"; moreBtn.isEnabled = false
+                moreBtn.visibility = View.VISIBLE
+            }
+            hasMore -> {
+                moreBtn.text = "加载下一页"; moreBtn.isEnabled = true
+                moreBtn.visibility = View.VISIBLE
+            }
+            items.isNotEmpty() && !searching && curTid != null -> {
+                moreBtn.text = "— 到底了 —"; moreBtn.isEnabled = false
+                moreBtn.visibility = View.VISIBLE
+            }
+            else -> moreBtn.visibility = View.GONE
+        }
+    }
+
     private fun loadCategory(tid: String?, page: Int, append: Boolean) {
-        if (tid == null) return
-        searching = false; curTid = tid; curPage = page
-        status.text = "正在加载第 $page 页…"
+        if (tid == null || (append && loadingPage)) return
+        val seq = ++loadSeq
+        searching = false; curTid = tid
+        if (!append) { hasMore = true; curPage = page }
+        loadingPage = true
+        status.text = if (append) "正在加载第 $page 页…" else "正在加载第 $page 页…"
+        updateMoreBtn()
         val key = curKey
         val args = JSONArray().put(tid).put(page.toString()).put(false).put(JSONObject())
         SpiderManager.call(key, "categoryContent", args) { result, err ->
-            if (key != curKey) return@call
+            if (seq != loadSeq || key != curKey) return@call
+            loadingPage = false
             val list = result?.optJSONArray("list")
-            if (list == null) { status.text = "列表加载失败: $err"; return@call }
+            if (list == null) {
+                status.text = "列表加载失败: $err"
+                updateMoreBtn(); return@call
+            }
+            if (list.length() == 0) {
+                hasMore = false
+                if (!append) showList(list, false)
+                status.text = if (items.isEmpty()) "这一类是空的"
+                              else "到底了 · 共 ${items.size} 条"
+                updateMoreBtn(); return@call
+            }
+            curPage = page
             showList(list, append)
-            status.text = "第 $page 页 · 共 ${items.size} 条"
-            moreBtn.visibility = if (list.length() > 0) View.VISIBLE else View.GONE
+            val pageCount = result.optInt("pagecount", 0)
+            hasMore = pageCount <= 0 || page < pageCount
+            status.text = if (hasMore) "第 $page 页 · 共 ${items.size} 条"
+                          else "到底了 · 共 ${items.size} 条"
+            updateMoreBtn()
         }
     }
 
