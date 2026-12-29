@@ -238,6 +238,8 @@ class MainActivity : Activity() {
         }
         val kw = EditText(this).apply {
             hint = "输入关键字搜索"; setSingleLine(true); textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
             background = Ui.round(Color.WHITE, 20, this@MainActivity)
             setPadding(dp(18), dp(9), dp(18), dp(9))
             minHeight = 0; minimumHeight = 0
@@ -308,6 +310,10 @@ class MainActivity : Activity() {
         })
         val edit = EditText(this).apply {
             setText(configUrl); textSize = 14f
+            hint = "输入配置源地址 (tvbox.json)"
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
+            setSingleLine(false)
             background = Ui.round(Color.WHITE, 14, this@MainActivity)
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
