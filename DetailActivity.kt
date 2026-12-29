@@ -54,6 +54,11 @@ class DetailActivity : Activity() {
     private lateinit var playerBox: FrameLayout
     private lateinit var detailRoot: LinearLayout
     private lateinit var danmakuLayer: FrameLayout
+    private lateinit var detailTopBar: LinearLayout
+    private lateinit var detailTopTitle: TextView
+    private var detailTopShown = true
+    private val detailHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val detailHideTop = Runnable { setDetailTop(false) }
     private var castingDevice: Dlna.Device? = null
     private var inPip = false
     private var pendingFullscreen = false
@@ -179,16 +184,47 @@ class DetailActivity : Activity() {
             isClickable = false
         }
         playerBox.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
-        // 右上角 ⋮ 功能菜单(与首页/全屏共用,作用于当前播放集)
-        val menuBtn = TextView(this).apply {
-            text = "⋮"; textSize = 22f; setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = Ui.round(0x66000000, 18, this@DetailActivity)
-            setPadding(d(10), d(1), d(10), d(5))
-            setOnClickListener { showDetailMenu() }
+        // 小屏顶栏:返回/剧名集数(跑马灯)/投屏/ⓘ/⋮,点小屏显隐
+        detailTopBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(d(6), d(4), d(6), d(4))
+            isClickable = true
         }
-        playerBox.addView(menuBtn, FrameLayout.LayoutParams(-2, -2,
-            Gravity.TOP or Gravity.END).apply { setMargins(0, d(8), d(10), 0) })
+        detailTopBar.addView(TextView(this).apply {
+            text = "‹返回"; textSize = 15f; setTextColor(Color.WHITE)
+            setPadding(d(6), d(4), d(6), d(4))
+            setOnClickListener { finish() }
+        })
+        detailTopTitle = TextView(this).apply {
+            text = vodName; textSize = 15f; setTextColor(Color.WHITE)
+            maxLines = 1; isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isFocusable = true; isFocusableInTouchMode = true
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(d(6), 0, d(6), 0) }
+        }
+        detailTopBar.addView(detailTopTitle)
+        fun topIcon(kind: Int, click: () -> Unit): ImageView = ImageView(this).apply {
+            setImageDrawable(PlayIcons.drawable(this@DetailActivity, kind, 22, false))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(d(7), d(6), d(7), d(6))
+            layoutParams = LinearLayout.LayoutParams(d(36), d(34))
+            setOnClickListener { click(); pokeDetailTop() }
+        }
+        detailTopBar.addView(topIcon(PlayIcons.CAST) { doCastDetail() })
+        detailTopBar.addView(topIcon(PlayIcons.INFO) { showInfoDetail() })
+        detailTopBar.addView(TextView(this).apply {
+            text = "⋮"; textSize = 18f; setTextColor(Color.WHITE)
+            setPadding(d(8), d(2), d(8), d(2))
+            setOnClickListener { showDetailMenu(); pokeDetailTop() }
+        })
+        playerBox.addView(detailTopBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        // 点小屏切换顶栏显隐
+        playerView.setOnClickListener { setDetailTop(!detailTopShown) }
+        pokeDetailTop()
         applyDetailRatio()
         root.addView(playerBox)
 
@@ -316,6 +352,7 @@ class DetailActivity : Activity() {
         if (line != curLine || epIdx != curEp) saveProgress()
         curLine = line; curEp = epIdx
         showLine(line)
+        updateDetailTopTitle()
         // 预解析命中直接播
         if (prefetchKey == "$line|$epIdx" && prefetchUrl.isNotEmpty() &&
             System.currentTimeMillis() - prefetchAt < 10 * 60 * 1000) {
@@ -494,6 +531,75 @@ class DetailActivity : Activity() {
     private fun curEpTitle(): String {
         val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
         return if (ep.isNotEmpty()) "$title $ep" else title.toString()
+    }
+
+    private fun setDetailTop(show: Boolean) {
+        detailTopShown = show
+        if (::detailTopBar.isInitialized)
+            detailTopBar.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) pokeDetailTop() else detailHandler.removeCallbacks(detailHideTop)
+    }
+    private fun pokeDetailTop() {
+        detailHandler.removeCallbacks(detailHideTop)
+        detailHandler.postDelayed(detailHideTop, 4000)
+    }
+    private fun updateDetailTopTitle() {
+        if (!::detailTopTitle.isInitialized) return
+        val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+        val name = if (::titleView.isInitialized) titleView.text.toString() else title.toString()
+        detailTopTitle.text = if (ep.isNotEmpty()) "$name · $ep" else name
+        detailTopTitle.isSelected = true
+    }
+    private fun doCastDetail() {
+        if (curUrl.isEmpty()) {
+            Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
+        }
+        if (curUrl.contains("127.0.0.1") || curUrl.contains("://localhost")) {
+            Toast.makeText(this, "当前是本地代理地址,电视够不着;可试系统投屏(镜像)",
+                Toast.LENGTH_LONG).show()
+        }
+        Dlna.showCastDialog(this, curUrl, curEpTitle(), curFormat,
+            player?.currentPosition ?: 0L, castingDevice) { dev -> castingDevice = dev }
+    }
+    private fun showInfoDetail() {
+        val hdr = try { JSONObject(curHeader) } catch (e: Exception) { JSONObject() }
+        fun h(vararg keys: String): String {
+            for (k in keys) {
+                val it = hdr.keys()
+                while (it.hasNext()) { val kk = it.next()
+                    if (kk.equals(k, true) && hdr.optString(kk).isNotEmpty())
+                        return hdr.optString(kk) }
+            }
+            return "(无)"
+        }
+        val vf = player?.videoFormat
+        val res = if (vf != null && vf.width > 0) "${vf.width} x ${vf.height}" else "(未知)"
+        val info = buildString {
+            append("剧名: ${titleView.text}")
+            val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+            if (ep.isNotEmpty()) append("\n集数: $ep")
+            append("\n分辨率: $res")
+            if (curFormat.isNotEmpty()) append("\n格式: $curFormat")
+            append("\nUser-Agent: ${h("User-Agent", "UA")}")
+            append("\nReferer: ${h("Referer", "Referrer")}")
+            append("\n播放地址: ${curUrl.ifEmpty { "(无)" }}")
+        }
+        val tv = TextView(this).apply {
+            text = info; textSize = 13f; setTextIsSelectable(true)
+            setPadding(Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 14),
+                Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 6))
+        }
+        fun copy(label: String, text: String) {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+            Toast.makeText(this, "已复制$label", Toast.LENGTH_SHORT).show()
+        }
+        AlertDialog.Builder(this).setTitle("视频数据")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("复制地址") { _, _ -> copy("播放地址", curUrl) }
+            .setNeutralButton("复制全部") { _, _ -> copy("视频数据", info) }
+            .setNegativeButton("关闭", null).show()
     }
 
     private fun showDetailMenu() {
