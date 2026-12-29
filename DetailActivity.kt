@@ -41,13 +41,44 @@ class DetailActivity : Activity() {
     private var loadingView: ProgressBar? = null
     private lateinit var playerBox: FrameLayout
     private var pendingFullscreen = false
+    private var vodId = ""
+    private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val saveRunnable = object : Runnable {
+        override fun run() {
+            saveProgress()
+            saveHandler.postDelayed(this, 5000)
+        }
+    }
+    private fun curProgressId(): String {
+        val ep = episodes.getOrNull(curLine)?.getOrNull(curEp) ?: return ""
+        if (key.isEmpty() || vodId.isEmpty()) return ""
+        return Store.progressId(key, vodId, ep.second)
+    }
+    private fun saveProgress() {
+        val p = player ?: return
+        val id = curProgressId(); if (id.isEmpty()) return
+        try { Store.saveProgress(this, id, p.currentPosition, p.duration) } catch (e: Exception) { }
+    }
+    private fun onEnded() {
+        val id = curProgressId()
+        if (id.isNotEmpty()) Store.clearProgress(this, id)
+        val autoNext = getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_next", true)
+        val eps = episodes.getOrNull(curLine) ?: emptyList()
+        if (autoNext && curEp + 1 < eps.size) {
+            status.text = "自动播放下一集…"
+            playEp(curLine, curEp + 1)
+        } else {
+            status.text = "已经是最后一集,播放完毕"
+            Toast.makeText(this, "已经是最后一集,播放完毕", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
         speed = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("default_speed", 1f)
         key = intent.getStringExtra("key") ?: ""
-        val vodId = intent.getStringExtra("vodId") ?: ""
+        vodId = intent.getStringExtra("vodId") ?: ""
         val vodName = intent.getStringExtra("vodName") ?: "详情"
         val siteName = intent.getStringExtra("siteName") ?: ""
         title = vodName
@@ -247,6 +278,7 @@ class DetailActivity : Activity() {
 
     private fun playEp(line: Int, epIdx: Int) {
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
+        if (line != curLine || epIdx != curEp) saveProgress()
         curLine = line; curEp = epIdx
         showLine(line)
         status.text = "正在解析 ${ep.first} …"
@@ -275,12 +307,15 @@ class DetailActivity : Activity() {
                 intent.getStringExtra("siteName") ?: "",
                 intent.getStringExtra("apiUrl") ?: "",
                 intent.getStringExtra("ext") ?: ""))
-            startInline(url, curHeader)
+            val resumePos = if (pendingPos > 0) pendingPos
+                else Store.loadProgress(this, curProgressId())
+            pendingPos = 0L
+            startInline(url, curHeader, resumePos)
             if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
         }
     }
 
-    private fun startInline(url: String, headerJson: String) {
+    private fun startInline(url: String, headerJson: String, pos: Long = 0L) {
         val headers = mutableMapOf<String, String>()
         try {
             val obj = JSONObject(headerJson)
@@ -291,36 +326,31 @@ class DetailActivity : Activity() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
-        if (player == null) {
-            player = ExoPlayer.Builder(this)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
-                .also { exo ->
-                    playerView.player = exo
-                    exo.addListener(object : Player.Listener {
-                        override fun onPlayerError(error: PlaybackException) {
-                            loadingView?.visibility = View.GONE
-                            status.text = "播放失败: ${error.message}"
-                        }
-                        override fun onPlaybackStateChanged(state: Int) {
-                            loadingView?.visibility =
-                                if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                            if (state == Player.STATE_BUFFERING)
-                                status.text = "缓冲中… ${exo.bufferedPercentage}%"
-                        }
-                    })
-                }
-        } else {
-            // 换集时重建数据源工厂以带上新 header
-            player?.release()
-            player = ExoPlayer.Builder(this)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
-                .also { playerView.player = it }
-        }
+        // 每集重建播放器以带上新 header 并挂监听(播完自动下一集靠它)
+        player?.release()
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
+            .also { exo ->
+                playerView.player = exo
+                exo.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        loadingView?.visibility = View.GONE
+                        status.text = "播放失败: ${error.message}"
+                    }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        loadingView?.visibility =
+                            if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                        if (state == Player.STATE_BUFFERING)
+                            status.text = "缓冲中… ${exo.bufferedPercentage}%"
+                        if (state == Player.STATE_ENDED) onEnded()
+                    }
+                })
+            }
         loadingView?.visibility = View.VISIBLE
         player?.apply {
             setPlaybackSpeed(speed)
             setMediaItem(Ui.mediaItem(url, curFormat))
-            if (pendingPos > 0) { seekTo(pendingPos); pendingPos = 0L }
+            if (pos > 0) seekTo(pos)
             prepare(); play()
         }
     }
@@ -330,6 +360,7 @@ class DetailActivity : Activity() {
             Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show()
             return
         }
+        saveProgress()
         wasPlaying = player?.isPlaying == true
         val pos = player?.currentPosition ?: 0L
         player?.pause()
@@ -352,6 +383,7 @@ class DetailActivity : Activity() {
             putExtra("flag", this@DetailActivity.flags.getOrNull(curLine) ?: "")
             putExtra("episodes", epsJson.toString())
             putExtra("epIndex", curEp)
+            putExtra("vodId", vodId)
         }, 1)
     }
 
@@ -375,15 +407,21 @@ class DetailActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (wasPlaying) player?.play()
+        saveHandler.removeCallbacks(saveRunnable)
+        saveHandler.postDelayed(saveRunnable, 5000)
     }
 
     override fun onStop() {
         super.onStop()
+        saveProgress()
+        saveHandler.removeCallbacks(saveRunnable)
         wasPlaying = player?.isPlaying == true
         player?.pause()
     }
 
     override fun onDestroy() {
+        saveProgress()
+        saveHandler.removeCallbacks(saveRunnable)
         player?.release(); player = null
         super.onDestroy()
     }
