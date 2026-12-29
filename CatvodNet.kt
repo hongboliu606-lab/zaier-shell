@@ -1,0 +1,416 @@
+package com.github.catvod.net
+
+import com.github.catvod.crawler.Spider
+import com.github.catvod.crawler.SpiderDebug
+import okhttp3.Call
+import okhttp3.Dns
+import okhttp3.FormBody
+import okhttp3.Headers
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * CatVod 壳子兼容网络层:guard 解密载荷/普通 jar 源调
+ * com.github.catvod.net.OkHttp / OkHttpUtil / OkResult / OkRequest,
+ * 壳子不提供就 NoClassDefFoundError 被 guard 吞成空返回。
+ * 签名合并 FongMi CatVodSpider 新旧两代(新:post 返回 String、postJson 返回
+ * OkResult、string 带 respHeader/tag;旧:boolean proxy 变体、getLocation)。
+ * parent-first 下壳子这份会影子掉 jar 自带同名类,所以必须真能发请求。
+ */
+class OkResult(
+    @JvmField val code: Int,
+    @JvmField val body: String,
+    @JvmField val headers: Map<String, List<String>>
+) {
+    fun getCode(): Int = code
+    fun getBody(): String = body
+    fun getHeaders(): Map<String, List<String>> = headers
+    fun isSuccessful(): Boolean = code in 200..299
+    override fun toString(): String = body
+}
+
+class OkRequest(
+    private val method: String,
+    private val url: String,
+    private val params: Map<String, String>?,
+    private val header: Map<String, String>?,
+    private val respHeader: MutableMap<String, List<String>>? = null
+) {
+    private var jsonBody: String? = null
+    private var tag: String? = null
+
+    constructor(method: String, url: String, json: String?,
+                header: Map<String, String>?) : this(method, url, null, header, null) {
+        jsonBody = json
+    }
+
+    fun tag(tag: String?): OkRequest {
+        this.tag = tag
+        return this
+    }
+
+    fun execute(client: OkHttpClient): OkResult {
+        return try {
+            val builder = Request.Builder()
+            var target = url
+            val body: RequestBody? = when {
+                method.equals("POST", true) && jsonBody != null ->
+                    RequestBody.create(MediaType.parse("application/json; charset=utf-8"), jsonBody)
+                method.equals("POST", true) -> {
+                    val form = FormBody.Builder()
+                    params?.forEach { (k, v) -> form.add(k, v) }
+                    form.build()
+                }
+                else -> {
+                    if (!params.isNullOrEmpty()) {
+                        val qs = params.entries.joinToString("&") {
+                            URLEncoder.encode(it.key, "UTF-8") + "=" +
+                                URLEncoder.encode(it.value, "UTF-8")
+                        }
+                        target += (if (target.contains("?")) "&" else "?") + qs
+                    }
+                    null
+                }
+            }
+            builder.url(target)
+            if (!header.isNullOrEmpty()) builder.headers(Headers.of(header))
+            if (tag != null) builder.tag(tag)
+            if (method.equals("POST", true)) builder.post(body ?: FormBody.Builder().build())
+            else builder.get()
+            client.newCall(builder.build()).execute().use { resp ->
+                val map = resp.headers().toMultimap()
+                respHeader?.putAll(map)
+                OkResult(resp.code(), resp.body()?.string() ?: "", map)
+            }
+        } catch (e: Throwable) {
+            SpiderDebug.log(e)
+            OkResult(0, "", emptyMap())
+        }
+    }
+}
+
+/** FongMi SSLCompat:源站证书五花八门,壳子放行(与 FongMi 行为一致)。 */
+class SSLCompat : SSLSocketFactory() {
+    private val factory: SSLSocketFactory by lazy {
+        val ctx = SSLContext.getInstance("TLS")
+        ctx.init(null, arrayOf<TrustManager>(TM), SecureRandom())
+        ctx.socketFactory
+    }
+
+    override fun getDefaultCipherSuites(): Array<String> = factory.defaultCipherSuites
+    override fun getSupportedCipherSuites(): Array<String> = factory.supportedCipherSuites
+    override fun createSocket(s: java.net.Socket?, host: String?, port: Int, autoClose: Boolean) =
+        factory.createSocket(s, host, port, autoClose)
+    override fun createSocket(host: String?, port: Int) = factory.createSocket(host, port)
+    override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int) =
+        factory.createSocket(host, port, localHost, localPort)
+    override fun createSocket(address: java.net.InetAddress?, port: Int) =
+        factory.createSocket(address, port)
+    override fun createSocket(address: java.net.InetAddress?, port: Int,
+                              localAddress: java.net.InetAddress?, localPort: Int) =
+        factory.createSocket(address, port, localAddress, localPort)
+
+    companion object {
+        @JvmField
+        val TM: X509TrustManager = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+
+        @JvmField
+        val VERIFIER: HostnameVerifier = HostnameVerifier { _, _ -> true }
+    }
+}
+
+class OkHttp {
+    companion object {
+        const val POST = "POST"
+        const val GET = "GET"
+
+        private val instance: OkHttp by lazy { OkHttp() }
+
+        @JvmStatic
+        fun get(): OkHttp = instance
+
+        @JvmStatic
+        fun dns(): Dns = Spider.safeDns()
+
+        @JvmStatic
+        fun safeDns(): Dns = Spider.safeDns()
+
+        private val sharedClient: OkHttpClient by lazy { getBuilder().build() }
+        private val noRedirectClient: OkHttpClient by lazy {
+            sharedClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        }
+
+        @JvmStatic
+        fun getBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
+            .dns(safeDns())
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .hostnameVerifier(SSLCompat.VERIFIER)
+            .sslSocketFactory(SSLCompat(), SSLCompat.TM)
+
+        @JvmStatic
+        fun client(): OkHttpClient = sharedClient
+
+        @JvmStatic
+        fun proxy(): OkHttpClient = sharedClient
+
+        @JvmStatic
+        fun client(proxy: Boolean): OkHttpClient = sharedClient
+
+        @JvmStatic
+        fun noRedirect(proxy: Boolean): OkHttpClient = noRedirectClient
+
+        @JvmStatic
+        @Throws(IOException::class)
+        fun newCall(url: String): Response =
+            client().newCall(Request.Builder().url(url).build()).execute()
+
+        @JvmStatic
+        @Throws(IOException::class)
+        fun newCall(url: String, header: Map<String, String>?): Response {
+            val b = Request.Builder().url(url)
+            if (!header.isNullOrEmpty()) b.headers(Headers.of(header))
+            return client().newCall(b.build()).execute()
+        }
+
+        @JvmStatic
+        @Throws(IOException::class)
+        fun newCall(url: String, tag: String): Response =
+            client().newCall(Request.Builder().url(url).tag(tag).build()).execute()
+
+        @JvmStatic
+        fun cancel(tag: Any?) {
+            if (tag == null) return
+            for (call: Call in client().dispatcher().queuedCalls())
+                if (tag == call.request().tag()) call.cancel()
+            for (call: Call in client().dispatcher().runningCalls())
+                if (tag == call.request().tag()) call.cancel()
+        }
+
+        @JvmStatic
+        fun string(url: String): String = string(url, null, null)
+
+        @JvmStatic
+        fun string(proxy: Boolean, url: String): String = string(url, null, null)
+
+        @JvmStatic
+        fun string(url: String, header: Map<String, String>?): String =
+            string(url, header, null)
+
+        @JvmStatic
+        fun string(proxy: Boolean, url: String, header: Map<String, String>?): String =
+            string(url, header, null)
+
+        @JvmStatic
+        fun string(url: String, header: Map<String, String>?,
+                   respHeader: MutableMap<String, List<String>>?): String =
+            OkRequest(GET, url, null, header, respHeader).execute(client()).body
+
+        @JvmStatic
+        fun string(url: String, params: Map<String, String>?,
+                   header: Map<String, String>?): String =
+            OkRequest(GET, url, params, header).execute(client()).body
+
+        @JvmStatic
+        fun string(proxy: Boolean, url: String, params: Map<String, String>?,
+                   header: Map<String, String>?): String =
+            OkRequest(GET, url, params, header).execute(client()).body
+
+        @JvmStatic
+        fun string(url: String, params: Map<String, String>?,
+                   header: Map<String, String>?,
+                   respHeader: MutableMap<String, List<String>>?): String =
+            OkRequest(GET, url, params, header, respHeader).execute(client()).body
+
+        @JvmStatic
+        fun string(url: String, tag: String?, header: Map<String, String>?): String =
+            OkRequest(GET, url, null, header).tag(tag).execute(client()).body
+
+        @JvmStatic
+        fun string(url: String, tag: String?, params: Map<String, String>?,
+                   header: Map<String, String>?,
+                   respHeader: MutableMap<String, List<String>>?): String =
+            OkRequest(GET, url, params, header, respHeader).tag(tag).execute(client()).body
+
+        @JvmStatic
+        fun string(client: OkHttpClient, url: String, params: Map<String, String>?,
+                   header: Map<String, String>?): String =
+            OkRequest(GET, url, params, header).execute(client).body
+
+        @JvmStatic
+        fun string(client: OkHttpClient, method: String, url: String, tag: String?,
+                   params: Map<String, String>?, header: Map<String, String>?,
+                   respHeader: MutableMap<String, List<String>>?): String =
+            OkRequest(method, url, params, header, respHeader).tag(tag).execute(client).body
+
+        @JvmStatic
+        fun stringNoRedirect(url: String, header: Map<String, String>?,
+                             respHeader: MutableMap<String, List<String>>?) {
+            OkRequest(GET, url, null, header, respHeader).execute(noRedirectClient)
+        }
+
+        @JvmStatic
+        fun get(url: String, params: Map<String, String>?,
+                header: Map<String, String>?): String = string(url, params, header)
+
+        @JvmStatic
+        fun post(url: String, params: Map<String, String>?): String =
+            post(url, params, null)
+
+        @JvmStatic
+        fun post(proxy: Boolean, url: String, params: Map<String, String>?): String =
+            post(url, params, null)
+
+        @JvmStatic
+        fun post(url: String, params: Map<String, String>?,
+                 header: Map<String, String>?): String =
+            OkRequest(POST, url, params, header).execute(client()).body
+
+        @JvmStatic
+        fun post(url: String, params: Map<String, String>?,
+                 header: Map<String, String>?,
+                 respHeader: MutableMap<String, List<String>>?): String =
+            OkRequest(POST, url, params, header, respHeader).execute(client()).body
+
+        @JvmStatic
+        fun post(url: String, json: String): String =
+            OkRequest(POST, url, json, null).execute(client()).body
+
+        @JvmStatic
+        fun post(proxy: Boolean, url: String, json: String): String = post(url, json)
+
+        @JvmStatic
+        fun postJson(url: String, json: String): OkResult = postJson(url, json, null)
+
+        @JvmStatic
+        fun postJson(url: String, json: String, header: Map<String, String>?): OkResult =
+            OkRequest(POST, url, json, header).execute(client())
+
+        @JvmStatic
+        @Throws(IOException::class)
+        fun getLocation(url: String, header: Map<String, String>?): String? {
+            val b = Request.Builder().url(url)
+            if (!header.isNullOrEmpty()) b.headers(Headers.of(header))
+            return noRedirectClient.newCall(b.build()).execute().use {
+                getLocation(it.headers().toMultimap())
+            }
+        }
+
+        @JvmStatic
+        fun getLocation(headers: Map<String, List<String>>?): String? =
+            headers?.get("location")?.firstOrNull() ?: headers?.get("Location")?.firstOrNull()
+
+        @JvmStatic
+        fun getRedirectLocation(headers: Map<String, List<String>>?): String? =
+            getLocation(headers)
+    }
+
+    fun resetProxy() {}
+}
+
+/** 旧代 CatVodSpider 的 OkHttpUtil:签名与 OkHttp 基本一致,post/postJson 返回 String。 */
+class OkHttpUtil {
+    companion object {
+        @JvmStatic
+        fun string(url: String): String = OkHttp.string(url)
+
+        @JvmStatic
+        fun string(url: String, header: Map<String, String>?): String =
+            OkHttp.string(url, header)
+
+        @JvmStatic
+        fun string(url: String, header: Map<String, String>?,
+                   respHeader: MutableMap<String, List<String>>?): String =
+            OkHttp.string(url, header, respHeader)
+
+        @JvmStatic
+        fun string(url: String, params: Map<String, String>?,
+                   header: Map<String, String>?): String =
+            OkHttp.string(url, params, header)
+
+        @JvmStatic
+        fun post(url: String, params: Map<String, String>?): String =
+            OkHttp.post(url, params)
+
+        @JvmStatic
+        fun post(url: String, params: Map<String, String>?,
+                 header: Map<String, String>?): String =
+            OkHttp.post(url, params, header)
+
+        @JvmStatic
+        fun postJson(url: String, json: String): String =
+            OkHttp.postJson(url, json).body
+
+        @JvmStatic
+        fun postJson(url: String, json: String, header: Map<String, String>?): String =
+            OkHttp.postJson(url, json, header).body
+
+        @JvmStatic
+        fun client(): OkHttpClient = OkHttp.client()
+    }
+}
+
+/** Cronet 变体:壳子没有 Cronet 引擎,委托 OkHttp 实现同签名。 */
+class Cronet {
+    companion object {
+        @JvmStatic
+        fun get(): Cronet = Cronet()
+
+        @JvmStatic
+        fun client(): OkHttpClient = OkHttp.client()
+
+        @JvmStatic
+        fun proxy(): OkHttpClient = OkHttp.client()
+
+        @JvmStatic
+        fun client(proxy: Boolean): OkHttpClient = OkHttp.client()
+
+        @JvmStatic
+        fun string(url: String): String = OkHttp.string(url)
+
+        @JvmStatic
+        fun string(proxy: Boolean, url: String): String = OkHttp.string(url)
+
+        @JvmStatic
+        fun string(url: String, header: Map<String, String>?): String =
+            OkHttp.string(url, header)
+
+        @JvmStatic
+        fun string(proxy: Boolean, url: String, header: Map<String, String>?): String =
+            OkHttp.string(url, header)
+
+        @JvmStatic
+        fun string(url: String, params: Map<String, String>?,
+                   header: Map<String, String>?): String =
+            OkHttp.string(url, params, header)
+
+        @JvmStatic
+        fun post(url: String, params: Map<String, String>?): String =
+            OkHttp.post(url, params)
+
+        @JvmStatic
+        fun postJson(url: String, json: String, header: Map<String, String>?): OkResult =
+            OkHttp.postJson(url, json, header)
+
+        @JvmStatic
+        fun cancel(tag: Any?) = OkHttp.cancel(tag)
+    }
+}
