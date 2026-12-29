@@ -83,10 +83,19 @@ open class Spider {
         var appContext: Context? = null
 
         private val sharedClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
+            // 与 net.OkHttp 同待遇:放行证书/主机名、跟重定向、缺 UA 补 Chrome UA。
+            // guard 载荷拿 Spider.client() 直连上游时,旧版默认校验+okhttp UA
+            // 常被源站拒(upstream unavailable)。
+            com.github.catvod.net.OkHttp.getBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    if (req.header("User-Agent").isNullOrBlank())
+                        chain.proceed(req.newBuilder()
+                            .header("User-Agent", com.github.catvod.net.DEFAULT_UA)
+                            .build())
+                    else chain.proceed(req)
+                }
                 .build()
         }
 
