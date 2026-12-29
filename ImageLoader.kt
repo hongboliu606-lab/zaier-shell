@@ -20,6 +20,12 @@ object ImageLoader {
     private val pool = Executors.newFixedThreadPool(6)
     private val main = Handler(Looper.getMainLooper())
 
+    /** 内存海报缓存占用(字节)。 */
+    fun memoryCacheBytes(): Long = cache.size().toLong()
+
+    /** 清空内存海报缓存(设置页清除缓存用)。 */
+    fun clearMemoryCache() { cache.evictAll() }
+
     fun load(iv: ImageView, url: String?) {
         iv.setImageBitmap(null)
         iv.setBackgroundColor(Color.TRANSPARENT)
