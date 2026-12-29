@@ -62,7 +62,7 @@ object JsSpider {
         fun req(url: String, optionsJson: String): String {
             return try {
                 val opt = if (optionsJson.isBlank()) JSONObject() else JSONObject(optionsJson)
-                val conn = URL(url).openConnection() as HttpURLConnection
+                val conn = ShellProxy.openConnection(url)
                 conn.connectTimeout = opt.optInt("timeout", 15000).coerceIn(1000, 60000)
                 conn.readTimeout = conn.connectTimeout
                 conn.instanceFollowRedirects = opt.optBoolean("redirect", true)
