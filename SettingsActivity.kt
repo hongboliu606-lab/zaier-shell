@@ -1189,44 +1189,59 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- 插件统计 ----------
+    /** 插件行(参考图模块管理样式):图标+名称+右侧对勾/状态,小字藏详情里点开看。 */
     private fun pluginRow(card: LinearLayout, title: String, sub: String,
                           detail: String): TextView {
+        val icon = title.substringBefore(" ", "🧩")
+        val name = title.substringAfter(" ", title)
+        val installed = !sub.contains("未接入")
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(2))
+            setPadding(dp(4), dp(13), dp(4), dp(13))
         }
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        texts.addView(TextView(this).apply {
-            text = title; textSize = 16f
-            setTextColor(Color.parseColor("#222222"))
-            setTypeface(typeface, Typeface.BOLD)
+        head.addView(TextView(this).apply {
+            text = icon; textSize = 21f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(40), -2)
         })
-        val subTv = TextView(this).apply {
-            text = sub; textSize = 13f
-            setTextColor(Color.parseColor("#666666"))
-            setPadding(0, dp(2), 0, 0)
-        }
-        texts.addView(subTv)
-        head.addView(texts)
+        head.addView(TextView(this).apply {
+            text = name; textSize = 16f
+            setTextColor(Color.parseColor("#222222"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        head.addView(TextView(this).apply {
+            text = if (installed) "✓" else "✕"
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (installed) "#2E8B74" else "#BBBBBB"))
+            setPadding(dp(8), 0, dp(2), 0)
+        })
         val arrow = TextView(this).apply {
-            text = "›"; textSize = 22f
+            text = "›"; textSize = 20f
             setTextColor(Color.parseColor("#999999"))
-            setPadding(dp(10), 0, dp(2), 0)
+            setPadding(dp(6), 0, dp(2), 0)
         }
         head.addView(arrow)
         card.addView(head)
-        val detailTv = TextView(this).apply {
-            text = detail; textSize = 13f
-            setTextColor(Color.parseColor("#555555"))
-            setPadding(dp(4), dp(4), dp(4), dp(8))
+        // 小字(状态+详情)默认隐藏,点行展开
+        val detailBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(44), 0, dp(8), dp(10))
             visibility = View.GONE
         }
-        card.addView(detailTv)
-        head.setOnClickListener { toggleFold(detailTv, arrow) }
+        val subTv = TextView(this).apply {
+            text = sub; textSize = 13f
+            setTextColor(Color.parseColor("#2E8B74"))
+        }
+        detailBox.addView(subTv)
+        detailBox.addView(TextView(this).apply {
+            text = detail; textSize = 13f
+            setTextColor(Color.parseColor("#555555"))
+            setPadding(0, dp(4), 0, 0)
+        })
+        card.addView(detailBox)
+        head.setOnClickListener { toggleFold(detailBox, arrow) }
         return subTv
     }
 
