@@ -159,11 +159,18 @@ object JsSpider {
             try {
                 val dir = File(ctx.filesDir, "spiders").apply { mkdirs() }
                 val file = File(dir, key.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".js")
-                try {
+                if (file.exists() && file.length() > 0) {
+                    // 缓存优先秒开,后台刷新下次用新版
+                    Thread {
+                        try {
+                            val bytes = SpiderManager.httpGetBytes(apiUrl, 20000)
+                            if (bytes.isNotEmpty() &&
+                                !bytes.contentEquals(file.readBytes())) file.writeBytes(bytes)
+                        } catch (e: Exception) { }
+                    }.start()
+                } else {
                     val bytes = SpiderManager.httpGetBytes(apiUrl, 20000)
                     if (bytes.isNotEmpty()) file.writeBytes(bytes)
-                } catch (e: Exception) {
-                    if (!file.exists()) throw e
                 }
                 code = file.readText(Charsets.UTF_8)
                 // hawk/Hamo 的 .hjs 是 AES-256-GCM 加密信封 {ver,alg,iv,cipher},
