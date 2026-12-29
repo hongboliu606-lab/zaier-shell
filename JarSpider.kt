@@ -22,7 +22,8 @@ object JarSpider {
                          val headers: Map<String, String> = emptyMap())
 
     private class Entry(val obj: Any, val cls: Class<*>, val loader: DexClassLoader,
-                        val jarFile: File, val extend: String, val ctx: Context)
+                        val jarFile: File, val extend: String, val ctx: Context,
+                        val apiUrl: String = "")
     private val entries = ConcurrentHashMap<String, Entry>()
     /** 最近加载/调用的 jar 站 key:Proxy.getUrl() 和无 siteKey 的代理地址靠它路由。 */
     @Volatile private var curKey: String = ""
@@ -81,6 +82,8 @@ object JarSpider {
         // guard 类构造器里就调 Init.getSpider()(饭太硬 BaseSpiderGuard/嗷呜同理),
         // 必须先 Init.init(application) 把 context/loader/native so 装好,
         // 否则构造器 NPE(message 为 null)。FongMi 也是加载 jar 后先 Init。
+        ensureTvDatabase(ctx)
+        val logMark = com.github.catvod.crawler.SpiderDebug.mark()
         initJar(ctx, jarFile, loader)
         // 候选类名:原名及 Guard/Amns 后缀变体(配置 csp_Xxx 与 jar 内类名常差后缀)
         val simpleCandidates = linkedSetOf(
@@ -113,7 +116,19 @@ object JarSpider {
         val clazz = cls!!
         val app = ctx.applicationContext ?: ctx
         com.github.catvod.crawler.Spider.appContext = app
-        val obj = instantiate(ctx, clazz, clsName, extend, jarFile)
+        var obj = instantiate(ctx, clazz, clsName, extend, jarFile)
+        if (delegateNull(obj)) {
+            // 委托为 null:Init loader 没装好(嗷呜要联网下 woshinidie.jar 解密,
+            // 首次失败 loader 为 null,getSpider 返回 null)。强制重跑 Init.init
+            // (清成功缓存)后再实例化一次;还空就明确报错带日志,别留到调用时 NPE。
+            initErrors.remove(jarFile.absolutePath)
+            initJar(ctx, jarFile, loader)
+            obj = instantiate(ctx, clazz, clsName, extend, jarFile)
+            if (delegateNull(obj)) throw Exception(
+                "jar 源委托为空(Init.getSpider 返回 null,loader 未装好," +
+                    "常见 guard 载荷下载/解密失败,检查网络后重试)" +
+                    initErrorSuffix(jarFile) + guardLogs(logMark))
+        }
         // 有些 jar 的 init 里直接用基类 context 字段/Init.context() 取
         // getSharedPreferences,字段为 null 就 NPE(Appgz.init)。init 前先注入。
         injectContext(obj, app)
@@ -140,8 +155,17 @@ object JarSpider {
         )
         var initErr: Throwable? = null
         var initDone = false
+        // guard 的 init(Context,String) 委托为 null 会 NPE,旧逻辑再试基类桩
+        // init(Context) 成功就把失败掩盖了,调用时才 NPE。有非基类 init 时
+        // 只试非基类的,失败就如实报错。
+        val hasOwnInit = initCandidates.any {
+            val m = findMethod(obj.javaClass, "init", it)
+            m != null && m.declaringClass.name != "com.github.catvod.crawler.Spider"
+        }
         for (params in initCandidates) {
             val m = findMethod(obj.javaClass, "init", params) ?: continue
+            if (hasOwnInit &&
+                m.declaringClass.name == "com.github.catvod.crawler.Spider") continue
             try {
                 m.isAccessible = true
                 m.invoke(obj, *params)
@@ -153,10 +177,57 @@ object JarSpider {
             }
         }
         if (!initDone && initErr != null) throw Exception(
-            "init 调用失败: ${describe(initErr)}" + initErrorSuffix(jarFile))
+            "init 调用失败: ${describe(initErr)}" + initErrorSuffix(jarFile) +
+                guardLogs(logMark))
         injectContext(obj, app)
-        entries[key] = Entry(obj, clazz, loader, jarFile, extend, app)
+        entries[key] = Entry(obj, clazz, loader, jarFile, extend, app, apiUrl)
         curKey = key
+    }
+
+    /**
+     * guard 解密载荷按 FongMi 习惯直接开 databases/tv(SQLiteCantOpen:
+     * 壳子从没用过 SQLite,databases 目录不存在)。加载 jar 前预建目录+空库,
+     * 表按 FongMi AppDatabase 常见结构建(keep/history/site/live/config/track),
+     * 已存在则不动数据。
+     */
+    fun ensureTvDatabase(ctx: Context) {
+        try {
+            val dir = File(ctx.dataDir, "databases").apply { mkdirs() }
+            val dbFile = File(dir, "tv")
+            val db = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+            db.use {
+                it.execSQL("CREATE TABLE IF NOT EXISTS `Keep` (`key` TEXT NOT NULL, `siteKey` TEXT, `vodId` TEXT, `vodName` TEXT, `vodPic` TEXT, `createTime` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`key`))")
+                it.execSQL("CREATE TABLE IF NOT EXISTS `History` (`key` TEXT NOT NULL, `siteKey` TEXT, `vodId` TEXT, `vodName` TEXT, `vodPic` TEXT, `vodFlag` TEXT, `vodRemarks` TEXT, `episodeUrl` TEXT, `position` INTEGER NOT NULL DEFAULT 0, `duration` INTEGER NOT NULL DEFAULT 0, `createTime` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`key`))")
+                it.execSQL("CREATE TABLE IF NOT EXISTS `Site` (`key` TEXT NOT NULL, `name` TEXT, `api` TEXT, `ext` TEXT, PRIMARY KEY(`key`))")
+                it.execSQL("CREATE TABLE IF NOT EXISTS `Live` (`name` TEXT NOT NULL, `url` TEXT, PRIMARY KEY(`name`))")
+                it.execSQL("CREATE TABLE IF NOT EXISTS `Config` (`id` INTEGER NOT NULL, `name` TEXT, `url` TEXT, `json` TEXT, `type` INTEGER NOT NULL DEFAULT 0, `time` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))")
+                it.execSQL("CREATE TABLE IF NOT EXISTS `Track` (`key` TEXT NOT NULL, `type` INTEGER NOT NULL DEFAULT 0, `name` TEXT, `value` TEXT, PRIMARY KEY(`key`))")
+                it.execSQL("CREATE TABLE IF NOT EXISTS `Device` (`uuid` TEXT NOT NULL, PRIMARY KEY(`uuid`))")
+            }
+        } catch (e: Throwable) { /* 预建失败不挡加载,guard 自己会报 */ }
+    }
+
+    /** guard 委托字段(Spider 类型)为 null:Init.getSpider 没拿到真实源(嗷呜 AowuShinidie)。 */
+    private fun delegateNull(obj: Any): Boolean {
+        var c: Class<*>? = obj.javaClass
+        while (c != null && c != Any::class.java) {
+            for (f in c.declaredFields) {
+                try {
+                    if (java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                    if (f.type.name != "com.github.catvod.crawler.Spider") continue
+                    f.isAccessible = true
+                    if (f.get(obj) == null) return true
+                } catch (e: Throwable) { }
+            }
+            c = c.superclass
+        }
+        return false
+    }
+
+    private fun guardLogs(mark: Long): String {
+        val logs = com.github.catvod.crawler.SpiderDebug.since(mark)
+            .ifEmpty { com.github.catvod.crawler.SpiderDebug.recent(5) }
+        return if (logs.isEmpty()) " [guard 无日志]" else " [guard日志: $logs]"
     }
 
     private fun initErrorSuffix(jarFile: File): String {
@@ -229,7 +300,15 @@ object JarSpider {
                 m.invoke(inst, app)
             }
             ensureInitContext(initCls, app)
-            initErrors[path] = ""
+            // Init.init 没抛错不等于装好:嗷呜载荷下载失败时 loader 为 null,
+            // getSpider 返回 null 委托。查 loader(),为空记失败,下次加载重试。
+            val loaderNull = try {
+                val lm = initCls.declaredMethods.firstOrNull {
+                    it.name == "loader" && it.parameterCount == 0 }
+                lm?.apply { isAccessible = true }?.invoke(null) == null && lm != null
+            } catch (e: Throwable) { false }
+            initErrors[path] = if (loaderNull)
+                "Init.loader 为 null(guard 载荷下载/解密未完成)" else ""
         } catch (e: Throwable) {
             val t = (e as? InvocationTargetException)?.targetException ?: e
             initErrors[path] = describe(t)
@@ -395,7 +474,12 @@ object JarSpider {
 
     /** 同步调用,返回 JSONObject(与 py 路径同形状)。 */
     fun call(key: String, method: String, args: JSONArray): JSONObject {
-        val e = entries[key] ?: throw Exception("jar 源未加载: $key")
+        var e = entries[key] ?: throw Exception("jar 源未加载: $key")
+        if (delegateNull(e.obj) && e.apiUrl.isNotEmpty()) {
+            // 旧条目委托为空(loader 当时没装好):重新加载一次再调用
+            load(e.ctx, key, e.apiUrl, e.extend)
+            e = entries[key] ?: throw Exception("jar 源未加载: $key")
+        }
         curKey = key
         val logMark = com.github.catvod.crawler.SpiderDebug.mark()
         val ret: Any? = when (method) {
