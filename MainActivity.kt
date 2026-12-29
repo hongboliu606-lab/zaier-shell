@@ -159,6 +159,7 @@ class MainActivity : Activity() {
         bottom.addView(navBtn("▶", false) { Store.showList(this, "最近观看", "recents") })
         bottom.addView(navBtn("⚙", false) { showSettings() })
         root.addView(bottom)
+        Ui.applyBarInsets(root)
         setContentView(root)
 
         grid.setOnItemClickListener { _, _, pos, _ ->
