@@ -57,7 +57,7 @@ object ImageLoader {
     }
 
     private fun fetch(u: String): ByteArray {
-        val conn = URL(u).openConnection() as HttpURLConnection
+        val conn = ShellProxy.openConnection(u)
         conn.connectTimeout = 12000
         conn.readTimeout = 15000
         conn.instanceFollowRedirects = true
