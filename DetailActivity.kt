@@ -44,6 +44,7 @@ class DetailActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        speed = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("default_speed", 1f)
         key = intent.getStringExtra("key") ?: ""
         val vodId = intent.getStringExtra("vodId") ?: ""
         val vodName = intent.getStringExtra("vodName") ?: "详情"
@@ -123,7 +124,7 @@ class DetailActivity : Activity() {
                 else -> false
             }
         }
-        playerBox.addView(PlayerBar(this, { player }, 1f) { speed = it },
+        playerBox.addView(PlayerBar(this, { player }, speed) { speed = it },
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         root.addView(playerBox)
 
