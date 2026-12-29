@@ -351,7 +351,7 @@ object JarSpider {
             tmp.renameTo(file)
             file.setReadOnly() // Android 14+ 动态加载 dex 要求只读
         } catch (e: Exception) {
-            if (!file.exists()) throw Exception("jar 下载失败: ${e.message}")
+            if (!file.exists()) throw Exception("jar 下载失败: ${describe(e)}")
         }
         return file
     }
@@ -409,6 +409,11 @@ object JarSpider {
             }
             else -> invokeAny(e.obj, method, listOf(emptyArray()))
         }
+        // guard 委托内部失败常被吞掉返回 null/空串,界面只会看到「失败: null」。
+        // 分类/详情/播放返回空直接报错说清;首页/搜索空返回容忍(可能真没结果)。
+        val emptyRet = ret == null || (ret is String && ret.isBlank())
+        if (emptyRet && method in listOf("categoryContent", "detailContent", "playerContent"))
+            throw Exception("$method 返回空(源内部失败被 guard 吞掉,常见缺壳子兼容类或源站请求失败)")
         return when (ret) {
             null -> JSONObject()
             is JSONObject -> ret
