@@ -17,7 +17,7 @@ object ImageLoader {
     private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
-    private val pool = Executors.newFixedThreadPool(6)
+    private val pool = Executors.newFixedThreadPool(10)
     private val main = Handler(Looper.getMainLooper())
 
     /** 内存海报缓存占用(字节)。 */
@@ -25,6 +25,44 @@ object ImageLoader {
 
     /** 清空内存海报缓存(设置页清除缓存用)。 */
     fun clearMemoryCache() { cache.evictAll() }
+
+    @Volatile private var diskDir: java.io.File? = null
+    private fun diskFile(u: String): java.io.File? {
+        val dir = diskDir ?: return null
+        val name = java.security.MessageDigest.getInstance("MD5")
+            .digest(u.toByteArray()).joinToString("") { "%02x".format(it) }
+        return java.io.File(dir, name)
+    }
+    /** 各页 onCreate 调:海报磁盘缓存目录(重进/重启秒出图)。 */
+    fun init(ctx: android.content.Context) {
+        diskDir = java.io.File(ctx.cacheDir, "posters").apply { mkdirs() }
+    }
+    /** 预取一批海报进缓存(列表出来先把前几屏图拉好)。 */
+    fun prefetch(urls: List<String>) {
+        for (raw in urls.take(30)) {
+            var u = raw.trim(); if (u.startsWith("//")) u = "https:$u"
+            if (u.isEmpty() || u.startsWith("data:") || cache.get(u) != null) continue
+            val url = u
+            pool.execute {
+                try {
+                    val f = diskFile(url)
+                    val bytes = if (f != null && f.exists() && f.length() > 0) f.readBytes()
+                        else fetch(url).also { if (it.isNotEmpty()) f?.writeBytes(it) }
+                    decode(bytes)?.let { cache.put(url, it) }
+                } catch (e: Exception) { }
+            }
+        }
+    }
+    /** 降采样解码:海报最宽540足够,解码快、占内存小。 */
+    private fun decode(bytes: ByteArray): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 540) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
 
     fun load(iv: ImageView, url: String?) {
         iv.setImageBitmap(null)
@@ -40,13 +78,18 @@ object ImageLoader {
                 try {
                     val bytes = if (u.startsWith("data:")) {
                         Base64.decode(u.substringAfter("base64,", ""), Base64.DEFAULT)
-                    } else fetch(u)
-                    if (bytes.isNotEmpty()) {
-                        bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } else {
+                        val f = diskFile(u)
+                        if (attempt == 0 && f != null && f.exists() && f.length() > 0)
+                            f.readBytes()
+                        else fetch(u).also {
+                            if (it.isNotEmpty()) try { f?.writeBytes(it) }
+                            catch (e: Exception) { } }
                     }
+                    bmp = decode(bytes)
                 } catch (e: Exception) { bmp = null }
                 if (bmp != null) break
-                try { Thread.sleep(400) } catch (e: Exception) { }
+                try { Thread.sleep(150) } catch (e: Exception) { }
             }
             val b = bmp
             if (b != null) {
@@ -58,8 +101,8 @@ object ImageLoader {
 
     private fun fetch(u: String): ByteArray {
         val conn = ShellProxy.openConnection(u)
-        conn.connectTimeout = 12000
-        conn.readTimeout = 15000
+        conn.connectTimeout = 8000
+        conn.readTimeout = 10000
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent",
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
