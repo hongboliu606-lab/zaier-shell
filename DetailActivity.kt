@@ -14,6 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,6 +36,7 @@ class DetailActivity : Activity() {
     private var curUrl = ""
     private var curHeader = "{}"
     private var wasPlaying = false
+    private var speed = 1f
     private var loadingView: ProgressBar? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +57,10 @@ class DetailActivity : Activity() {
         }
         // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
         val playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        playerView = PlayerView(this)
+        playerView = PlayerView(this).apply {
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            useController = false
+        }
         val screenW = resources.displayMetrics.widthPixels
         playerBox.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, screenW * 9 / 16)
@@ -71,7 +76,9 @@ class DetailActivity : Activity() {
         playerBox.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         loadingView = loading
         playerBox.addView(fullBtn, FrameLayout.LayoutParams(-2, -2,
-            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, d(14), d(12)) })
+            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, d(14), d(52)) })
+        playerBox.addView(PlayerBar(this, { player }, 1f) { speed = it },
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         root.addView(playerBox)
 
         val pad = d(18)
@@ -259,6 +266,7 @@ class DetailActivity : Activity() {
         }
         loadingView?.visibility = View.VISIBLE
         player?.apply {
+            setPlaybackSpeed(speed)
             setMediaItem(MediaItem.fromUri(url)); prepare(); play()
         }
     }
@@ -276,6 +284,7 @@ class DetailActivity : Activity() {
             putExtra("header", curHeader)
             putExtra("title", title.toString())
             putExtra("pos", pos)
+            putExtra("speed", speed)
         })
     }
 
