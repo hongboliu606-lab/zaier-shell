@@ -1,6 +1,7 @@
 package com.github.catvod.net
 
 import com.github.catvod.crawler.Spider
+import com.zaier.shell.ShellProxy
 import com.github.catvod.crawler.SpiderDebug
 import okhttp3.Call
 import okhttp3.Dns
@@ -193,9 +194,23 @@ class OkHttp {
         @JvmStatic
         fun safeDns(): Dns = Spider.safeDns()
 
-        private val sharedClient: OkHttpClient by lazy { getBuilder().build() }
-        private val noRedirectClient: OkHttpClient by lazy {
-            sharedClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        // 共享 client 按代理指纹缓存:设置里改了代理,下次取 client 自动重建
+        @Volatile private var sharedClient: OkHttpClient? = null
+        @Volatile private var noRedirectClient: OkHttpClient? = null
+        @Volatile private var clientProxyFp: String? = null
+
+        private fun shared(): OkHttpClient {
+            val fp = ShellProxy.fingerprint()
+            sharedClient?.let { if (clientProxyFp == fp) return it }
+            synchronized(this) {
+                sharedClient?.let { if (clientProxyFp == fp) return it }
+                val c = getBuilder().build()
+                sharedClient = c
+                noRedirectClient = c.newBuilder()
+                    .followRedirects(false).followSslRedirects(false).build()
+                clientProxyFp = fp
+                return c
+            }
         }
 
         @JvmStatic
@@ -210,18 +225,20 @@ class OkHttp {
             .writeTimeout(30, TimeUnit.SECONDS)
             .hostnameVerifier(SSLCompat.VERIFIER)
             .sslSocketFactory(SSLCompat(), SSLCompat.TM)
+            .also { ShellProxy.applyOkHttp(it) } // 壳子单独代理(jar 源请求也走)
 
         @JvmStatic
-        fun client(): OkHttpClient = sharedClient
+        fun client(): OkHttpClient = shared()
 
         @JvmStatic
-        fun proxy(): OkHttpClient = sharedClient
+        fun proxy(): OkHttpClient = shared()
 
         @JvmStatic
-        fun client(proxy: Boolean): OkHttpClient = sharedClient
+        fun client(proxy: Boolean): OkHttpClient = shared()
 
         @JvmStatic
-        fun noRedirect(proxy: Boolean): OkHttpClient = noRedirectClient
+        fun noRedirect(proxy: Boolean): OkHttpClient =
+            shared().let { noRedirectClient ?: it }
 
         @JvmStatic
         @Throws(IOException::class)
