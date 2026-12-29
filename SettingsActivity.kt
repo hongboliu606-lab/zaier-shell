@@ -292,9 +292,30 @@ class SettingsActivity : Activity() {
         card2.addView(clearRow)
         body.addView(card2)
 
-        // ---- 插件 ----
-        body.addView(section("插件"))
-        val cardP = card()
+        // ---- 插件(整栏折叠,默认收起,点标题展开) ----
+        val pluginHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(16), dp(4), dp(8))
+        }
+        pluginHead.addView(TextView(this).apply {
+            text = "插件"; textSize = 17f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val pluginArrow = TextView(this).apply {
+            text = "›"; textSize = 22f; setTextColor(Color.WHITE)
+            setPadding(dp(10), 0, dp(2), 0)
+        }
+        pluginHead.addView(pluginArrow)
+        body.addView(pluginHead)
+        val cardP = card().apply { visibility = android.view.View.GONE }
+        pluginHead.setOnClickListener {
+            val show = cardP.visibility != android.view.View.VISIBLE
+            cardP.visibility = if (show) android.view.View.VISIBLE
+                               else android.view.View.GONE
+            pluginArrow.text = if (show) "⌄" else "›"
+        }
         val pySub = pluginRow(cardP, "🐍 Python 插件", "统计中…",
             "引擎:Chaquopy 17.2.0 · Python 3.11\n已装 pip 包:requests、pycryptodome\n" +
             "py 源:api 以 .py 结尾的站点,下载缓存到本地后运行,支持 localProxy 海报代理。")
