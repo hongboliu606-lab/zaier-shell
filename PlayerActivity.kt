@@ -971,8 +971,8 @@ class PlayerActivity : Activity() {
             if (url.isNotEmpty() && result?.optInt("parse", 0) != 1 &&
                 epIndex == idx) {
                 prefetchIdx = target; prefetchUrl = url
-                prefetchHeader = result.optJSONObject("header")?.toString() ?: "{}"
-                prefetchFormat = result.optString("format")
+                prefetchHeader = result?.optJSONObject("header")?.toString() ?: "{}"
+                prefetchFormat = result?.optString("format") ?: ""
                 prefetchAt = System.currentTimeMillis()
             }
         }
