@@ -187,7 +187,7 @@ class DetailActivity : Activity() {
             isClickable = false
         }
         playerBox.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
-        // 小屏顶栏:返回/剧名集数(跑马灯)/投屏/ⓘ/⋮,点小屏显隐
+        // 小屏顶栏:返回/剧名集数(跑马灯)/投屏/下载/ⓘ/⋮,点小屏显隐
         detailTopBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -210,15 +210,19 @@ class DetailActivity : Activity() {
                 setMargins(d(6), 0, d(6), 0) }
         }
         detailTopBar.addView(detailTopTitle)
-        fun topIcon(kind: Int, click: () -> Unit): ImageView = ImageView(this).apply {
-            setImageDrawable(PlayIcons.drawable(this@DetailActivity, kind, 22, false))
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(d(7), d(6), d(7), d(6))
-            layoutParams = LinearLayout.LayoutParams(d(36), d(34))
-            setOnClickListener { click(); pokeDetailTop() }
-        }
-        detailTopBar.addView(topIcon(PlayIcons.CAST) { doCastDetail() })
-        detailTopBar.addView(topIcon(PlayIcons.INFO) { showInfoDetail() })
+        fun topIcon(kind: Int, desc: String, click: () -> Unit): ImageView =
+            ImageView(this).apply {
+                setImageDrawable(PlayIcons.drawable(this@DetailActivity, kind, 24, false))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = desc
+                setPadding(d(10), d(10), d(10), d(10))
+                layoutParams = LinearLayout.LayoutParams(d(44), d(44))
+                setOnClickListener { click(); pokeDetailTop() }
+            }
+        // 顺序:投屏 -> 下载 -> 视频数据 -> ⋮
+        detailTopBar.addView(topIcon(PlayIcons.CAST, "投屏") { doCastDetail() })
+        detailTopBar.addView(topIcon(PlayIcons.DOWNLOAD, "下载") { doDownloadDetail() })
+        detailTopBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showInfoDetail() })
         detailTopBar.addView(TextView(this).apply {
             text = "⋮"; textSize = 18f; setTextColor(Color.WHITE)
             setPadding(d(8), d(2), d(8), d(2))
@@ -552,6 +556,12 @@ class DetailActivity : Activity() {
         val name = if (::titleView.isInitialized) titleView.text.toString() else title.toString()
         detailTopTitle.text = if (ep.isNotEmpty()) "$name · $ep" else name
         detailTopTitle.isSelected = true
+    }
+    private fun doDownloadDetail() {
+        if (curUrl.isEmpty()) {
+            Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
+        }
+        Downloader.start(this, curUrl, curHeader, curEpTitle(), curFormat)
     }
     private fun doCastDetail() {
         if (curUrl.isEmpty()) {
