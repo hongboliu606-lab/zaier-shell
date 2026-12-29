@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -219,13 +220,52 @@ class MainActivity : Activity() {
             visibility = View.GONE
             background = Ui.round(Color.parseColor("#E6E0F5"), 16, this@MainActivity)
             elevation = dp(6).toFloat()
-            layoutParams = FrameLayout.LayoutParams(dp(56), dp(56),
+            layoutParams = FrameLayout.LayoutParams(dp(44), dp(44),
                 Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(0, 0, dp(18), dp(92)) }
-            setOnClickListener { showFilterPanel() }
+                setMargins(0, 0, dp(16), dp(84)) }
+            // 可拖动:拖过阈值移动并记住位置,轻点开筛选不误触
+            translationX = prefs().getFloat("filter_btn_x", 0f)
+            translationY = prefs().getFloat("filter_btn_y", 0f)
+            var downX = 0f; var downY = 0f; var startTx = 0f; var startTy = 0f
+            var dragging = false
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = e.rawX; downY = e.rawY
+                        startTx = v.translationX; startTy = v.translationY
+                        dragging = false; true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - downX; val dy = e.rawY - downY
+                        if (!dragging && kotlin.math.hypot(dx, dy) > dp(8)) dragging = true
+                        if (dragging) {
+                            val parent = v.parent as? View
+                            val maxTx = 0f
+                            val minTx = if (parent != null)
+                                -(parent.width - v.width - dp(16)).toFloat() else -2000f
+                            val minTy = if (parent != null)
+                                -(parent.height - v.height - dp(84)).toFloat() else -2000f
+                            v.translationX = (startTx + dx).coerceIn(minTx, maxTx)
+                            v.translationY = (startTy + dy).coerceIn(minTy, 0f)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (dragging) {
+                            prefs().edit()
+                                .putFloat("filter_btn_x", v.translationX)
+                                .putFloat("filter_btn_y", v.translationY).apply()
+                        } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                            showFilterPanel()
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
         }
         filterBtn.addView(FunnelView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
         })
         filterBadge = TextView(this).apply {
             textSize = 11f; gravity = Gravity.CENTER
