@@ -168,9 +168,35 @@ class SettingsActivity : Activity() {
         cardLive.addView(liveBtnRow)
         body.addView(cardLive)
 
-        // ---- 主题 ----
-        body.addView(section("主题"))
-        val cardT = card()
+        // ---- 主题(整栏折叠,默认收起只显示标题+当前主题,点一下展开) ----
+        val themeHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(16), dp(4), dp(8))
+        }
+        themeHead.addView(TextView(this).apply {
+            text = "主题"; textSize = 17f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        themeHead.addView(TextView(this).apply {
+            text = "${Ui.theme.emoji} ${Ui.theme.name}"; textSize = 14f
+            setTextColor(Color.WHITE); alpha = 0.85f
+            setPadding(dp(10), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val themeArrow = TextView(this).apply {
+            text = "›"; textSize = 22f; setTextColor(Color.WHITE)
+            setPadding(dp(10), 0, dp(2), 0)
+        }
+        themeHead.addView(themeArrow)
+        body.addView(themeHead)
+        val cardT = card().apply { visibility = android.view.View.GONE }
+        themeHead.setOnClickListener {
+            val show = cardT.visibility != android.view.View.VISIBLE
+            cardT.visibility = if (show) android.view.View.VISIBLE
+                               else android.view.View.GONE
+            themeArrow.text = if (show) "⌄" else "›"
+        }
         cardT.addView(hintLabel("点选立即生效,首页/详情/设置背景和主色随主题变"))
         var rowT: LinearLayout? = null
         Ui.THEMES.forEachIndexed { i, t ->
