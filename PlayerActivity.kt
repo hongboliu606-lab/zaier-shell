@@ -47,7 +47,7 @@ import kotlin.math.abs
  * 全屏播放页:点屏幕呼出/隐藏控制层(顶部标题+返回、中间上/下集+播放暂停、
  * 底部进度条+菜单行 选集/倍速/画幅/刷新),几秒无操作自动隐藏。
  * 顶栏 ⋮ 开功能菜单(清晰度/弹幕/下载/画幅/投屏/小窗/设置,与首页共用 PlayerMenu)。
- * 保留左右滑动快进、横竖屏、进度拖动、快进快退10s(PlayerBar)。
+ * 保留左右滑动快进、横竖屏、进度拖动;底部进度条拉满整行(无快进/快退按钮)。
  */
 class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
@@ -287,9 +287,9 @@ class PlayerActivity : Activity() {
         centerRow.addView(nextBtn)
         root.addView(centerRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // 底部:进度条(PlayerBar,含快进快退10s) + 菜单行
+        // 底部:进度条(PlayerBar 拉满整行) + 菜单行
         bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bottomBox.addView(PlayerBar(this, { ctl() }, speed, false))
+        bottomBox.addView(PlayerBar(this, { ctl() }, speed, false, seekOnly = true))
         val menuRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x66000000)
