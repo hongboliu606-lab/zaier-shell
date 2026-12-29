@@ -214,7 +214,7 @@ class DetailActivity : Activity() {
         SpiderManager.call(key, "detailContent", args) { result, err ->
             val vod = result?.optJSONArray("list")?.optJSONObject(0)
             if (vod == null) {
-                status.text = "详情加载失败: $err"
+                status.text = "详情加载失败: " + SpiderManager.resultError(result, err, "详情返回为空")
                 return@call
             }
             titleView.text = vod.optString("vod_name", vodName)
@@ -288,7 +288,7 @@ class DetailActivity : Activity() {
             if (isFinishing || isDestroyed) return@call
             if (result == null) {
                 pendingFullscreen = false
-                status.text = "解析失败: $err"
+                status.text = "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空")
                 return@call
             }
             val url = result.optString("url")
@@ -335,7 +335,7 @@ class DetailActivity : Activity() {
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         loadingView?.visibility = View.GONE
-                        status.text = "播放失败: ${error.message}"
+                        status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""}"
                     }
                     override fun onPlaybackStateChanged(state: Int) {
                         loadingView?.visibility =
