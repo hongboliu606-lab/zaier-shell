@@ -13,14 +13,63 @@ import android.os.Build
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 
-/** 全局配色与圆角控件:深青绿底 + 浅蓝灰按钮,仿参考详情页。 */
+/** 全局配色与圆角控件:主题可切换(设置页「主题」栏),背景代码渐变,无外部图片。 */
 object Ui {
-    val BG = Color.parseColor("#2E8B74")        // 详情页深青绿
-    val BG_DARK = Color.parseColor("#1B4D3E")   // 列表页深色底
-    val CARD = Color.parseColor("#256F5C")
-    val BTN = Color.parseColor("#C7D8E8")       // 浅蓝灰按钮
-    val BTN_TEXT = Color.parseColor("#33475B")
-    val ACCENT = Color.parseColor("#FFD166")
+    /** 一套主题:渐变背景三色 + 深色/卡片/按钮/强调色。 */
+    data class Theme(val key: String, val name: String, val emoji: String,
+                     val top: String, val mid: String, val bottom: String,
+                     val dark: String, val card: String, val btn: String,
+                     val btnText: String, val accent: String)
+
+    val THEMES = listOf(
+        Theme("teal", "青绿默认", "🌿", "#A8D8D0", "#3FA97C", "#2E8B74",
+            "#1B4D3E", "#256F5C", "#C7D8E8", "#33475B", "#FFD166"),
+        Theme("night", "深夜黑", "🌙", "#3A3F4B", "#1E2129", "#101216",
+            "#0B0D10", "#262B33", "#3D4654", "#E8ECF2", "#FFD166"),
+        Theme("sakura", "樱花粉", "🌸", "#FBDCE5", "#F49AC1", "#E56B9F",
+            "#8E2A55", "#D9578B", "#FCE4EC", "#7A2E4D", "#FFF3B0"),
+        Theme("ocean", "海洋蓝", "🌊", "#A9D6F5", "#3E8EDE", "#1D5FA8",
+            "#0E3A66", "#2B6CB0", "#D6EAF8", "#1B3A5C", "#FFD166"),
+        Theme("sunset", "落日橙", "🌇", "#FBD9A7", "#F08A4B", "#D95D39",
+            "#7A2E12", "#C65A2E", "#FDEBD0", "#6E3410", "#FFF3B0"),
+        Theme("grape", "葡萄紫", "🍇", "#D9C7F5", "#8E6BC8", "#5E3FA3",
+            "#33205E", "#6D4FB0", "#E8DEF8", "#3D2A63", "#FFD166")
+    )
+
+    var theme: Theme = THEMES[0]
+        private set
+
+    /** 从 SharedPreferences "zaier" 的 theme 键加载当前主题,各页面 onCreate 先调。 */
+    fun loadTheme(ctx: Context): Theme {
+        val key = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("theme", "teal")
+        theme = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
+        return theme
+    }
+
+    fun setTheme(ctx: Context, key: String) {
+        theme = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .edit().putString("theme", theme.key).apply()
+    }
+
+    /** 主题背景渐变(首页/设置):上浅下深三色。 */
+    fun bgGradient(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(Color.parseColor(theme.top), Color.parseColor(theme.mid),
+            Color.parseColor(theme.bottom)))
+
+    /** 详情页背景渐变:主题中色到深色。 */
+    fun detailGradient(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(Color.parseColor(theme.mid), Color.parseColor(theme.dark)))
+
+    val BG get() = Color.parseColor(theme.bottom)
+    val BG_DARK get() = Color.parseColor(theme.dark)
+    val CARD get() = Color.parseColor(theme.card)
+    val BTN get() = Color.parseColor(theme.btn)
+    val BTN_TEXT get() = Color.parseColor(theme.btnText)
+    val ACCENT get() = Color.parseColor(theme.accent)
 
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
 
@@ -43,7 +92,7 @@ object Ui {
             this.text = text
             isAllCaps = false
             textSize = 15f
-            setTextColor(if (selected) Color.parseColor("#0B3D2E") else BTN_TEXT)
+            setTextColor(if (selected) BG_DARK else BTN_TEXT)
             background = if (selected) GradientDrawable().apply {
                 setColor(ACCENT); cornerRadius = dp(ctx, 10).toFloat()
             } else round(BTN, 10, ctx)
