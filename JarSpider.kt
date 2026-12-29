@@ -100,14 +100,37 @@ object JarSpider {
                     initErrorSuffix(jarFile))
         }
         val clazz = cls!!
+        val app = ctx.applicationContext ?: ctx
+        com.github.catvod.crawler.Spider.appContext = app
         val obj = instantiate(ctx, clazz, clsName, extend, jarFile)
-        // init 多签名容错
-        invokeAny(obj, "init", listOf(
-            arrayOf<Any?>(ctx.applicationContext, extend),
-            arrayOf<Any?>(ctx.applicationContext),
+        // 有些 jar 的 init 里直接用基类 context 字段/Init.context() 取
+        // getSharedPreferences,字段为 null 就 NPE(Appgz.init)。init 前先注入。
+        injectContext(obj, app)
+        // init 多签名容错:init(Context,String) 优先;某个签名抛错再试下一个,
+        // 全失败才报错(带 Init.init 失败原因)。
+        val initCandidates = listOf(
+            arrayOf<Any?>(app, extend),
+            arrayOf<Any?>(app),
             arrayOf<Any?>(extend),
-            emptyArray()
-        ), required = false)
+            emptyArray<Any?>()
+        )
+        var initErr: Throwable? = null
+        var initDone = false
+        for (params in initCandidates) {
+            val m = findMethod(obj.javaClass, "init", params) ?: continue
+            try {
+                m.isAccessible = true
+                m.invoke(obj, *params)
+                initDone = true
+                break
+            } catch (e: Throwable) {
+                initErr = (e as? InvocationTargetException)?.targetException ?: e
+                injectContext(obj, app)
+            }
+        }
+        if (!initDone && initErr != null) throw Exception(
+            "init 调用失败: ${describe(initErr)}" + initErrorSuffix(jarFile))
+        injectContext(obj, app)
         entries[key] = Entry(obj, clazz)
     }
 
@@ -116,19 +139,56 @@ object JarSpider {
         return if (e.isNullOrEmpty()) "" else " [Init.init 失败: $e]"
     }
 
-    /** 反射调 jar 的 com.github.catvod.spider.Init.init(Context),每 loader 一次。 */
+    /** 把 applicationContext 注入对象层级里所有为 null 的 Context 类型字段。 */
+    private fun injectContext(obj: Any, app: Context) {
+        var c: Class<*>? = obj.javaClass
+        while (c != null && c != Any::class.java) {
+            for (f in c.declaredFields) {
+                try {
+                    if (!f.type.isAssignableFrom(app.javaClass)) continue
+                    f.isAccessible = true
+                    val target = if (java.lang.reflect.Modifier.isStatic(f.modifiers)) null else obj
+                    if (f.get(target) == null) f.set(target, app)
+                } catch (e: Throwable) { /* 单字段失败不挡 */ }
+            }
+            c = c.superclass
+        }
+    }
+
+    /** Init 类的静态 Context 字段兜底(Init.init 没存住时 Init.context() 返回 null)。 */
+    private fun ensureInitContext(initCls: Class<*>, app: Context) {
+        for (f in initCls.declaredFields) {
+            try {
+                if (!java.lang.reflect.Modifier.isStatic(f.modifiers)) continue
+                if (!f.type.isAssignableFrom(app.javaClass)) continue
+                f.isAccessible = true
+                if (f.get(null) == null) f.set(null, app)
+            } catch (e: Throwable) { }
+        }
+        // 单例实例的 Context 字段也注入
+        try {
+            val inst = try { initCls.getMethod("get").invoke(null) }
+                catch (e: Throwable) {
+                    try { initCls.getField("INSTANCE").get(null) } catch (e2: Throwable) { null }
+                }
+            if (inst != null) injectContext(inst, app)
+        } catch (e: Throwable) { }
+    }
+
+    /** 反射调 jar 的 com.github.catvod.spider.Init.init(Context),成功后每 loader 一次;失败下次重试。 */
     private fun initJar(ctx: Context, jarFile: File, loader: DexClassLoader) {
         val path = jarFile.absolutePath
-        if (initErrors.containsKey(path)) return
+        if (initErrors[path] == "") return // 已成功(或无 Init 类)才跳过
         try {
             val initCls = try { loader.loadClass("com.github.catvod.spider.Init") }
                 catch (e: Throwable) { null }
             if (initCls == null) { initErrors[path] = ""; return }
-            val app = ctx.applicationContext
+            val app = ctx.applicationContext ?: ctx
+            com.github.catvod.crawler.Spider.appContext = app
             val m = initCls.declaredMethods.firstOrNull {
                 it.name == "init" && it.parameterCount == 1 &&
                     Context::class.java.isAssignableFrom(it.parameterTypes[0])
-            } ?: run { initErrors[path] = ""; return }
+            } ?: run { ensureInitContext(initCls, app); initErrors[path] = ""; return }
             m.isAccessible = true
             if (java.lang.reflect.Modifier.isStatic(m.modifiers)) {
                 m.invoke(null, app)
@@ -143,6 +203,7 @@ object JarSpider {
                     }
                 m.invoke(inst, app)
             }
+            ensureInitContext(initCls, app)
             initErrors[path] = ""
         } catch (e: Throwable) {
             val t = (e as? InvocationTargetException)?.targetException ?: e
