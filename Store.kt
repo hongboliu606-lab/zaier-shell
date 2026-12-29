@@ -43,6 +43,54 @@ object Store {
         add(ctx, "recents", item, 30)
     }
 
+    // ---- 记忆播放进度:按 站key+vod_id+集id 记录,最新在前,上限200条 ----
+    fun progressId(key: String, vodId: String, epId: String): String =
+        "$key\n$vodId\n$epId"
+
+    private fun resumeEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getBoolean("resume_play", true)
+
+    /** 保存进度;接近结尾(剩<10秒或>95%)或刚开头(<3秒)则清掉,下次从头播。 */
+    fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {
+        if (!resumeEnabled(ctx) || id.isBlank()) return
+        if (pos < 3000 || (dur > 0 && (dur - pos < 10_000 || pos > dur * 95 / 100))) {
+            clearProgress(ctx, id); return
+        }
+        val old = read(ctx, "progress")
+        val out = JSONArray().put(JSONObject().put("id", id).put("pos", pos).put("dur", dur))
+        for (i in 0 until old.length()) {
+            val o = old.optJSONObject(i) ?: continue
+            if (o.optString("id") == id) continue
+            if (out.length() < 200) out.put(o)
+        }
+        prefs(ctx).edit().putString("progress", out.toString()).apply()
+    }
+
+    fun loadProgress(ctx: Context, id: String): Long {
+        if (!resumeEnabled(ctx) || id.isBlank()) return 0L
+        val arr = read(ctx, "progress")
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) continue
+            val pos = o.optLong("pos"); val dur = o.optLong("dur")
+            if (pos < 3000) return 0L
+            if (dur > 0 && (dur - pos < 10_000 || pos > dur * 95 / 100)) return 0L
+            return pos
+        }
+        return 0L
+    }
+
+    fun clearProgress(ctx: Context, id: String) {
+        val old = read(ctx, "progress")
+        val out = JSONArray()
+        for (i in 0 until old.length()) {
+            val o = old.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) out.put(o)
+        }
+        prefs(ctx).edit().putString("progress", out.toString()).apply()
+    }
+
     fun recentCount(ctx: Context): Int = read(ctx, "recents").length()
 
     fun clearRecent(ctx: Context) {
