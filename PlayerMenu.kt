@@ -170,7 +170,7 @@ object PlayerMenu {
             host.onDanmaku(on)
             (danmakuRow.tag as TextView).text = if (on) "开" else "关"
         }
-        row("⬇", "下载到本地", if (host.playing) "下载当前集到「下载/崽儿壳子」" else "播放时下载当前集",
+        row("⬇", "下载", if (host.playing) "选 1DM 下载 / 本地下载(壳子内置)" else "播放时下载当前集",
             enabled = host.playing) {
             if (needPlay() && host.onDownload()) dialog.dismiss()
         }
