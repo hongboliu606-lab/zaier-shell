@@ -208,8 +208,9 @@ class DetailActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
             marqueeRepeatLimit = -1
             isFocusable = true; isFocusableInTouchMode = true
+            minWidth = 0
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                setMargins(d(6), 0, d(6), 0) }
+                setMargins(d(4), 0, d(2), 0) }
         }
         detailTopBar.addView(detailTopTitle)
         fun topIcon(kind: Int, desc: String, click: () -> Unit): ImageView =
@@ -217,8 +218,8 @@ class DetailActivity : Activity() {
                 setImageDrawable(PlayIcons.drawable(this@DetailActivity, kind, 24, false))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = desc
-                setPadding(d(10), d(10), d(10), d(10))
-                layoutParams = LinearLayout.LayoutParams(d(44), d(44))
+                setPadding(d(8), d(8), d(8), d(8))
+                layoutParams = LinearLayout.LayoutParams(d(40), d(44))
                 setOnClickListener { click(); pokeDetailTop() }
             }
         // 顺序:投屏 -> 下载 -> 视频数据 -> ⋮
@@ -226,8 +227,10 @@ class DetailActivity : Activity() {
         detailTopBar.addView(topIcon(PlayIcons.DOWNLOAD, "下载") { doDownloadDetail() })
         detailTopBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showInfoDetail() })
         detailTopBar.addView(TextView(this).apply {
-            text = "⋮"; textSize = 18f; setTextColor(Color.WHITE)
-            setPadding(d(8), d(2), d(8), d(2))
+            text = "⋮"; textSize = 20f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, d(6), 0, d(6))
+            layoutParams = LinearLayout.LayoutParams(d(36), d(44))
             setOnClickListener { showDetailMenu(); pokeDetailTop() }
         })
         playerBox.addView(detailTopBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
