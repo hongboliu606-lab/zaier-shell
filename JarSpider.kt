@@ -20,6 +20,29 @@ object JarSpider {
     private class Entry(val obj: Any, val cls: Class<*>)
     private val entries = ConcurrentHashMap<String, Entry>()
     private val loaders = ConcurrentHashMap<String, DexClassLoader>()
+    private val initErrors = ConcurrentHashMap<String, String>()
+
+    /** 完整异常链:类名+message+cause 链+首个业务堆栈帧,别只报 message(null 时没法查)。 */
+    private fun describe(t: Throwable?): String {
+        if (t == null) return "未知错误"
+        val sb = StringBuilder()
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (depth > 0) sb.append(" <- ")
+            sb.append(cur.javaClass.simpleName)
+            cur.message?.let { if (it.isNotBlank()) sb.append(": ").append(it) }
+            cur = cur.cause
+            depth++
+        }
+        val frame = t.stackTrace.firstOrNull {
+            !it.className.startsWith("java.lang.reflect") &&
+                !it.className.startsWith("jdk.internal.reflect")
+        } ?: t.stackTrace.firstOrNull()
+        frame?.let { sb.append(" @").append(it.className.substringAfterLast('.'))
+            .append('.').append(it.methodName).append(':').append(it.lineNumber) }
+        return sb.toString()
+    }
 
     fun isJarApi(apiUrl: String): Boolean =
         apiUrl.startsWith("jar://") || apiUrl.startsWith("csp_")
@@ -40,9 +63,14 @@ object JarSpider {
         val jarFile = downloadJar(ctx, jarUrl)
         val loader = loaders.getOrPut(jarFile.absolutePath) {
             val optDir = File(ctx.codeCacheDir, "jar_opt").apply { mkdirs() }
-            DexClassLoader(jarFile.absolutePath, optDir.absolutePath, null,
+            DexClassLoader(jarFile.absolutePath, optDir.absolutePath,
+                extractNativeLibs(ctx, jarFile),
                 JarSpider::class.java.classLoader)
         }
+        // guard 类构造器里就调 Init.getSpider()(饭太硬 BaseSpiderGuard/嗷呜同理),
+        // 必须先 Init.init(application) 把 context/loader/native so 装好,
+        // 否则构造器 NPE(message 为 null)。FongMi 也是加载 jar 后先 Init。
+        initJar(ctx, jarFile, loader)
         // 候选类名:原名及 Guard/Amns 后缀变体(配置 csp_Xxx 与 jar 内类名常差后缀)
         val simpleCandidates = linkedSetOf(
             clsName, clsName + "Guard", clsName + "Amns",
@@ -68,16 +96,11 @@ object JarSpider {
             if (cls == null) throw Exception(
                 "jar 里找不到类 com.github.catvod.spider.$clsName" +
                     (if (hit != null) "(dex 里有 $hit 但加载失败)" else "") +
-                    (lastErr?.let { ": ${it.javaClass.simpleName} ${it.message}" } ?: ""))
+                    (lastErr?.let { ": ${describe(it)}" } ?: "") +
+                    initErrorSuffix(jarFile))
         }
         val clazz = cls!!
-        val obj = try {
-            clazz.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
-        } catch (e: Exception) {
-            // Kotlin object 单例
-            try { clazz.getField("INSTANCE").get(null) }
-            catch (e2: Exception) { throw Exception("实例化 $clsName 失败: ${e.message}") }
-        }
+        val obj = instantiate(ctx, clazz, clsName, extend, jarFile)
         // init 多签名容错
         invokeAny(obj, "init", listOf(
             arrayOf<Any?>(ctx.applicationContext, extend),
@@ -86,6 +109,106 @@ object JarSpider {
             emptyArray()
         ), required = false)
         entries[key] = Entry(obj, clazz)
+    }
+
+    private fun initErrorSuffix(jarFile: File): String =
+        initErrors[jarFile.absolutePath]?.let { " [Init.init 失败: $it]" } ?: ""
+
+    /** 反射调 jar 的 com.github.catvod.spider.Init.init(Context),每 loader 一次。 */
+    private fun initJar(ctx: Context, jarFile: File, loader: DexClassLoader) {
+        val path = jarFile.absolutePath
+        if (initErrors.containsKey(path)) return
+        try {
+            val initCls = try { loader.loadClass("com.github.catvod.spider.Init") }
+                catch (e: Throwable) { null }
+            if (initCls == null) { initErrors[path] = ""; return }
+            val app = ctx.applicationContext
+            val m = initCls.declaredMethods.firstOrNull {
+                it.name == "init" && it.parameterCount == 1 &&
+                    Context::class.java.isAssignableFrom(it.parameterTypes[0])
+            } ?: run { initErrors[path] = ""; return }
+            m.isAccessible = true
+            if (java.lang.reflect.Modifier.isStatic(m.modifiers)) {
+                m.invoke(null, app)
+            } else {
+                val inst = try { initCls.getMethod("get").invoke(null) }
+                    catch (e: Throwable) {
+                        try { initCls.getField("INSTANCE").get(null) }
+                        catch (e2: Throwable) {
+                            initCls.getDeclaredConstructor()
+                                .apply { isAccessible = true }.newInstance()
+                        }
+                    }
+                m.invoke(inst, app)
+            }
+            initErrors[path] = ""
+        } catch (e: Throwable) {
+            val t = (e as? InvocationTargetException)?.targetException ?: e
+            initErrors[path] = describe(t)
+        }
+    }
+
+    /** jar 内 lib/<abi>/*.so 解压到 files/jar_libs/<hash>,作 nativeLibraryDirectories。 */
+    private fun extractNativeLibs(ctx: Context, jarFile: File): String? {
+        return try {
+            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return null
+            val dir = File(ctx.filesDir, "jar_libs/" + md5(jarFile.absolutePath.toByteArray()))
+            var found = false
+            java.util.zip.ZipFile(jarFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val e = entries.nextElement()
+                    if (e.isDirectory || !e.name.endsWith(".so")) continue
+                    if (!e.name.contains(abi) && !e.name.startsWith("lib/")) continue
+                    dir.mkdirs()
+                    val out = File(dir, e.name.substringAfterLast('/'))
+                    if (!out.exists() || out.length() != e.size) {
+                        zip.getInputStream(e).use { input ->
+                            out.outputStream().use { input.copyTo(it) }
+                        }
+                        out.setReadOnly()
+                    }
+                    found = true
+                }
+            }
+            if (found) dir.absolutePath else null
+        } catch (e: Throwable) { null }
+    }
+
+    /** 构造器变体容错:无参/(Context)/(Context,String)/(String)/INSTANCE/Unsafe 兜底。 */
+    private fun instantiate(ctx: Context, clazz: Class<*>, clsName: String,
+                            extend: String, jarFile: File): Any {
+        val app = ctx.applicationContext
+        val variants: List<Array<Any?>> = listOf(
+            emptyArray(), arrayOf(app), arrayOf(app, extend), arrayOf(extend))
+        var lastErr: Throwable? = null
+        for (params in variants) {
+            val ctor = clazz.declaredConstructors.firstOrNull {
+                it.parameterCount == params.size && it.parameterTypes.indices.all { i ->
+                    params[i] == null || it.parameterTypes[i].isInstance(params[i]) ||
+                        it.parameterTypes[i] == String::class.java
+                }
+            } ?: continue
+            try {
+                ctor.isAccessible = true
+                return ctor.newInstance(*params)
+            } catch (e: Throwable) {
+                lastErr = (e as? InvocationTargetException)?.targetException ?: e
+            }
+        }
+        try { return clazz.getField("INSTANCE").get(null)!! }
+        catch (e: Throwable) { if (lastErr == null) lastErr = e }
+        // 最后兜底:Unsafe 跳过构造器(普通源靠 init 补状态;guard 委托为空仍会报错,
+        // 但错误会带完整链)。Android 的 Unsafe 在 sun.misc.Unsafe。
+        try {
+            val unsafeCls = Class.forName("sun.misc.Unsafe")
+            val f = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }
+            val unsafe = f.get(null)
+            return unsafeCls.getMethod("allocateInstance", Class::class.java)
+                .invoke(unsafe, clazz)!!
+        } catch (e: Throwable) { if (lastErr == null) lastErr = e }
+        throw Exception("实例化 $clsName 失败: ${describe(lastErr)}" +
+            initErrorSuffix(jarFile))
     }
 
     /** 枚举 jar 内 dex 的全部类名(解析 classes*.dex 的 class_defs,不依赖 DexFile)。 */
@@ -277,15 +400,13 @@ object JarSpider {
                 m.isAccessible = true
                 return m.invoke(obj, *params)
             } catch (e: InvocationTargetException) {
-                val t = e.targetException
-                throw Exception((t?.message ?: t?.toString() ?: "$name 调用失败") +
-                    (t?.cause?.message?.let { " (cause: $it)" } ?: ""))
+                throw Exception("$name 调用失败: ${describe(e.targetException ?: e)}")
             } catch (e: Throwable) {
                 lastErr = e
             }
         }
         if (required) throw Exception("jar 源没有方法 $name" +
-            (lastErr?.message?.let { ": $it" } ?: ""))
+            (lastErr?.let { ": ${describe(it)}" } ?: ""))
         return null
     }
 
