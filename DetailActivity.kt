@@ -335,7 +335,9 @@ class DetailActivity : Activity() {
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         loadingView?.visibility = View.GONE
-                        status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""}"
+                        status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
+                            if (ProxyServer.lastSnippet.isNotEmpty())
+                                "\n代理响应: ${ProxyServer.lastSnippet}" else ""
                     }
                     override fun onPlaybackStateChanged(state: Int) {
                         loadingView?.visibility =
