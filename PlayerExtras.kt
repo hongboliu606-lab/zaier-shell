@@ -88,7 +88,7 @@ object Downloader {
                     wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zaier:download")
                     wake?.acquire(2 * 60 * 60 * 1000L)
                 } catch (e: Exception) { }
-                val headers = parseHeaders(headerJson)
+                val headers = parseHeaders(headerJson, url)
                 val isHls = format.lowercase() in listOf("hls", "m3u8") ||
                     url.lowercase().contains(".m3u8") || url.lowercase().contains("/m3u8/")
                 val baseName = sanitize(title)
@@ -111,13 +111,15 @@ object Downloader {
                     downloadHls(plan, headers, sk.out, progress)
                     doneName = sk.displayName
                 } else {
-                    val conn = open(url, headers)
+                    val opened = openFinal(url, headers)
+                    val conn = opened.conn
                     val ctype = (conn.contentType ?: "").lowercase()
-                    if (ctype.contains("mpegurl") || ctype.contains("x-mpegurl")) {
+                    if (ctype.contains("mpegurl") || ctype.contains("x-mpegurl") ||
+                        opened.finalUrl.lowercase().contains(".m3u8")) {
                         // 直链其实是 m3u8(代理地址常见):读出文本当 playlist 处理
                         val text = conn.inputStream.bufferedReader().use { it.readText() }
                         conn.disconnect()
-                        val plan = parseHls(text, url, headers, 0)
+                        val plan = parseHls(text, opened.finalUrl, headers, 0)
                         val ext = if (plan.hasMap) "mp4" else "ts"
                         val sk = Sink(appCtx, "$baseName.$ext",
                             if (ext == "mp4") "video/mp4" else "video/mp2t")
@@ -191,7 +193,7 @@ object Downloader {
             else -> "video/mp4"
         }
 
-    private fun parseHeaders(headerJson: String): Map<String, String> {
+    private fun parseHeaders(headerJson: String, url: String = ""): Map<String, String> {
         val map = LinkedHashMap<String, String>()
         try {
             val obj = JSONObject(headerJson)
@@ -201,42 +203,85 @@ object Downloader {
         if (map.keys.none { it.equals("User-Agent", true) })
             map["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+        // 播放时源给了 Referer 就用源的;没给补地址源站,防盗链 403/404 常见
+        if (map.keys.none { it.equals("Referer", true) } && url.startsWith("http")) {
+            try {
+                val u = URL(url)
+                map["Referer"] = "${u.protocol}://${u.host}/"
+            } catch (e: Exception) { }
+        }
+        if (map.keys.none { it.equals("Accept", true) }) map["Accept"] = "*/*"
         return map
     }
 
-    /** 带 header 打开连接,走壳子代理设置(ShellProxy)。 */
-    private fun open(url: String, headers: Map<String, String>): HttpURLConnection {
-        val conn = ShellProxy.openConnection(url)
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.instanceFollowRedirects = true
-        headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            conn.disconnect()
-            throw Exception("HTTP $code")
+    private class Opened(val conn: HttpURLConnection, val finalUrl: String)
+
+    /**
+     * 带播放 header 打开连接,走壳子代理;手动跟重定向(含跨协议),
+     * 返回最终地址——m3u8 相对分片必须按重定向后的地址补全,
+     * 按原地址补会 404。
+     */
+    private fun openFinal(url: String, headers: Map<String, String>): Opened {
+        var current = SpiderManager.normalizeUrl(url)
+        var hops = 0
+        while (true) {
+            val conn = ShellProxy.openConnection(current)
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            conn.instanceFollowRedirects = false
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            val code = conn.responseCode
+            if (code in 301..308 && code != 304) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrEmpty()) throw Exception("HTTP $code 无 Location")
+                if (++hops > 8) throw Exception("重定向超过8跳")
+                current = SpiderManager.normalizeUrl(
+                    URL(URL(current), location).toString())
+                continue
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                throw Exception(if (code == 404)
+                    "HTTP 404 地址失效(播放地址可能过期,重新播放这一集再下载,或换线路)"
+                    else "HTTP $code")
+            }
+            return Opened(conn, current)
         }
-        return conn
     }
 
-    private fun fetchText(url: String, headers: Map<String, String>): String {
-        val conn = open(url, headers)
+    private fun open(url: String, headers: Map<String, String>): HttpURLConnection =
+        openFinal(url, headers).conn
+
+    private fun fetchText(url: String, headers: Map<String, String>): Pair<String, String> {
+        val opened = openFinal(url, headers)
         try {
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } finally { conn.disconnect() }
+            return opened.conn.inputStream.bufferedReader().use { it.readText() } to
+                opened.finalUrl
+        } finally { opened.conn.disconnect() }
     }
 
     private fun fetchBytes(url: String, headers: Map<String, String>): ByteArray {
         var last: Exception? = null
-        repeat(3) { attempt ->
+        // 403/404 常是 UA/防盗链:依次换桌面 Chrome、okhttp UA 重试
+        val altUas = listOf(null,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+            "okhttp/4.12.0")
+        for ((attempt, ua) in altUas.withIndex()) {
             try {
-                val conn = open(url, headers)
+                val h = if (ua == null) headers else headers.toMutableMap().apply {
+                    keys.filter { it.equals("User-Agent", true) }.toList()
+                        .forEach { remove(it) }
+                    put("User-Agent", ua)
+                }
+                val conn = open(url, h)
                 try {
                     return conn.inputStream.use { it.readBytes() }
                 } finally { conn.disconnect() }
             } catch (e: Exception) {
                 last = e
-                if (attempt < 2) Thread.sleep(800L * (attempt + 1))
+                if (attempt < altUas.size - 1) Thread.sleep(600L * (attempt + 1))
             }
         }
         throw last ?: Exception("下载分片失败")
@@ -252,8 +297,10 @@ object Downloader {
         val mapUrl: String?        // EXT-X-MAP 初始化段(fMP4)
     ) { val hasMap get() = mapUrl != null }
 
-    private fun planHls(url: String, headers: Map<String, String>, depth: Int): HlsPlan =
-        parseHls(fetchText(url, headers), url, headers, depth)
+    private fun planHls(url: String, headers: Map<String, String>, depth: Int): HlsPlan {
+        val (text, finalUrl) = fetchText(url, headers)
+        return parseHls(text, finalUrl, headers, depth) // 分片按最终地址补全
+    }
 
     private fun parseHls(text: String, baseUrl: String,
                          headers: Map<String, String>, depth: Int): HlsPlan {
