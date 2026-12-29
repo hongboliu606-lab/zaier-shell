@@ -414,7 +414,9 @@ class MainActivity : Activity() {
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
         if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 海报大小设置
         val saved = prefs().getString("config_url", "") ?: ""
-        if (saved != configUrl) {
+        val force = prefs().getBoolean("force_reload_config", false)
+        if (force) prefs().edit().remove("force_reload_config").apply()
+        if (saved != configUrl || force) {
             configUrl = saved
             if (configUrl.isEmpty()) {
                 sites = JSONArray(); curSite = null; curKey = ""; curTid = null
