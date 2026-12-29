@@ -199,31 +199,68 @@ class MainActivity : Activity() {
                 status.text = "请先填接口地址"
                 showSetup()
             } else {
-                setupBox?.visibility = View.GONE
+                hideSetup()
                 loadConfig()
             }
         }
     }
 
-    /** 首次打开无配置:首页输入接口地址界面。 */
+    /** 空壳默认启动页:崽壳图标+名字+填接口入口,背景随主题渐变。 */
+    private fun hideSetup() {
+        setupBox?.visibility = View.GONE
+        (catRow.parent as? View)?.visibility = View.VISIBLE
+        searchRow.visibility = View.VISIBLE
+        grid.visibility = View.VISIBLE
+        status.visibility = View.VISIBLE
+    }
+
     private fun showSetup() {
+        (catRow.parent as? View)?.visibility = View.GONE
+        searchRow.visibility = View.GONE
+        grid.visibility = View.GONE
+        moreBtn.visibility = View.GONE
+        status.visibility = View.GONE
         if (setupBox != null) { setupBox?.visibility = View.VISIBLE; return }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.round(Color.WHITE, 18, this@MainActivity)
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(dp(16), dp(10), dp(16), dp(10)) }
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            setPadding(dp(28), dp(36), dp(28), dp(24))
         }
-        box.addView(TextView(this).apply {
-            text = "填接口地址"; textSize = 20f
-            setTextColor(Ui.BG_DARK)
-            setTypeface(typeface, Typeface.BOLD)
+        // 大图标:白圆底 + 播放键,呼应崽壳桌面图标
+        box.addView(FrameLayout(this).apply {
+            val size = dp(112)
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.WHITE)
+                setStroke(dp(3), Ui.ACCENT)
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = "▶"; textSize = 52f; gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#E53935"))
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
         })
         box.addView(TextView(this).apply {
-            text = "粘贴 tvbox.json 配置地址,确定后加载源"
-            textSize = 13f; setTextColor(Color.parseColor("#666666"))
-            setPadding(0, dp(8), 0, dp(12))
+            text = "崽儿壳子"; textSize = 34f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(18), 0, 0)
+        })
+        box.addView(TextView(this).apply {
+            text = "纯壳 · 不内置接口\n填上你的 tvbox.json 配置地址就能看"
+            textSize = 14f; gravity = Gravity.CENTER
+            setTextColor(0xE6FFFFFF.toInt())
+            setPadding(0, dp(10), 0, dp(26))
+        })
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.WHITE, 20, this@MainActivity)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        }
+        card.addView(TextView(this).apply {
+            text = "填接口地址"; textSize = 18f
+            setTextColor(Ui.BG_DARK); setTypeface(typeface, Typeface.BOLD)
         })
         val edit = EditText(this).apply {
             hint = "https://…/tvbox.json"; textSize = 14f
@@ -232,9 +269,12 @@ class MainActivity : Activity() {
             background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@MainActivity)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             minHeight = 0; minimumHeight = 0
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, dp(14), 0, 0) }
         }
-        box.addView(edit)
-        box.addView(Ui.chip(this, "确定并加载", true).apply {
+        card.addView(edit)
+        card.addView(Ui.chip(this, "确定并加载", true).apply {
+            textSize = 16f
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(0, dp(14), 0, 0) }
             setOnClickListener {
@@ -246,12 +286,22 @@ class MainActivity : Activity() {
                 configUrl = u
                 prefs().edit().putString("config_url", u).apply()
                 addHistory(u)
-                box.visibility = View.GONE
+                hideSetup()
                 loadConfig()
             }
         })
+        box.addView(card)
+        box.addView(TextView(this).apply {
+            text = "⚙ 去设置里换主题 / 管接口"
+            textSize = 14f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(20), dp(16), dp(10))
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        })
         setupBox = box
-        // 插在状态行下方(顶部栏/搜索/分类/状态之后)
+        // 插在状态行下方,占满剩余高度
         rootLayout.addView(box, 4)
     }
 
