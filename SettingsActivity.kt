@@ -1,6 +1,7 @@
 package com.zaier.shell
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -62,6 +63,27 @@ class SettingsActivity : Activity() {
         }
         scroll.addView(body)
         root.addView(scroll)
+
+        // ---- 顶端三大板块:点播 / 直播 / 壁纸 ----
+        val trio = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        }
+        fun trioBtn(sym: String, label: String, act: () -> Unit) = TextView(this).apply {
+            text = "$sym\n$label"; textSize = 16f; gravity = Gravity.CENTER
+            setTextColor(Ui.BG_DARK); setTypeface(typeface, Typeface.BOLD)
+            background = Ui.round(Color.WHITE, 18, this@SettingsActivity)
+            setPadding(dp(10), dp(16), dp(10), dp(16))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(4), 0, dp(4), 0) }
+            setOnClickListener { act() }
+        }
+        trio.addView(trioBtn("🎬", "点播") { finish() })
+        trio.addView(trioBtn("📺", "直播") {
+            startActivity(Intent(this, LiveActivity::class.java)) })
+        trio.addView(trioBtn("🖼", "壁纸") {
+            startActivity(Intent(this, WallpaperActivity::class.java)) })
+        body.addView(trio)
 
         // ---- 接口 ----
         body.addView(section("接口"))
