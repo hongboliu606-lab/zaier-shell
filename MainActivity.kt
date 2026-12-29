@@ -113,7 +113,7 @@ class MainActivity : Activity() {
         topBar.addView(iconBtn("☆") { Store.showList(this, "收藏", "favs") })
         topBar.addView(iconBtn("☰") { showSitePicker() })
         topBar.addView(iconBtn("🕐") { Store.showList(this, "最近观看", "recents") })
-        topBar.addView(iconBtn("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
+        topBar.addView(iconBtn("⋮") { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(topBar)
 
         // 搜索行(默认隐藏)
