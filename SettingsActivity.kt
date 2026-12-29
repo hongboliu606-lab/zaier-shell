@@ -457,10 +457,10 @@ class SettingsActivity : Activity() {
         card2.addView(hintLabel("长按倍速(长按屏幕快进,松手恢复)").apply {
             setPadding(0, dp(16), 0, dp(8)) })
         card2.addView(speedRow("longpress_speed", 3f))
-        card2.addView(hintLabel("默认屏显比例").apply {
+        card2.addView(hintLabel("默认画幅").apply {
             setPadding(0, dp(16), 0, dp(8)) })
         card2.addView(choiceRow(
-            listOf("9:16", "原屏", "裁剪", "铺满"),
+            listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3"),
             prefs().getString("player_ratio", "裁剪") ?: "裁剪"
         ) { v -> prefs().edit().putString("player_ratio", v).apply() })
         // 开关区整块折叠
