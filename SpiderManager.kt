@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.IDN
 import java.net.URL
 import java.util.concurrent.Executors
 
@@ -131,11 +132,108 @@ object SpiderManager {
         }
     }
 
+    /** 中文域名转 punycode:www.饭太硬.cc -> www.xn--sss604efuw.cc,其余原样。 */
+    fun normalizeUrl(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return s
+        val m = Regex("""^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*)(.*)$""",
+            RegexOption.DOT_MATCHES_ALL).matchEntire(s) ?: return s
+        val (scheme, authority, rest) = m.destructured
+        val at = authority.lastIndexOf('@')
+        val userInfo = if (at >= 0) authority.substring(0, at + 1) else ""
+        val hostPort = if (at >= 0) authority.substring(at + 1) else authority
+        if (hostPort.startsWith("[")) return s // IPv6 不转
+        val colon = hostPort.lastIndexOf(':')
+        val host = if (colon >= 0) hostPort.substring(0, colon) else hostPort
+        val port = if (colon >= 0) hostPort.substring(colon) else ""
+        if (host.isEmpty() || host.all { it.code < 128 }) return s
+        val ascii = try { IDN.toASCII(host) } catch (e: Exception) { return s }
+        return scheme + userInfo + ascii + port + rest
+    }
+
+    /** 相对地址按基准解析,基准和目标都先做 IDN 转码。 */
+    fun resolveUrl(base: String, rel: String): String {
+        val r = normalizeUrl(rel)
+        if (Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(r)) return r
+        return try { URL(URL(normalizeUrl(base)), r).toString() }
+               catch (e: Exception) { r }
+    }
+
+    /**
+     * 解析配置:纯 JSON 直接解析;伪装成图片的配置(嗷呜/饭太硬等)
+     * JSON 藏在图片数据后面——先提取平衡的 {...} 子串,
+     * 再试图片尾巴追加的 Base64 段解码后解析。
+     */
+    fun parseConfig(bytes: ByteArray): JSONObject =
+        parseJsonText(String(bytes, Charsets.UTF_8), 0)
+            ?: throw Exception("配置不是有效 JSON(可能是网页或已失效)")
+
+    private fun parseJsonText(text: String, depth: Int): JSONObject? {
+        val t = text.trim().trimStart('﻿')
+        try { return JSONObject(t) } catch (e: Exception) { }
+        // 提取平衡括号的 JSON 对象子串(字符串/转义感知)
+        var idx = t.indexOf('{')
+        var attempts = 0
+        while (idx >= 0 && attempts < 50) {
+            attempts++
+            val end = balancedEnd(t, idx)
+            if (end > idx) {
+                try { return JSONObject(t.substring(idx, end + 1)) }
+                catch (e: Exception) { }
+            }
+            idx = t.indexOf('{', idx + 1)
+        }
+        // 兜底:第一个 { 到最后一个 }
+        val first = t.indexOf('{'); val last = t.lastIndexOf('}')
+        if (first >= 0 && last > first) {
+            try { return JSONObject(t.substring(first, last + 1)) }
+            catch (e: Exception) { }
+        }
+        // 图片尾巴追加的 Base64 JSON:取最长的几段试解码
+        if (depth < 2) {
+            val runs = Regex("[A-Za-z0-9+/=\\r\\n]{100,}").findAll(t)
+                .map { it.value.replace(Regex("\\s"), "") }
+                .filter { it.length >= 100 }
+                .sortedByDescending { it.length }.take(5)
+            for (run in runs) {
+                if (run.length % 4 == 1) continue
+                try {
+                    val padded = run + "=".repeat((4 - run.length % 4) % 4)
+                    val decoded = Base64.decode(padded, Base64.DEFAULT)
+                    parseJsonText(String(decoded, Charsets.UTF_8), depth + 1)
+                        ?.let { return it }
+                } catch (e: Exception) { }
+            }
+        }
+        return null
+    }
+
+    /** 从 start 的 { 出发找配对的 },跳过字符串内括号;找不到返回 -1。 */
+    private fun balancedEnd(t: String, start: Int): Int {
+        var depth = 0; var inStr = false; var esc = false
+        for (i in start until t.length) {
+            val c = t[i]
+            if (inStr) {
+                when {
+                    esc -> esc = false
+                    c == '\\' -> esc = true
+                    c == '"' -> inStr = false
+                }
+            } else when (c) {
+                '"' -> inStr = true
+                '{' -> depth++
+                '}' -> { depth--; if (depth == 0) return i }
+            }
+        }
+        return -1
+    }
+
     fun httpGetBytes(url: String, timeoutMs: Int): ByteArray {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = URL(normalizeUrl(url)).openConnection() as HttpURLConnection
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) ZaierShell/1.0")
+        // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
+        conn.setRequestProperty("User-Agent", "okhttp/4.12.0")
         conn.instanceFollowRedirects = true
         try {
             if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
