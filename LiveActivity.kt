@@ -154,6 +154,27 @@ class LiveActivity : Activity() {
         }
         adapter = ChannelAdapter(); listView.adapter = adapter
         root.addView(listView)
+
+        // 底部导航:影视 / 直播 / 设置
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(28), dp(8), dp(28), dp(12))
+        }
+        fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit) =
+            TextView(this).apply {
+                text = "$sym\n$label"; textSize = 13f; gravity = Gravity.CENTER
+                setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
+                if (selected) background = Ui.round(Color.WHITE, 22, this@LiveActivity)
+                setPadding(dp(26), dp(5), dp(26), dp(5))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener { act() }
+            }
+        bottom.addView(navBtn("🎬", "影视", false) { finish() })
+        bottom.addView(navBtn("📺", "直播", true) { })
+        bottom.addView(navBtn("⚙", "设置", false) {
+            startActivity(Intent(this, SettingsActivity::class.java)) })
+        root.addView(bottom)
         Ui.applyBarInsets(root)
         setContentView(root)
 
