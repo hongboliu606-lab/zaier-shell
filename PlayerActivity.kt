@@ -822,13 +822,13 @@ class PlayerActivity : Activity() {
                         else {
                             resolving = false
                             hint.visibility = View.GONE
-                            Toast.makeText(this, "解析失败: $err", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "解析失败: " + SpiderManager.resultError(result, loadErr, "源加载失败"), Toast.LENGTH_LONG).show()
                         }
                     }
                 } else {
                     resolving = false
                     hint.visibility = View.GONE
-                    Toast.makeText(this, "解析失败: $err", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空"), Toast.LENGTH_LONG).show()
                 }
                 return@call
             }
@@ -887,7 +887,7 @@ class PlayerActivity : Activity() {
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         Toast.makeText(this@PlayerActivity,
-                            "播放失败: ${error.message}", Toast.LENGTH_LONG).show()
+                            "播放失败: ${error.errorCodeName} ${error.message ?: ""}", Toast.LENGTH_LONG).show()
                     }
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (manualOrientation) return
@@ -971,7 +971,7 @@ class PlayerActivity : Activity() {
             if (headers.isNotEmpty()) p.setDataSource(url, headers) else p.setDataSource(url)
             p.prepareAsync()
         } catch (e: Exception) {
-            Toast.makeText(this, "IJK启动失败: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "IJK启动失败: ${SpiderManager.describeError(e)}", Toast.LENGTH_LONG).show()
         }
         applyRatio(); refreshPlayBtn()
     }
