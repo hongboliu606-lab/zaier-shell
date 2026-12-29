@@ -25,6 +25,8 @@ class MainActivity : Activity() {
     private lateinit var catRow: LinearLayout
     private lateinit var catScroll: HorizontalScrollView
     private lateinit var grid: GridView
+    private lateinit var gridWrap: FrameLayout
+    private lateinit var refreshHint: TextView
     private lateinit var moreBtn: Button
     private lateinit var siteNameTv: TextView
     private lateinit var searchRow: LinearLayout
@@ -233,10 +235,25 @@ class MainActivity : Activity() {
             horizontalSpacing = dp(10); verticalSpacing = dp(12)
             setPadding(dp(12), dp(4), dp(12), dp(8))
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         adapter = VodAdapter(); grid.adapter = adapter
-        root.addView(grid)
+        // 下拉刷新:海报网格外包一层,顶部居中提示
+        gridWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        gridWrap.addView(grid)
+        refreshHint = TextView(this).apply {
+            text = "下拉刷新"; textSize = 13f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); visibility = View.GONE
+            background = Ui.round(0x66000000, 14, this@MainActivity)
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            layoutParams = FrameLayout.LayoutParams(-2, -2,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                setMargins(0, dp(8), 0, 0) }
+        }
+        gridWrap.addView(refreshHint)
+        root.addView(gridWrap)
         moreBtn = Ui.chip(this, "加载下一页").apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
@@ -254,16 +271,19 @@ class MainActivity : Activity() {
         })
 
         // 左右滑切分类:左滑下一分类、右滑上一分类;横向占优才锁定,不抢上下滚动
+        // 下拉刷新:列表在顶部时下拉,松开刷新当前分类/推荐(设置可关)
         var swipeDownX = 0f; var swipeDownY = 0f; var swipeLock = false; var swipeDone = false
+        var pullLock = false
         grid.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     swipeDownX = e.x; swipeDownY = e.y; swipeLock = false; swipeDone = false
+                    pullLock = false
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - swipeDownX; val dy = e.y - swipeDownY
-                    if (!swipeLock && kotlin.math.abs(dx) > dp(24) &&
+                    if (!swipeLock && !pullLock && kotlin.math.abs(dx) > dp(24) &&
                         kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
                         swipeLock = true
                         v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -272,12 +292,33 @@ class MainActivity : Activity() {
                         swipeDone = true
                         switchCategoryBySwipe(if (dx < 0) 1 else -1)
                     }
-                    swipeLock
+                    if (!swipeLock && !searching &&
+                        prefs().getBoolean("pull_refresh", true) &&
+                        dy > dp(10) && dy > kotlin.math.abs(dx) * 1.5f &&
+                        grid.firstVisiblePosition == 0 &&
+                        (grid.getChildAt(0)?.top ?: 0) >= grid.paddingTop - dp(2)) {
+                        pullLock = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (pullLock) {
+                        val pull = dy.coerceAtLeast(0f)
+                        grid.translationY = minOf(pull / 2, dp(48).toFloat())
+                        refreshHint.text = if (pull > dp(72)) "松开刷新" else "下拉刷新"
+                        refreshHint.visibility = View.VISIBLE
+                    }
+                    swipeLock || pullLock
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val was = swipeLock; swipeLock = false; was
+                    val dy = e.y - swipeDownY
+                    val was = swipeLock || pullLock
+                    if (pullLock && e.actionMasked == MotionEvent.ACTION_UP &&
+                        dy > dp(72)) refreshCurrent()
+                    swipeLock = false; pullLock = false
+                    grid.translationY = 0f
+                    refreshHint.visibility = View.GONE
+                    was
                 }
-                else -> swipeLock
+                else -> swipeLock || pullLock
             }
         }
 
@@ -438,14 +479,14 @@ class MainActivity : Activity() {
         setupBox?.visibility = View.GONE
         (catRow.parent as? View)?.visibility = View.VISIBLE
         searchRow.visibility = View.VISIBLE
-        grid.visibility = View.VISIBLE
+        gridWrap.visibility = View.VISIBLE
         status.visibility = View.VISIBLE
     }
 
     private fun showSetup() {
         (catRow.parent as? View)?.visibility = View.GONE
         searchRow.visibility = View.GONE
-        grid.visibility = View.GONE
+        gridWrap.visibility = View.GONE
         moreBtn.visibility = View.GONE
         status.visibility = View.GONE
         if (setupBox != null) { setupBox?.visibility = View.VISIBLE; return }
@@ -1153,6 +1194,15 @@ class MainActivity : Activity() {
                 status.text = "首页推荐为空: " + SpiderManager.resultError(result, err, "推荐返回为空")
             }
         }
+    }
+
+    /** 下拉刷新:清列表缓存,重拉当前分类第一页或首页推荐。 */
+    private fun refreshCurrent() {
+        if (curKey.isEmpty() || searching) return
+        SpiderManager.clearListCache()
+        status.text = "正在刷新…"
+        val tid = curTid
+        if (tid != null) loadCategory(tid, 1, false) else loadHomeVideo()
     }
 
     /** 滑动到底/点按钮加载下一页:防重复,到底提示。 */
