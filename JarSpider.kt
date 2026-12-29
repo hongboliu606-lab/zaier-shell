@@ -117,6 +117,19 @@ object JarSpider {
         // 有些 jar 的 init 里直接用基类 context 字段/Init.context() 取
         // getSharedPreferences,字段为 null 就 NPE(Appgz.init)。init 前先注入。
         injectContext(obj, app)
+        // FongMi 基类 siteKey 字段:部分源靠它拼代理/区分站,init 前注入
+        try {
+            var c: Class<*>? = obj.javaClass
+            while (c != null) {
+                val f = c.declaredFields.firstOrNull { it.name == "siteKey" }
+                if (f != null) {
+                    f.isAccessible = true
+                    if (f.get(obj) == null) f.set(obj, key)
+                    break
+                }
+                c = c.superclass
+            }
+        } catch (e: Throwable) { }
         // init 多签名容错:init(Context,String) 优先;某个签名抛错再试下一个,
         // 全失败才报错(带 Init.init 失败原因)。
         val initCandidates = listOf(
@@ -384,6 +397,7 @@ object JarSpider {
     fun call(key: String, method: String, args: JSONArray): JSONObject {
         val e = entries[key] ?: throw Exception("jar 源未加载: $key")
         curKey = key
+        val logMark = com.github.catvod.crawler.SpiderDebug.mark()
         val ret: Any? = when (method) {
             "homeContent" -> invokeAny(e.obj, method, listOf(
                 arrayOf<Any?>(args.optBoolean(0, false)),
@@ -419,8 +433,13 @@ object JarSpider {
         // guard 委托内部失败常被吞掉返回 null/空串,界面只会看到「失败: null」。
         // 分类/详情/播放返回空直接报错说清;首页/搜索空返回容忍(可能真没结果)。
         val emptyRet = ret == null || (ret is String && ret.isBlank())
-        if (emptyRet && method in listOf("categoryContent", "detailContent", "playerContent"))
-            throw Exception("$method 返回空(源内部失败被 guard 吞掉,常见缺壳子兼容类或源站请求失败)")
+        if (emptyRet && method in listOf("categoryContent", "detailContent", "playerContent")) {
+            // guard 内部失败常只打 SpiderDebug.log 就吞掉:把本次调用日志拼进报错定位
+            val logs = com.github.catvod.crawler.SpiderDebug.since(logMark)
+                .ifEmpty { com.github.catvod.crawler.SpiderDebug.recent(5) }
+            throw Exception("$method 返回空(源内部失败被 guard 吞掉,常见缺壳子兼容类或源站请求失败)" +
+                if (logs.isEmpty()) " [guard 无日志]" else " [guard日志: $logs]")
+        }
         val obj = when (ret) {
             null -> JSONObject()
             is JSONObject -> ret
@@ -428,6 +447,13 @@ object JarSpider {
             is String -> try { JSONObject(ret) }
                 catch (ex: Exception) { JSONObject().put("value", ret) }
             else -> JSONObject().put("value", ret.toString())
+        }
+        if (method == "detailContent" &&
+            (obj.optJSONArray("list")?.length() ?: 0) == 0 &&
+            obj.optString("url").isEmpty()) {
+            val logs = com.github.catvod.crawler.SpiderDebug.since(logMark)
+            if (logs.isNotEmpty())
+                throw Exception("$method 返回空列表 [guard日志: $logs]")
         }
         normalizeResult(key, method, obj)
         return obj
