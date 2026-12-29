@@ -52,8 +52,8 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply { rootLayout = this
             orientation = LinearLayout.VERTICAL
-            background = Ui.bgGradient()
         }
+        Ui.applyBackground(this, root)
         // 顶部栏:圆形图标 + 源名 | 搜索 收藏 源列表 最近
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -148,19 +148,18 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(28), dp(8), dp(28), dp(12))
         }
-        fun navBtn(sym: String, selected: Boolean, act: () -> Unit): TextView =
+        fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
-                text = sym; textSize = 24f; gravity = Gravity.CENTER
+                text = "$sym\n$label"; textSize = 13f; gravity = Gravity.CENTER
                 setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
                 if (selected) background = Ui.round(Color.WHITE, 22, this@MainActivity)
                 setPadding(dp(26), dp(5), dp(26), dp(5))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener { act() }
             }
-        bottom.addView(navBtn("🎬", true) { })
-        bottom.addView(navBtn("📺", false) { startActivity(Intent(this, LiveActivity::class.java)) })
-        bottom.addView(navBtn("▶", false) { Store.showList(this, "最近观看", "recents") })
-        bottom.addView(navBtn("⚙", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
+        bottom.addView(navBtn("🎬", "影视", true) { })
+        bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
+        bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bottom)
         Ui.applyBarInsets(root)
         setContentView(root)
@@ -189,6 +188,7 @@ class MainActivity : Activity() {
         super.onResume()
         val themeKey = prefs().getString("theme", "teal")
         if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
+        Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
         val saved = prefs().getString("config_url", "") ?: ""
         if (saved != configUrl) {
             configUrl = saved
