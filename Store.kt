@@ -34,7 +34,20 @@ object Store {
             .put("apiUrl", apiUrl).put("ext", ext)
 
     fun addFav(ctx: Context, item: JSONObject) = add(ctx, "favs", item, 200)
-    fun addRecent(ctx: Context, item: JSONObject) = add(ctx, "recents", item, 50)
+
+    /** 观看历史上限 30 条,超了删最旧;设置里关了「记录观看历史」则不再记录。 */
+    fun addRecent(ctx: Context, item: JSONObject) {
+        val enabled = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getBoolean("history_enabled", true)
+        if (!enabled) return
+        add(ctx, "recents", item, 30)
+    }
+
+    fun recentCount(ctx: Context): Int = read(ctx, "recents").length()
+
+    fun clearRecent(ctx: Context) {
+        prefs(ctx).edit().remove("recents").apply()
+    }
     fun isFav(ctx: Context, key: String, vodId: String): Boolean {
         val arr = read(ctx, "favs")
         for (i in 0 until arr.length()) {
