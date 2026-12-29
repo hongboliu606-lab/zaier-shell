@@ -32,6 +32,7 @@ class SettingsActivity : Activity() {
 
     // 子面板控件引用(异步回调刷新用)
     private var urlEdit: EditText? = null
+    private var liveEditRef: EditText? = null
     private var histBox: LinearLayout? = null
     private var pySub: TextView? = null
     private var jsSub: TextView? = null
@@ -43,6 +44,32 @@ class SettingsActivity : Activity() {
         private const val REQ_EXPORT = 41
         private const val REQ_IMPORT = 42
         private const val REQ_OCR = 43
+        private const val REQ_IMPORT_VOD = 44
+        private const val REQ_IMPORT_LIVE = 45
+    }
+
+    /** 输入框后面的导入文件图标:点选本地 json/txt/m3u 导入。 */
+    private fun importIcon(kind: String) = TextView(this).apply {
+        text = "📂"; textSize = 22f; gravity = Gravity.CENTER
+        setPadding(dp(10), dp(4), dp(2), dp(4))
+        contentDescription = "导入文件"
+        setOnClickListener {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                    "application/json", "text/plain", "text/*",
+                    "audio/x-mpegurl", "application/x-mpegurl",
+                    "application/octet-stream"))
+            }
+            try {
+                startActivityForResult(intent,
+                    if (kind == "vod") REQ_IMPORT_VOD else REQ_IMPORT_LIVE)
+            } catch (e: Exception) {
+                Toast.makeText(this@SettingsActivity,
+                    "打不开文件选择器:${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -280,10 +307,15 @@ class SettingsActivity : Activity() {
             background = Ui.round(Color.parseColor("#F2F2F2"), 10, this@SettingsActivity)
             setPadding(dp(12), dp(6), dp(12), dp(6))
             minHeight = 0; minimumHeight = 0
-            layoutParams = LinearLayout.LayoutParams(-1, dp(40))
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
         }
         urlEdit = edit
-        card1.addView(edit)
+        card1.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(edit)
+            addView(importIcon("vod"))
+        })
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14), 0, 0)
@@ -347,8 +379,15 @@ class SettingsActivity : Activity() {
             background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@SettingsActivity)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             minHeight = 0; minimumHeight = 0
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        cardLive.addView(liveEdit)
+        liveEditRef = liveEdit
+        cardLive.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(liveEdit)
+            addView(importIcon("live"))
+        })
         val liveBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14), 0, 0)
@@ -708,6 +747,39 @@ class SettingsActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri: Uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
+        if (requestCode == REQ_IMPORT_VOD || requestCode == REQ_IMPORT_LIVE) {
+            val kind = if (requestCode == REQ_IMPORT_VOD) "vod" else "live"
+            Toast.makeText(this, "导入中…", Toast.LENGTH_SHORT).show()
+            thread {
+                try {
+                    val addr = SpiderManager.importLocalFile(this, uri, kind)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (kind == "vod") {
+                            urlEdit?.setText(addr)
+                            saveUrl(addr)
+                            Toast.makeText(this,
+                                "接口文件已导入,返回首页加载",
+                                Toast.LENGTH_LONG).show()
+                            finish()
+                        } else {
+                            liveEditRef?.setText(addr)
+                            prefs().edit().putString("live_url", addr).apply()
+                            Toast.makeText(this,
+                                "直播订阅已导入,去直播页看",
+                                Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed)
+                            Toast.makeText(this, "导入失败:${e.message}",
+                                Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            return
+        }
         if (requestCode == REQ_OCR) {
             Toast.makeText(this, "OCR 识别中…", Toast.LENGTH_SHORT).show()
             try {
