@@ -490,19 +490,36 @@ object SpiderManager {
     }
 
     fun httpGetBytes(url: String, timeoutMs: Int, ua: String = ""): ByteArray {
-        val (realUrl, hostHeader) = dohUrl(normalizeUrl(url))
-        val conn = URL(realUrl).openConnection() as HttpURLConnection
-        conn.connectTimeout = timeoutMs
-        conn.readTimeout = timeoutMs
-        // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
-        conn.setRequestProperty("User-Agent", ua.ifEmpty { "okhttp/4.12.0" })
-        if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
-        conn.instanceFollowRedirects = true
-        try {
-            if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
-            return conn.inputStream.readBytes()
-        } finally {
-            conn.disconnect()
+        // 手动跟随重定向:HttpURLConnection 不跟 http<->https 跨协议跳转,
+        // 嗷呜等接口 302 到 https 就报 HTTP 302。相对 Location 按当前
+        // 逻辑地址解析;每跳重新走 normalizeUrl(中文域名)+dohUrl。
+        var logical = normalizeUrl(url)
+        var hops = 0
+        while (true) {
+            val (realUrl, hostHeader) = dohUrl(logical)
+            val conn = URL(realUrl).openConnection() as HttpURLConnection
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
+            conn.setRequestProperty("User-Agent", ua.ifEmpty { "okhttp/4.12.0" })
+            if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
+            conn.instanceFollowRedirects = false
+            try {
+                val code = conn.responseCode
+                if (code in 301..308 && code != 304) {
+                    val location = conn.getHeaderField("Location")
+                    if (location.isNullOrEmpty())
+                        throw Exception("HTTP $code 无 Location")
+                    if (++hops > 5) throw Exception("HTTP $code 重定向超过5跳")
+                    // DoH 直连 IP 时相对 Location 不能按 IP 解析,按逻辑地址
+                    logical = normalizeUrl(URL(URL(logical), location).toString())
+                    continue
+                }
+                if (code !in 200..299) throw Exception("HTTP " + code)
+                return conn.inputStream.readBytes()
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 }
