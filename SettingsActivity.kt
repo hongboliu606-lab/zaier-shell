@@ -42,6 +42,7 @@ class SettingsActivity : Activity() {
     companion object {
         private const val REQ_EXPORT = 41
         private const val REQ_IMPORT = 42
+        private const val REQ_OCR = 43
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -448,9 +449,18 @@ class SettingsActivity : Activity() {
         val card2 = card()
         card2.addView(hintLabel("默认播放内核(全屏菜单也可切换)"))
         card2.addView(choiceRow(
-            listOf("EXO", "IJK"),
-            if (prefs().getString("default_player", "exo") == "ijk") "IJK" else "EXO"
+            listOf("EXO", "IJK", "MPV"),
+            when (prefs().getString("default_player", "exo")) {
+                "ijk" -> "IJK"; "mpv" -> "MPV"; else -> "EXO"
+            }
         ) { v -> prefs().edit().putString("default_player", v.lowercase()).apply() })
+        card2.addView(hintLabel("JS 源引擎(WebView 兼容最好;QuickJS 更轻,失败自动回退)").apply {
+            setPadding(0, dp(16), 0, dp(8)) })
+        card2.addView(choiceRow(
+            listOf("WebView", "QuickJS"),
+            if (prefs().getString("js_engine", "webview") == "quickjs") "QuickJS"
+            else "WebView"
+        ) { v -> prefs().edit().putString("js_engine", v.lowercase()).apply() })
         card2.addView(hintLabel("默认倍速(进播放时)").apply {
             setPadding(0, dp(16), 0, dp(8)) })
         card2.addView(speedRow("default_speed", 1f))
@@ -521,13 +531,50 @@ class SettingsActivity : Activity() {
             "引擎:Chaquopy 17.2.0 · Python 3.11\n已装 pip 包:requests、pycryptodome\n" +
             "py 源:api 以 .py 结尾的站点,下载缓存到本地后运行,支持 localProxy 海报代理。")
         jsSub = pluginRow(cardP, "🟨 JS 插件", "统计中…",
-            "引擎:系统 WebView(Chrome 内核)JS 引擎\n" +
+            "引擎:系统 WebView(Chrome 内核)JS 引擎,或 QuickJS(播放设置里切换)\n" +
             "js 源:api 以 .js 结尾的 CatVod 风格源(init/home/category/detail/search/play)," +
             "同步 req 桥接本地网络请求。")
         jarSub = pluginRow(cardP, "☕ Jar 插件", "统计中…",
             "引擎:DexClassLoader 动态加载 jar(dex)\n" +
             "jar 源:api 为 csp_Xxx 的站点,jar 地址取配置 spider 字段,下载缓存后反射调用。\n" +
             "个别混淆 jar 或依赖其他壳子基类的 jar 可能跑不了。")
+        // 参考图模块管理逐项归入插件栏:能真接入的标已接入,不能的标明原因
+        pluginRow(cardP, "🎬 MPV 插件", "✅ 已接入 · 全屏内核可选 MPV(安卓8.0+)",
+            "libmpv 1.5.1(Maven io.github.midasvo:libmpv,含 FFmpeg/libplacebo)。\n" +
+            "播放设置默认内核或全屏菜单「内核」里选 MPV;硬解/软解、倍速、选集、" +
+            "记忆进度、请求头、壳子代理(http)都已接。格式兼容比 EXO/IJK 更广。\n" +
+            "代价:安装包变大;GPL-3.0 许可。")
+        pluginRow(cardP, "⚡ QuickJS 插件", "✅ 已接入 · JS 源可选引擎",
+            "app.cash.quickjs 0.9.2。播放设置「JS 源引擎」切到 QuickJS 后," +
+            "js 源改用 QuickJS 同步执行(async/await 剥掉后跑同步 req 桥);" +
+            "加载失败自动回退 WebView,不影响进站。\n" +
+            "适合纯 req+JSON 的源;依赖浏览器 API/cheerio 的源请用 WebView。")
+        pluginRow(cardP, "🔤 OCR 插件", "✅ 已接入 · 选图识字提取接口地址",
+            "ML Kit 中文文字识别(离线,模型随包)。点下面「OCR 选图识字」选一张" +
+            "截图/图片,识别出的文字和网址可复制;识别到网址可一键设为点播接口。")
+        val ocrBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        ocrBtnRow.addView(Ui.chip(this, "🔤 OCR 选图识字").apply {
+            setOnClickListener { pickOcrImage() }
+        })
+        cardP.addView(ocrBtnRow)
+        pluginRow(cardP, "🟢 Node.js 插件", "⛔ 未接入 · 用不上且体积大",
+            "Node.js 是给 JS 源提供 Node API(fs/http 等)的运行时。咱们的 js 源是" +
+            "CatVod 风格,只用 req 桥,WebView/QuickJS 已覆盖;真塞 Node 运行时" +
+            "安装包要大几十 MB,没有源需要它,故不接入。")
+        pluginRow(cardP, "⚡ Thunder 迅雷插件", "⛔ 未接入 · 迅雷 SDK 闭源需授权",
+            "迅雷模块是磁力/ed2k/thunder:// 链接的下载与边下边播。迅雷 SDK 不公开" +
+            "分发、需商务授权,壳子拿不到。遇到这类链接可复制到迅雷 App 里下;" +
+            "普通 http/m3u8 下载壳子已有(播放菜单「下载」)。")
+        pluginRow(cardP, "🎙 Silero 插件", "⛔ 未接入 · 语音活动检测,暂无场景",
+            "Silero VAD 是判断「有没有人说话」的语音模型,给语音搜索/语音唤醒打底。" +
+            "壳子现在没有语音功能,接入还要带 ONNX 运行时(几十 MB);" +
+            "以后做语音搜索时再加。")
+        pluginRow(cardP, "💿 BD-J 插件", "⛔ 未接入 · 蓝光光盘菜单,无关",
+            "BD-J 是蓝光光盘的 Java 交互菜单运行时,只对原盘 ISO/光盘有意义;" +
+            "在线源都是流媒体地址,用不上,安卓上也没有现成可用库,故不接入。")
         val jarBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, 0)
@@ -609,11 +656,78 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun pickOcrImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try { startActivityForResult(intent, REQ_OCR) }
+        catch (e: Exception) {
+            Toast.makeText(this, "打不开图片选择器:${e.message}",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** OCR 识别结果:全文可复制;识别到网址可一键设为点播接口。 */
+    private fun showOcrResult(text: String) {
+        val urls = Regex("""https?://[^\s"'<>\u4e00-\u9fff]+""")
+            .findAll(text).map { it.value.trimEnd('.', ',', ')', ']', '。', '，') }
+            .distinct().toList()
+        val tv = TextView(this).apply {
+            this.text = if (text.isBlank()) "(没识别到文字,换张清晰点的图试试)" else text
+            textSize = 14f; setTextIsSelectable(true)
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+        fun copy(label: String, t: String) {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, t))
+            Toast.makeText(this, "已复制$label", Toast.LENGTH_SHORT).show()
+        }
+        val builder = android.app.AlertDialog.Builder(this)
+            .setTitle("OCR 识别结果")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("复制全文") { _, _ -> copy("识别文字", text) }
+            .setNegativeButton("关闭", null)
+        if (urls.isNotEmpty()) {
+            builder.setNeutralButton("设为接口") { _, _ ->
+                val url = urls.first()
+                prefs().edit().putString("config_url", url).apply()
+                Toast.makeText(this, "已设为点播接口:$url\n回首页自动加载",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+        builder.show()
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri: Uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
+        if (requestCode == REQ_OCR) {
+            Toast.makeText(this, "OCR 识别中…", Toast.LENGTH_SHORT).show()
+            try {
+                val image = com.google.mlkit.vision.common.InputImage
+                    .fromFilePath(this, uri)
+                val recognizer = com.google.mlkit.vision.text.TextRecognition
+                    .getClient(com.google.mlkit.vision.text.chinese
+                        .ChineseTextRecognizerOptions.Builder().build())
+                recognizer.process(image)
+                    .addOnSuccessListener { result ->
+                        if (!isFinishing && !isDestroyed) showOcrResult(result.text)
+                        recognizer.close()
+                    }
+                    .addOnFailureListener { e ->
+                        Toast.makeText(this, "OCR 失败:${e.message}",
+                            Toast.LENGTH_LONG).show()
+                        recognizer.close()
+                    }
+            } catch (e: Exception) {
+                Toast.makeText(this, "OCR 失败:${e.message}", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         thread {
             var msg: String
             try {
