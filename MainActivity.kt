@@ -482,7 +482,7 @@ class MainActivity : Activity() {
                     else status.text = "配置里没有可用的 py/js/jar 源"
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "配置加载失败: ${e.message}(点⚙换地址)" }
+                runOnUiThread { status.text = "配置加载失败: ${SpiderManager.describeError(e)}(点⚙换地址)" }
             }
         }
     }
@@ -861,7 +861,7 @@ class MainActivity : Activity() {
         SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
             if (seq != searchSeq) return@call
             val list = result?.optJSONArray("list")
-            if (list == null) { status.text = "搜索失败: $err"; return@call }
+            if (list == null) { status.text = "搜索失败: " + SpiderManager.resultError(result, err, "搜索返回为空"); return@call }
             showList(list, false)
             status.text = "搜索「$kw」· ${list.length()} 条"
             moreBtn.visibility = View.GONE
@@ -948,7 +948,7 @@ class MainActivity : Activity() {
         SpiderManager.call(key, "homeContent", JSONArray().put(true)) { result, err ->
             if (key != curKey) return@call
             if (err != null || result == null) {
-                status.text = "分类加载失败: $err"; loadHomeVideo(); return@call
+                status.text = "分类加载失败: " + SpiderManager.resultError(result, err, "分类返回为空"); loadHomeVideo(); return@call
             }
             val classes = result.optJSONArray("class") ?: JSONArray()
             homeFilters = result.optJSONObject("filters")
@@ -993,7 +993,7 @@ class MainActivity : Activity() {
                 loadCategory(fallbackTid, 1, false)
             } else {
                 curTid = null; updateFilterBtn()
-                status.text = "首页推荐为空" + if (err != null) ": $err" else ""
+                status.text = "首页推荐为空: " + SpiderManager.resultError(result, err, "推荐返回为空")
             }
         }
     }
@@ -1050,7 +1050,7 @@ class MainActivity : Activity() {
             updateFilterBtn()
             val list = result?.optJSONArray("list")
             if (list == null) {
-                status.text = "列表加载失败: $err"
+                status.text = "列表加载失败: " + SpiderManager.resultError(result, err, "列表返回为空")
                 updateMoreBtn(); return@call
             }
             if (list.length() == 0) {
