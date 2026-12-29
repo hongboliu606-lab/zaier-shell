@@ -3,6 +3,7 @@ package com.zaier.shell
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -29,26 +30,42 @@ class SiteActivity : Activity() {
         val apiUrl = intent.getStringExtra("apiUrl") ?: ""
         val ext = intent.getStringExtra("ext") ?: ""
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG_DARK)
+            setPadding(Ui.dp(this@SiteActivity, 12), Ui.dp(this@SiteActivity, 12),
+                Ui.dp(this@SiteActivity, 12), Ui.dp(this@SiteActivity, 12))
+        }
         val searchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val searchEdit = EditText(this).apply {
             hint = "搜索"; setSingleLine(true)
+            setTextColor(Color.WHITE); setHintTextColor(0xFF9FC4B8.toInt())
+            background = Ui.round(Ui.CARD, 10, this@SiteActivity)
+            setPadding(Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 10),
+                Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 10))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val searchBtn = Button(this).apply { text = "搜" }
+        val searchBtn = Ui.chip(this, "搜", true).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(Ui.dp(this@SiteActivity, 10), 0, 0, 0) }
+        }
         searchRow.addView(searchEdit); searchRow.addView(searchBtn)
-        val catScroll = HorizontalScrollView(this)
+        val catScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; setPadding(0, Ui.dp(this@SiteActivity, 10), 0, Ui.dp(this@SiteActivity, 4)) }
         catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         catScroll.addView(catRow)
-        status = TextView(this).apply { text = "正在加载源…" }
+        status = Ui.label(this, "正在加载源…", 15f).apply {
+            setPadding(0, Ui.dp(this@SiteActivity, 6), 0, Ui.dp(this@SiteActivity, 8))
+        }
         grid = GridView(this).apply {
             numColumns = 3
+            horizontalSpacing = Ui.dp(this@SiteActivity, 10)
+            verticalSpacing = Ui.dp(this@SiteActivity, 12)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         adapter = VodAdapter()
         grid.adapter = adapter
-        moreBtn = Button(this).apply { text = "加载下一页"; visibility = View.GONE }
+        moreBtn = Ui.chip(this, "加载下一页").apply { visibility = View.GONE }
         root.addView(searchRow); root.addView(catScroll); root.addView(status)
         root.addView(grid); root.addView(moreBtn)
         setContentView(root)
@@ -64,6 +81,7 @@ class SiteActivity : Activity() {
                 putExtra("key", key)
                 putExtra("vodId", vod.optString("vod_id"))
                 putExtra("vodName", vod.optString("vod_name"))
+                putExtra("siteName", title.toString())
             })
         }
 
@@ -91,9 +109,17 @@ class SiteActivity : Activity() {
                 val c = classes.optJSONObject(i) ?: continue
                 val tid = c.optString("type_id")
                 if (firstTid == null) firstTid = tid
-                val btn = Button(this).apply {
-                    text = c.optString("type_name", tid)
-                    setOnClickListener { loadCategory(tid, 1, false) }
+                val btn = Ui.chip(this, c.optString("type_name", tid), tid == curTid)
+                btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    setMargins(0, 0, Ui.dp(this@SiteActivity, 8), 0) }
+                btn.setOnClickListener {
+                    for (j in 0 until catRow.childCount) {
+                        val b = catRow.getChildAt(j) as? Button ?: continue
+                        b.background = Ui.round(Ui.BTN, 10, this@SiteActivity)
+                        b.setTextColor(Ui.BTN_TEXT)
+                    }
+                    btn.background = Ui.round(Ui.ACCENT, 10, this@SiteActivity)
+                    loadCategory(tid, 1, false)
                 }
                 catRow.addView(btn)
             }
@@ -172,15 +198,21 @@ class SiteActivity : Activity() {
             } else {
                 cell = LinearLayout(this@SiteActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(6, 6, 6, 6)
+                    background = Ui.round(Ui.CARD, 14, this@SiteActivity)
+                    setPadding(Ui.dp(this@SiteActivity, 6), Ui.dp(this@SiteActivity, 6),
+                        Ui.dp(this@SiteActivity, 6), Ui.dp(this@SiteActivity, 8))
                 }
                 iv = ImageView(this@SiteActivity).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, 320)
                     scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = Ui.round(Ui.BG_DARK, 10, this@SiteActivity)
+                    clipToOutline = true
                 }
                 tv = TextView(this@SiteActivity).apply {
                     maxLines = 2; gravity = Gravity.CENTER; textSize = 12f
+                    setTextColor(Color.WHITE)
+                    setPadding(0, Ui.dp(this@SiteActivity, 6), 0, 0)
                 }
                 cell.addView(iv); cell.addView(tv)
             }
