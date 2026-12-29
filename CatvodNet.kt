@@ -206,18 +206,19 @@ class OkHttp {
         }
 
         @JvmStatic
-        fun string(url: String): String = string(url, null, null)
+        fun string(url: String): String =
+            OkRequest(GET, url, null, null, null).execute(client()).body
 
         @JvmStatic
-        fun string(proxy: Boolean, url: String): String = string(url, null, null)
+        fun string(proxy: Boolean, url: String): String = string(url)
 
         @JvmStatic
         fun string(url: String, header: Map<String, String>?): String =
-            string(url, header, null)
+            OkRequest(GET, url, null, header, null).execute(client()).body
 
         @JvmStatic
         fun string(proxy: Boolean, url: String, header: Map<String, String>?): String =
-            string(url, header, null)
+            string(url, header)
 
         @JvmStatic
         fun string(url: String, header: Map<String, String>?,
