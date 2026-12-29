@@ -43,10 +43,21 @@ class MainActivity : Activity() {
         val header = Ui.label(this, "崽儿壳子", 28f, true).apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        val settingsBtn = Ui.chip(this, "⚙ 设置").apply {
+        val settingsBtn = Ui.chip(this, "⚙").apply {
             setOnClickListener { showSettings() }
         }
-        headerRow.addView(header); headerRow.addView(settingsBtn)
+        val favBtn = Ui.chip(this, "☆").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) }
+            setOnClickListener { Store.showList(this@MainActivity, "收藏", "favs") }
+        }
+        val recentBtn = Ui.chip(this, "🕐").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) }
+            setOnClickListener { Store.showList(this@MainActivity, "最近观看", "recents") }
+        }
+        headerRow.addView(header); headerRow.addView(favBtn)
+        headerRow.addView(recentBtn); headerRow.addView(settingsBtn)
         root.addView(headerRow)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         urlEdit = EditText(this).apply {
