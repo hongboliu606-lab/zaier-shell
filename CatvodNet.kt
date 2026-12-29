@@ -42,6 +42,24 @@ class OkResult(
     override fun toString(): String = body
 }
 
+const val DEFAULT_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+/** URL 里的空格/中文等非法字符百分号编码,okhttp Builder.url 遇之直接抛。 */
+fun normalizeUrl(url: String): String {
+    val sb = StringBuilder()
+    for (ch in url.trim()) {
+        when {
+            ch == ' ' -> sb.append("%20")
+            ch.code > 127 -> for (b in ch.toString().toByteArray(Charsets.UTF_8))
+                sb.append("%%%02X".format(b))
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
+
 class OkRequest(
     private val method: String,
     private val url: String,
@@ -85,16 +103,39 @@ class OkRequest(
                     null
                 }
             }
-            builder.url(target)
-            if (!header.isNullOrEmpty()) builder.headers(Headers.of(header))
+            builder.url(normalizeUrl(target))
+            // 头清洗:guard 传的头常有 null/空值、非法字符、Accept-Encoding
+            // (手动 gzip 会让 okhttp 不自动解压,上游内容变乱码被判 unavailable);
+            // Headers.of 遇非法值直接抛,整请求就没了。逐个 add 容错。
+            var hasUa = false
+            header?.forEach { (k, v) ->
+                val key = k?.trim().orEmpty()
+                val value = v?.replace("\r", "")?.replace("\n", "")?.trim().orEmpty()
+                if (key.isEmpty() || value.isEmpty()) return@forEach
+                if (key.equals("Accept-Encoding", true) ||
+                    key.equals("Content-Length", true) ||
+                    key.equals("Connection", true)) return@forEach
+                if (key.equals("User-Agent", true)) hasUa = true
+                try { builder.header(key, value) } catch (e: Throwable) { }
+            }
+            if (!hasUa) builder.header("User-Agent", DEFAULT_UA)
             if (tag != null) builder.tag(tag)
             if (method.equals("POST", true)) builder.post(body ?: FormBody.Builder().build())
             else builder.get()
-            client.newCall(builder.build()).execute().use { resp ->
-                val map = resp.headers().toMultimap()
-                respHeader?.putAll(map)
-                OkResult(resp.code(), resp.body()?.string() ?: "", map)
+            var lastErr: Throwable? = null
+            for (attempt in 0..1) {
+                try {
+                    return client.newCall(builder.build()).execute().use { resp ->
+                        val map = resp.headers().toMultimap()
+                        respHeader?.putAll(map)
+                        OkResult(resp.code(), resp.body()?.string() ?: "", map)
+                    }
+                } catch (e: Throwable) {
+                    lastErr = e
+                    if (attempt == 0) Thread.sleep(300)
+                }
             }
+            throw lastErr ?: IOException("request failed")
         } catch (e: Throwable) {
             SpiderDebug.log(e)
             OkResult(0, "", emptyMap())
@@ -160,6 +201,10 @@ class OkHttp {
         @JvmStatic
         fun getBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
             .dns(safeDns())
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -181,20 +226,29 @@ class OkHttp {
         @JvmStatic
         @Throws(IOException::class)
         fun newCall(url: String): Response =
-            client().newCall(Request.Builder().url(url).build()).execute()
+            client().newCall(Request.Builder().url(normalizeUrl(url))
+                .header("User-Agent", DEFAULT_UA).build()).execute()
 
         @JvmStatic
         @Throws(IOException::class)
         fun newCall(url: String, header: Map<String, String>?): Response {
-            val b = Request.Builder().url(url)
-            if (!header.isNullOrEmpty()) b.headers(Headers.of(header))
+            val b = Request.Builder().url(normalizeUrl(url))
+            var hasUa = false
+            header?.forEach { (k, v) ->
+                if (k.isNullOrBlank() || v.isNullOrBlank()) return@forEach
+                if (k.equals("User-Agent", true)) hasUa = true
+                try { b.header(k.trim(), v.replace("\r", "").replace("\n", "").trim()) }
+                catch (e: Throwable) { }
+            }
+            if (!hasUa) b.header("User-Agent", DEFAULT_UA)
             return client().newCall(b.build()).execute()
         }
 
         @JvmStatic
         @Throws(IOException::class)
         fun newCall(url: String, tag: String): Response =
-            client().newCall(Request.Builder().url(url).tag(tag).build()).execute()
+            client().newCall(Request.Builder().url(normalizeUrl(url))
+                .header("User-Agent", DEFAULT_UA).tag(tag).build()).execute()
 
         @JvmStatic
         fun cancel(tag: Any?) {
@@ -307,8 +361,11 @@ class OkHttp {
         @JvmStatic
         @Throws(IOException::class)
         fun getLocation(url: String, header: Map<String, String>?): String? {
-            val b = Request.Builder().url(url)
-            if (!header.isNullOrEmpty()) b.headers(Headers.of(header))
+            val b = Request.Builder().url(normalizeUrl(url))
+            header?.forEach { (k, v) ->
+                if (!k.isNullOrBlank() && !v.isNullOrBlank())
+                    try { b.header(k.trim(), v.trim()) } catch (e: Throwable) { }
+            }
             return noRedirectClient.newCall(b.build()).execute().use {
                 getLocation(it.headers().toMultimap())
             }
