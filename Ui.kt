@@ -12,6 +12,8 @@ import android.view.WindowInsets
 import android.os.Build
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
 
 /** 全局配色与圆角控件:主题可切换(设置页「主题」栏),背景代码渐变,无外部图片。 */
 object Ui {
@@ -182,6 +184,16 @@ object Ui {
      * 很多源的 m3u8 是代理地址(如 .../m3u8/proxy?path=xx.m3u8),路径段没有 .m3u8 后缀,
      * MediaItem.fromUri 会误判成普通文件导致播放失败,必须显式给 mimeType。
      */
+    /**
+     * 快速首帧缓冲:起播只等约1秒、卡顿后约2秒就续播(默认要等更多),
+     * 同时最大缓冲拉到2分钟减少中途卡顿;回退缓冲30秒方便拖回。
+     */
+    fun loadControl(): LoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(15000, 120000, 1000, 2000)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .setBackBuffer(30000, true)
+        .build()
+
     fun mediaItem(url: String, format: String = ""): MediaItem {
         val f = format.lowercase()
         val u = url.lowercase()
