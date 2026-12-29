@@ -553,11 +553,12 @@ class LiveActivity : Activity() {
         ShellProxy.apply(this) // 直播 EXO 同样走壳子代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
+            .setConnectTimeoutMs(8000)
             .setReadTimeoutMs(30000)
             .setDefaultRequestProperties(headers)
         player?.release()
         player = ExoPlayer.Builder(this)
+            .setLoadControl(Ui.loadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
             .also { exo ->
