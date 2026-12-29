@@ -1004,17 +1004,20 @@ class SettingsActivity : Activity() {
         val out = ArrayList<Triple<String, Long, Uri>>()
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             try {
-                val col = android.provider.MediaStore.Downloads
-                contentResolver.query(col.EXTERNAL_CONTENT_URI,
-                    arrayOf(col._ID, col.DISPLAY_NAME, col.SIZE),
-                    "${col.RELATIVE_PATH} LIKE ? AND ${col.IS_PENDING}=0",
+                contentResolver.query(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(android.provider.MediaStore.Downloads._ID,
+                        android.provider.MediaStore.Downloads.DISPLAY_NAME,
+                        android.provider.MediaStore.Downloads.SIZE),
+                    "relative_path LIKE ? AND is_pending=0",
                     arrayOf("%崽儿壳子%"),
-                    "${col.DATE_MODIFIED} DESC")?.use { c ->
+                    "date_modified DESC")?.use { c ->
                     while (c.moveToNext()) {
                         val id = c.getLong(0)
                         out.add(Triple(c.getString(1) ?: "video", c.getLong(2),
                             android.content.ContentUris.withAppendedId(
-                                col.EXTERNAL_CONTENT_URI, id)))
+                                android.provider.MediaStore.Downloads
+                                    .EXTERNAL_CONTENT_URI, id)))
                     }
                 }
             } catch (e: Exception) { }
