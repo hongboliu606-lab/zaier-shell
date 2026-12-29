@@ -74,6 +74,7 @@ class PlayerActivity : Activity() {
     private var seekTarget = -1L
     // 滑动手势模式锁定: ""未定 / seek横滑快进 / volume右半屏纵滑音量 / brightness左半屏纵滑亮度
     private var gestureMode = ""
+    private var doubleTapHintUntil = 0L // 双击提示显示到此时刻,抬手时别立刻藏掉
     private var startVolFrac = 0f
     private var startBrightness = 0.5f
     private var landscape = true
@@ -300,11 +301,36 @@ class PlayerActivity : Activity() {
                 } catch (ex: Exception) { 0.5f }
                 return true
             }
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
+            // 用 onSingleTapConfirmed 而非 onSingleTapUp:系统等双击超时确认是单击才触发,
+            // 双击时不会先闪一下控制层;代价是单击显隐延迟约 300ms,可接受。
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 // 点一下出现,再点一下消失
                 setControls(!controlsShown)
                 if (controlsShown) poke()
                 else handler.removeCallbacks(hideRunnable)
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                // 双击暂停,再双击播放;中央大图标提示,不动控制层显隐
+                if (longPressing || gestureMode.isNotEmpty()) return true
+                val c = ctl() ?: return true
+                if (c.isPlaying) {
+                    c.pause()
+                    hint.text = "⏸"
+                } else {
+                    c.play()
+                    hint.text = "▶"
+                    if (controlsShown) poke()
+                }
+                hint.textSize = 44f
+                hint.visibility = View.VISIBLE
+                doubleTapHintUntil = System.currentTimeMillis() + 700
+                hint.postDelayed({
+                    if (System.currentTimeMillis() >= doubleTapHintUntil) {
+                        hint.visibility = View.GONE
+                        hint.textSize = 20f
+                    }
+                }, 700)
                 return true
             }
             override fun onLongPress(e: MotionEvent) {
@@ -315,7 +341,7 @@ class PlayerActivity : Activity() {
                 val lp = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("longpress_speed", 3f)
                 val fast = maxOf(lp, speed)
                 exo.setPlaybackSpeed(fast)
-                hint.text = "${speedLabel(fast)} 快进中"
+                hint.textSize = 20f; hint.text = "${speedLabel(fast)} 快进中"
                 hint.visibility = View.VISIBLE
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
@@ -344,7 +370,7 @@ class PlayerActivity : Activity() {
                         val frac = (startVolFrac + fracDelta).coerceIn(0f, 1f)
                         am.setStreamVolume(AudioManager.STREAM_MUSIC,
                             Math.round(frac * maxVol), 0)
-                        hint.text = "🔊 音量 ${(frac * 100).toInt()}%"
+                        hint.textSize = 20f; hint.text = "🔊 音量 ${(frac * 100).toInt()}%"
                         hint.visibility = View.VISIBLE
                         return true
                     }
@@ -353,7 +379,7 @@ class PlayerActivity : Activity() {
                         val lp = window.attributes
                         lp.screenBrightness = v
                         window.attributes = lp
-                        hint.text = "☀️ 亮度 ${(v * 100).toInt()}%"
+                        hint.textSize = 20f; hint.text = "☀️ 亮度 ${(v * 100).toInt()}%"
                         hint.visibility = View.VISIBLE
                         return true
                     }
@@ -363,7 +389,7 @@ class PlayerActivity : Activity() {
                         if (dur <= 0) return false
                         val delta = (dx / root.width * 180_000).toLong()
                         seekTarget = (seekStartPos + delta).coerceIn(0L, dur)
-                        hint.text = "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
+                        hint.textSize = 20f; hint.text = "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
                             "${if (delta >= 0) "+" else ""}${delta / 1000}s"
                         hint.visibility = View.VISIBLE
                         return true
@@ -384,6 +410,8 @@ class PlayerActivity : Activity() {
                     hint.postDelayed({ hint.visibility = View.GONE }, 600)
                 } else if (gestureMode == "volume" || gestureMode == "brightness") {
                     hint.postDelayed({ hint.visibility = View.GONE }, 600)
+                } else if (System.currentTimeMillis() < doubleTapHintUntil) {
+                    // 双击提示还没到时,别在抬手时藏掉,交给双击的延时任务收
                 } else {
                     hint.visibility = View.GONE
                 }
