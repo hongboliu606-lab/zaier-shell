@@ -44,6 +44,7 @@ import tv.danmaku.ijk.media.player.IjkMediaPlayer
 import tv.danmaku.ijk.media.player.IMediaPlayer
 import tv.danmaku.ijk.media.player.misc.ITrackInfo
 import org.json.JSONObject
+import dev.jdtech.mpv.MPVLib
 import kotlin.math.abs
 
 /**
@@ -55,7 +56,8 @@ import kotlin.math.abs
 class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private var ijk: IjkMediaPlayer? = null
-    private var kernel = "exo"   // exo / ijk
+    private var mpv: MPVLib? = null
+    private var kernel = "exo"   // exo / ijk / mpv
     private lateinit var ijkSurface: SurfaceView
     private var ijkVideoW = 0
     private var ijkVideoH = 0
@@ -158,8 +160,33 @@ class PlayerActivity : Activity() {
     }
 
     /** 当前内核的统一控制接口。 */
-    private fun ctl(): PlayCtl? = if (kernel == "ijk") ijk?.let { IjkCtl(it) }
-        else player?.let { ExoCtl(it) }
+    private fun ctl(): PlayCtl? = when (kernel) {
+        "ijk" -> ijk?.let { IjkCtl(it) }
+        "mpv" -> mpv?.let { MpvCtl(it) }
+        else -> player?.let { ExoCtl(it) }
+    }
+
+    private class MpvCtl(private val p: MPVLib) : PlayCtl {
+        override val isPlaying get() = try {
+            p.getPropertyBoolean("pause") == false &&
+                p.getPropertyBoolean("idle-active") != true
+        } catch (e: Exception) { false }
+        override val duration get() = try {
+            ((p.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
+        } catch (e: Exception) { 0L }
+        override val currentPosition get() = try {
+            ((p.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong()
+        } catch (e: Exception) { 0L }
+        override fun play() { try { p.setPropertyBoolean("pause", false) } catch (e: Exception) { } }
+        override fun pause() { try { p.setPropertyBoolean("pause", true) } catch (e: Exception) { } }
+        override fun seekTo(pos: Long) {
+            try { p.command(arrayOf("seek", (pos / 1000.0).toString(), "absolute")) }
+            catch (e: Exception) { }
+        }
+        override fun setPlaybackSpeed(s: Float) {
+            try { p.setPropertyDouble("speed", s.toDouble()) } catch (e: Exception) { }
+        }
+    }
 
     private class IjkCtl(private val p: IjkMediaPlayer) : PlayCtl {
         override val isPlaying get() = try { p.isPlaying } catch (e: Exception) { false }
@@ -227,10 +254,12 @@ class PlayerActivity : Activity() {
         ijkSurface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
                 try { ijk?.setSurface(h.surface) } catch (e: Exception) { }
+                try { mpv?.attachSurface(h.surface) } catch (e: Exception) { }
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { }
             override fun surfaceDestroyed(h: SurfaceHolder) {
                 try { ijk?.setSurface(null) } catch (e: Exception) { }
+                try { mpv?.detachSurface() } catch (e: Exception) { }
             }
         })
         danmakuLayer = FrameLayout(this).apply {
@@ -649,7 +678,7 @@ class PlayerActivity : Activity() {
                 }
             }
             "kernel" -> {
-                listOf("exo" to "EXO", "ijk" to "IJK").forEach { (k, label) ->
+                listOf("exo" to "EXO", "ijk" to "IJK", "mpv" to "MPV").forEach { (k, label) ->
                     addChip(label, k == kernel) {
                         panel.visibility = View.GONE; panelKind = ""
                         switchKernel(k)
@@ -685,7 +714,7 @@ class PlayerActivity : Activity() {
             }
         }
         if (kind == "exo") {
-            panel.addView(if (kernel == "ijk") ijkInfoView() else exoInfoView())
+            panel.addView(when (kernel) { "ijk" -> ijkInfoView(); "mpv" -> mpvInfoView(); else -> exoInfoView() })
         } else if (kind == "quality") {
             panel.addView(qualityView())
         } else {
@@ -790,11 +819,12 @@ class PlayerActivity : Activity() {
 
     /** IJK Surface 按画幅定框:定框比例/原屏 FIT、裁剪 ZOOM、铺满 FILL。 */
     private fun layoutIjk() {
-        if (!::ijkSurface.isInitialized || kernel != "ijk") return
+        if (!::ijkSurface.isInitialized || (kernel != "ijk" && kernel != "mpv")) return
         val rw = root.width; val rh = root.height
         if (rw <= 0 || rh <= 0) return
         var w = rw; var h = rh
-        val vw = ijkVideoW; val vh = ijkVideoH
+        val vw = if (kernel == "mpv") mpvVideoW() else ijkVideoW
+        val vh = if (kernel == "mpv") mpvVideoH() else ijkVideoH
         when (ratio) {
             "铺满" -> { }
             "16:9", "9:16", "4:3" -> {
@@ -1017,6 +1047,8 @@ class PlayerActivity : Activity() {
     private fun startPlay(url: String, headerJson: String, pos: Long) {
         endedHandled = false
         if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
+        if (kernel == "mpv") { startMpv(url, headerJson, pos); return }
+        stopMpv()
         ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }; ijk = null
         ijkSurface.visibility = View.GONE
         playerView.visibility = View.VISIBLE
@@ -1095,6 +1127,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun startIjk(url: String, headerJson: String, pos: Long) {
+        stopMpv()
         player?.release(); player = null
         playerView.visibility = View.GONE
         ijkSurface.visibility = View.VISIBLE
@@ -1151,6 +1184,152 @@ class PlayerActivity : Activity() {
             Toast.makeText(this, "IJK启动失败: ${SpiderManager.describeError(e)}", Toast.LENGTH_LONG).show()
         }
         applyRatio(); refreshPlayBtn()
+    }
+
+
+    // ---------- MPV 内核(libmpv) ----------
+
+    private fun mpvVideoW(): Int = try {
+        mpv?.getPropertyInt("dwidth") ?: mpv?.getPropertyInt("width") ?: 0
+    } catch (e: Exception) { 0 }
+    private fun mpvVideoH(): Int = try {
+        mpv?.getPropertyInt("dheight") ?: mpv?.getPropertyInt("height") ?: 0
+    } catch (e: Exception) { 0 }
+    private fun curVideoW(): Int = if (kernel == "mpv") mpvVideoW() else ijkVideoW
+    private fun curVideoH(): Int = if (kernel == "mpv") mpvVideoH() else ijkVideoH
+
+    private fun stopMpv() {
+        mpv?.let { try { it.destroy() } catch (e: Exception) { } }
+        mpv = null
+    }
+
+    private fun startMpv(url: String, headerJson: String, pos: Long) {
+        if (android.os.Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "MPV 内核需要安卓 8.0+,已切回 EXO", Toast.LENGTH_LONG).show()
+            kernel = "exo"
+            getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                .putString("default_player", "exo").apply()
+            kernelMenuBtn.text = "内核EXO"
+            startPlay(url, headerJson, pos)
+            return
+        }
+        player?.release(); player = null
+        ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }; ijk = null
+        playerView.visibility = View.GONE
+        ijkSurface.visibility = View.VISIBLE
+        val headers = mutableMapOf<String, String>()
+        try {
+            val obj = JSONObject(headerJson)
+            val it = obj.keys()
+            while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
+        } catch (e: Exception) { }
+        stopMpv()
+        try {
+            ShellProxy.apply(this)
+            val p = MPVLib.create(applicationContext)
+                ?: throw Exception("MPVLib.create 返回空")
+            mpv = p
+            p.setOptionString("gpu-context", "android")
+            p.setOptionString("hwdec", if (decodeMode == "软解") "no" else "mediacodec")
+            p.setOptionString("vo", "gpu")
+            p.setOptionString("force-window", "yes")
+            p.setOptionString("tls-verify", "no")
+            p.setOptionString("ytdl", "no")
+            p.setOptionString("cache", "yes")
+            p.setOptionString("demuxer-max-bytes", "64MiB")
+            ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
+                p.setOptionString("http-proxy", it) }
+            headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.let {
+                p.setOptionString("user-agent", it.value) }
+            headers.entries.firstOrNull {
+                it.key.equals("Referer", true) || it.key.equals("Referrer", true)
+            }?.let { p.setOptionString("referrer", it.value) }
+            val extra = headers.entries.filter {
+                !it.key.equals("User-Agent", true) &&
+                    !it.key.equals("Referer", true) && it.value.isNotEmpty()
+            }
+            if (extra.isNotEmpty()) p.setOptionString("http-header-fields",
+                extra.joinToString(",") { "${it.key}: ${it.value.replace(",", " ")}" })
+            p.init()
+            if (ijkSurface.holder.surface?.isValid == true)
+                p.attachSurface(ijkSurface.holder.surface)
+            p.addObserver(object : MPVLib.EventObserver {
+                override fun event(eventId: Int) { }
+                override fun eventEndFile(reason: Int, error: Int) {
+                    // mpv end-file reason: 0=EOF 4=error
+                    handler.post {
+                        if (reason == 0) { refreshPlayBtn(); onEnded() }
+                        else if (reason == 4) Toast.makeText(this@PlayerActivity,
+                            "MPV播放失败: error=$error", Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+            if (pos > 0) p.setOptionString("start", (pos / 1000.0).toString())
+            p.setPropertyDouble("speed", speed.toDouble())
+            p.command(arrayOf("loadfile", url))
+            // 自动横竖屏:等视频尺寸出来再判一次
+            handler.postDelayed({
+                val w = mpvVideoW(); val h = mpvVideoH()
+                layoutIjk()
+                if (!manualOrientation && w > 0 && h > 0 &&
+                    getSharedPreferences("zaier", MODE_PRIVATE)
+                        .getBoolean("auto_orientation", true)) {
+                    landscape = w >= h
+                    requestedOrientation = if (landscape)
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    rotateBtn.text = if (landscape) "竖屏" else "横屏"
+                }
+                refreshPlayBtn(); poke()
+            }, 1200)
+        } catch (e: Throwable) {
+            Toast.makeText(this, "MPV启动失败: ${SpiderManager.describeError(e)}",
+                Toast.LENGTH_LONG).show()
+        }
+        applyRatio(); refreshPlayBtn()
+    }
+
+    /** MPV 播放信息:内核/解码/视频音频参数(同 EXO 面板样式)。 */
+    private fun mpvInfoView(): View {
+        val d = { v: Int -> Ui.dp(this, v) }
+        val p = mpv
+        val lines = mutableListOf<String>()
+        lines.add("内核: MPV (libmpv)")
+        if (p == null) {
+            lines.add("未在播放")
+        } else {
+            fun prop(name: String): String = try {
+                p.getPropertyString(name) ?: ""
+            } catch (e: Exception) { "" }
+            val fps = prop("estimated-vf-fps").ifEmpty { prop("container-fps") }
+            lines.add("视频: ${mpvVideoW()}×${mpvVideoH()}" +
+                (if (fps.isNotEmpty()) "  ${fps}fps" else "") +
+                (prop("video-codec").takeIf { it.isNotEmpty() }?.let { "  $it" } ?: ""))
+            lines.add("视频解码: " + if (decodeMode == "软解") "软解 (FFmpeg)"
+                else "硬解 (MediaCodec,失败自动软解)" +
+                    (prop("hwdec-current").takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""))
+            lines.add("音频: " + (prop("audio-codec").ifEmpty { "未知" }) +
+                (prop("audio-params/channel-count").takeIf { it.isNotEmpty() }
+                    ?.let { "  ${it}声道" } ?: "") +
+                (prop("audio-params/samplerate").takeIf { it.isNotEmpty() }
+                    ?.let { "  ${it}Hz" } ?: ""))
+            lines.add("音频解码: 软解 (FFmpeg)")
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(12), d(16), d(12))
+        }
+        lines.forEach { line ->
+            box.addView(TextView(this).apply {
+                text = line; textSize = 15f; setTextColor(Color.WHITE)
+                setPadding(0, d(3), 0, d(3))
+            })
+        }
+        box.addView(Ui.chip(this, "关闭", false).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(8) }
+            setOnClickListener { panel.visibility = View.GONE; panelKind = ""; poke() }
+        })
+        return box
     }
 
     // ---------- ⋮ 功能菜单(与首页共用 PlayerMenu) ----------
@@ -1230,7 +1409,7 @@ class PlayerActivity : Activity() {
         val epName = episodes.getOrNull(epIndex)?.first ?: ""
         val vf = player?.videoFormat
         val res = when {
-            kernel == "ijk" && ijkVideoW > 0 -> "${ijkVideoW} x $ijkVideoH"
+            (kernel == "ijk" || kernel == "mpv") && curVideoW() > 0 -> "${curVideoW()} x ${curVideoH()}"
             vf != null && vf.width > 0 -> "${vf.width} x ${vf.height}"
             else -> "(未知)"
         }
@@ -1270,7 +1449,7 @@ class PlayerActivity : Activity() {
             ?: flag.ifEmpty { "" }
         val vf = player?.videoFormat
         val res = when {
-            kernel == "ijk" && ijkVideoH > 0 -> "${ijkVideoH}p"
+            (kernel == "ijk" || kernel == "mpv") && curVideoH() > 0 -> "${curVideoH()}p"
             vf != null && vf.height > 0 -> "${vf.height}p"
             else -> ""
         }
@@ -1330,9 +1509,9 @@ class PlayerActivity : Activity() {
             exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         else emptyList()
         val trackCount = groups.sumOf { it.length }
-        if (kernel == "ijk") {
+        if (kernel == "ijk" || kernel == "mpv") {
             box.addView(TextView(this).apply {
-                text = "IJK 内核不支持手动选画质,当前 ${ijkVideoW}×${ijkVideoH}"
+                text = "${kernel.uppercase()} 内核不支持手动选画质,当前 ${curVideoW()}×${curVideoH()}"
                 textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
             })
         } else if (exo == null || trackCount <= 1) {
@@ -1447,8 +1626,8 @@ class PlayerActivity : Activity() {
             return false
         }
         val vf = player?.videoFormat
-        var w = if (kernel == "ijk") ijkVideoW else (vf?.width ?: 0)
-        var h = if (kernel == "ijk") ijkVideoH else (vf?.height ?: 0)
+        var w = if (kernel == "ijk" || kernel == "mpv") curVideoW() else (vf?.width ?: 0)
+        var h = if (kernel == "ijk" || kernel == "mpv") curVideoH() else (vf?.height ?: 0)
         if (w <= 0 || h <= 0) { w = 16; h = 9 }
         // PiP 比例系统限制约 1:2.39 ~ 2.39:1,超限钳住免得抛异常
         val ratioF = (w.toFloat() / h).coerceIn(0.42f, 2.38f)
@@ -1500,6 +1679,7 @@ class PlayerActivity : Activity() {
         player = null
         ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }
         ijk = null
+        stopMpv()
         super.onDestroy()
     }
 }
