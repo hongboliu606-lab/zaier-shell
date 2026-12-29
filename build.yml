@@ -1,0 +1,36 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 还原工程目录结构(手机上传把文件夹压平了)
+        run: |
+          mkdir -p app/src/main/java/com/zaier/shell app/src/main/python/base
+          mv *.kt app/src/main/java/com/zaier/shell/ 2>/dev/null || true
+          mv AndroidManifest.xml app/src/main/ 2>/dev/null || true
+          mv runner.py app/src/main/python/ 2>/dev/null || true
+          mv spider.py app/src/main/python/base/ 2>/dev/null || true
+          mv __init__.py app/src/main/python/base/ 2>/dev/null || true
+          mv app-build.gradle app/build.gradle 2>/dev/null || true
+          printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\nkotlin.code.style=official\n' > gradle.properties
+          find . -type f | sort
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zaier-shell-apk
+          path: app/build/outputs/apk/debug/*.apk
