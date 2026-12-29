@@ -82,6 +82,7 @@ class MainActivity : Activity() {
         topBar.addView(iconBtn("☆") { Store.showList(this, "收藏", "favs") })
         topBar.addView(iconBtn("☰") { showSitePicker() })
         topBar.addView(iconBtn("🕐") { Store.showList(this, "最近观看", "recents") })
+        topBar.addView(iconBtn("⚙") { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(topBar)
 
         // 搜索行(默认隐藏)
@@ -157,7 +158,7 @@ class MainActivity : Activity() {
             }
         bottom.addView(navBtn("🎬", true) { })
         bottom.addView(navBtn("▶", false) { Store.showList(this, "最近观看", "recents") })
-        bottom.addView(navBtn("⚙", false) { showSettings() })
+        bottom.addView(navBtn("⚙", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bottom)
         Ui.applyBarInsets(root)
         setContentView(root)
@@ -180,6 +181,25 @@ class MainActivity : Activity() {
             status.text = "请先填接口地址"
             showSetup()
         } else loadConfig()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val saved = prefs().getString("config_url", "") ?: ""
+        if (saved != configUrl) {
+            configUrl = saved
+            if (configUrl.isEmpty()) {
+                sites = JSONArray(); curSite = null; curKey = ""
+                items.clear(); adapter.notifyDataSetChanged()
+                catRow.removeAllViews()
+                siteNameTv.text = "未设置接口"
+                status.text = "请先填接口地址"
+                showSetup()
+            } else {
+                setupBox?.visibility = View.GONE
+                loadConfig()
+            }
+        }
     }
 
     /** 首次打开无配置:首页输入接口地址界面。 */
