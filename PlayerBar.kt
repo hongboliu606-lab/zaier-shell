@@ -32,8 +32,8 @@ class PlayerBar(
     private val player: () -> PlayCtl?,
     initialSpeed: Float = 1f,
     showSpeed: Boolean = true,
-    private val onSpeed: (Float) -> Unit = {},
-    private val seekOnly: Boolean = false
+    private val seekOnly: Boolean = false,
+    private val onSpeed: (Float) -> Unit = {}
 ) : LinearLayout(ctx) {
 
     private val speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, 3f, 5f)
