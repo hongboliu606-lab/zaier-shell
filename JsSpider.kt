@@ -95,7 +95,7 @@ object JsSpider {
                     .put("headers", respHeaders).toString()
             } catch (e: Exception) {
                 JSONObject().put("code", 0).put("content", "")
-                    .put("error", e.message ?: e.toString()).toString()
+                    .put("error", SpiderManager.describeError(e)).toString()
             }
         }
     }
@@ -177,7 +177,7 @@ object JsSpider {
                     }
                 }
             } catch (e: Exception) {
-                err = e.message ?: e.toString()
+                err = SpiderManager.describeError(e)
             }
             val src = code; val e0 = err
             if (src == null) { main.post { cb(e0 ?: "JS 源下载失败") }; return@Thread }
@@ -205,7 +205,7 @@ object JsSpider {
                         }
                     }, 300)
                 } catch (e: Exception) {
-                    cb(e.message ?: e.toString())
+                    cb(SpiderManager.describeError(e))
                 }
             }
         }.start()
