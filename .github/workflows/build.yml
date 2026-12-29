@@ -1,0 +1,36 @@
+名称：构建安装包
+在……之上:
+  推:
+  workflow_dispatch:
+招聘:
+  建立:
+    连续的: 优酷最新版本
+    步骤:
+-使用：操作/签出@v4
+-名称: 还原工程目录结构(手机上传把文件夹压平了)
+        跑: |
+mkdir-p app/src/main/java/com/Zaier/shell app/src/main/python/base
+MV*。KT app/src/main/java/com/Zaier/shell/2>/dev/null||true
+MV AndroidManifest.xml app/src/main/2>/dev/null||true
+MV runner.py app/src/main/python/2>/dev/null||true
+MV spider.py app/src/main/python/base/2>/dev/null||true
+MV__init__.py app/src/main/python/base/2>/dev/null||true
+MV app-build.Gradle app/build.gradle2>/dev/null||true
+printf org Gradle。jvmargs=-Xmx2g\nandroid。使用AndroidX=true\nkotlin。代码。style=official\n'>gradle.properties
+find. -type f|sort
+      - uses：操作/设置-java@v4
+        和……一起:
+分布：temurin
+java版: '17'
+      - 用途：action/setup-python@v5
+        和……一起:
+          Python版: '3.11'
+-用途：gradle/操作/设置-Gradle@v4
+        和……一起:
+          gradle-version: '8.9'
+      - 名称：构建调试安装包
+        跑: 编程组装Debug --stacktrace
+-使用：操作/上载工件@v4
+        和……一起:
+          名称没有任何的
+路径：app/build/outputs/apk/debug/*.apk
