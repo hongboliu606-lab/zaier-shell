@@ -96,6 +96,47 @@ class PlayerActivity : Activity() {
     // 滑动手势模式锁定: ""未定 / seek横滑快进 / volume右半屏纵滑音量 / brightness左半屏纵滑亮度
     private var gestureMode = ""
     private var doubleTapHintUntil = 0L // 双击提示显示到此时刻,抬手时别立刻藏掉
+    private var hintHideRunnable: Runnable? = null
+    private var centerHideRunnable: Runnable? = null
+
+    /** 中央提示互斥:文字提示(音量/亮度/快进)与双击播放图标同时只出一个,旧延时任务先取消防残影。 */
+    private fun showHint(text: String) {
+        centerHideRunnable?.let { handler.removeCallbacks(it) }
+        if (::centerIcon.isInitialized) {
+            centerIcon.animate().cancel(); centerIcon.alpha = 1f
+            centerIcon.visibility = View.GONE
+        }
+        doubleTapHintUntil = 0L
+        hintHideRunnable?.let { handler.removeCallbacks(it) }
+        hint.textSize = 20f; hint.text = text
+        hint.animate().cancel(); hint.alpha = 1f
+        hint.visibility = View.VISIBLE
+    }
+    private fun hideHint(delayMs: Long = 0L) {
+        hintHideRunnable?.let { handler.removeCallbacks(it) }
+        if (!::hint.isInitialized) return
+        if (delayMs <= 0L) { hint.animate().cancel(); hint.alpha = 1f; hint.visibility = View.GONE; return }
+        val r = Runnable {
+            hint.animate().alpha(0f).setDuration(150).withEndAction {
+                hint.visibility = View.GONE; hint.alpha = 1f
+            }.start()
+        }
+        hintHideRunnable = r; handler.postDelayed(r, delayMs)
+    }
+    private fun showCenterIcon(kind: Int) {
+        hideHint()
+        centerHideRunnable?.let { handler.removeCallbacks(it) }
+        centerIcon.animate().cancel(); centerIcon.alpha = 1f
+        centerIcon.setImageDrawable(PlayIcons.drawable(this, kind, 76, true))
+        centerIcon.visibility = View.VISIBLE
+        doubleTapHintUntil = System.currentTimeMillis() + 700
+        val r = Runnable {
+            centerIcon.animate().alpha(0f).setDuration(150).withEndAction {
+                centerIcon.visibility = View.GONE; centerIcon.alpha = 1f
+            }.start()
+        }
+        centerHideRunnable = r; handler.postDelayed(r, 700)
+    }
     private var startVolFrac = 0f
     private var startBrightness = 0.5f
     private var landscape = true
@@ -459,14 +500,8 @@ class PlayerActivity : Activity() {
                 val c = ctl() ?: return true
                 val kind = if (c.isPlaying) { c.pause(); PlayIcons.PAUSE }
                     else { c.play(); if (controlsShown) poke(); PlayIcons.PLAY }
-                centerIcon.setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 76, true))
-                centerIcon.visibility = View.VISIBLE
+                showCenterIcon(kind)
                 refreshPlayBtn()
-                doubleTapHintUntil = System.currentTimeMillis() + 700
-                centerIcon.postDelayed({
-                    if (System.currentTimeMillis() >= doubleTapHintUntil)
-                        centerIcon.visibility = View.GONE
-                }, 700)
                 return true
             }
             override fun onLongPress(e: MotionEvent) {
@@ -477,8 +512,7 @@ class PlayerActivity : Activity() {
                 val lp = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("longpress_speed", 3f)
                 val fast = maxOf(lp, speed)
                 exo.setPlaybackSpeed(fast)
-                hint.textSize = 20f; hint.text = "${speedLabel(fast)} 快进中"
-                hint.visibility = View.VISIBLE
+                showHint("${speedLabel(fast)} 快进中")
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
@@ -506,8 +540,7 @@ class PlayerActivity : Activity() {
                         val frac = (startVolFrac + fracDelta).coerceIn(0f, 1f)
                         am.setStreamVolume(AudioManager.STREAM_MUSIC,
                             Math.round(frac * maxVol), 0)
-                        hint.textSize = 20f; hint.text = "🔊 音量 ${(frac * 100).toInt()}%"
-                        hint.visibility = View.VISIBLE
+                        showHint("🔊 音量 ${(frac * 100).toInt()}%")
                         return true
                     }
                     "brightness" -> {
@@ -515,8 +548,7 @@ class PlayerActivity : Activity() {
                         val lp = window.attributes
                         lp.screenBrightness = v
                         window.attributes = lp
-                        hint.textSize = 20f; hint.text = "☀️ 亮度 ${(v * 100).toInt()}%"
-                        hint.visibility = View.VISIBLE
+                        showHint("☀️ 亮度 ${(v * 100).toInt()}%")
                         return true
                     }
                     else -> { // seek 横滑快进/快退
@@ -525,9 +557,8 @@ class PlayerActivity : Activity() {
                         if (dur <= 0) return false
                         val delta = (dx / root.width * 180_000).toLong()
                         seekTarget = (seekStartPos + delta).coerceIn(0L, dur)
-                        hint.textSize = 20f; hint.text = "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
-                            "${if (delta >= 0) "+" else ""}${delta / 1000}s"
-                        hint.visibility = View.VISIBLE
+                        showHint("${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
+                            "${if (delta >= 0) "+" else ""}${delta / 1000}s")
                         return true
                     }
                 }
@@ -539,17 +570,17 @@ class PlayerActivity : Activity() {
                 if (longPressing) {
                     longPressing = false
                     ctl()?.setPlaybackSpeed(speed)
-                    hint.visibility = View.GONE
+                    hideHint()
                 } else if (seekTarget >= 0) {
                     ctl()?.seekTo(seekTarget)
                     seekTarget = -1L
-                    hint.postDelayed({ hint.visibility = View.GONE }, 600)
+                    hideHint(600)
                 } else if (gestureMode == "volume" || gestureMode == "brightness") {
-                    hint.postDelayed({ hint.visibility = View.GONE }, 600)
+                    hideHint(600)
                 } else if (System.currentTimeMillis() < doubleTapHintUntil) {
                     // 双击提示还没到时,别在抬手时藏掉,交给双击的延时任务收
                 } else {
-                    hint.visibility = View.GONE
+                    hideHint()
                 }
                 gestureMode = ""
             }
@@ -999,8 +1030,7 @@ class PlayerActivity : Activity() {
             prefetchNext(idx)
             return
         }
-        hint.text = "正在解析 ${ep.first} …"
-        hint.visibility = View.VISIBLE
+        showHint("正在解析 ${ep.first} …")
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, err ->
             if (isFinishing || isDestroyed) return@call
@@ -1012,25 +1042,25 @@ class PlayerActivity : Activity() {
                         if (loadErr == null) resolveAndPlay(idx, pos, true)
                         else {
                             resolving = false
-                            hint.visibility = View.GONE
+                            hideHint()
                             Toast.makeText(this, "解析失败: " + SpiderManager.resultError(result, loadErr, "源加载失败"), Toast.LENGTH_LONG).show()
                         }
                     }
                 } else {
                     resolving = false
-                    hint.visibility = View.GONE
+                    hideHint()
                     Toast.makeText(this, "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空"), Toast.LENGTH_LONG).show()
                 }
                 return@call
             }
             if (result.optInt("parse", 0) == 1) {
                 resolving = false
-                hint.visibility = View.GONE
+                hideHint()
                 Toast.makeText(this, "这个源需要嗅探(parse=1),暂不支持", Toast.LENGTH_LONG).show()
                 return@call
             }
             resolving = false
-            hint.visibility = View.GONE
+            hideHint()
             epIndex = idx
             curUrl = url
             curHeader = result.optJSONObject("header")?.toString() ?: "{}"
