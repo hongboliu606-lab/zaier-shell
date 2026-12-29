@@ -283,6 +283,35 @@ class SettingsActivity : Activity() {
             listOf("9:16", "原屏", "裁剪", "铺满"),
             prefs().getString("player_ratio", "裁剪") ?: "裁剪"
         ) { v -> prefs().edit().putString("player_ratio", v).apply() })
+        // 开关区整块折叠:默认收起只显示标题行,点一下展开
+        val switchHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, dp(4))
+        }
+        switchHead.addView(TextView(this).apply {
+            text = "播放开关"; textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val switchArrow = TextView(this).apply {
+            text = "›"; textSize = 20f
+            setTextColor(Color.parseColor("#666666"))
+            setPadding(dp(10), 0, dp(2), 0)
+        }
+        switchHead.addView(switchArrow)
+        card2.addView(switchHead)
+        val switchBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
+        switchHead.setOnClickListener {
+            val show = switchBox.visibility != android.view.View.VISIBLE
+            switchBox.visibility = if (show) android.view.View.VISIBLE
+                                   else android.view.View.GONE
+            switchArrow.text = if (show) "⌄" else "›"
+        }
         val autoRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -299,7 +328,7 @@ class SettingsActivity : Activity() {
                 prefs().edit().putBoolean("auto_orientation", on).apply()
             }
         })
-        card2.addView(autoRow)
+        switchBox.addView(autoRow)
         fun switchRow(label: String, prefKey: String): LinearLayout {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -319,8 +348,8 @@ class SettingsActivity : Activity() {
             })
             return row
         }
-        card2.addView(switchRow("播完自动播放下一集", "auto_next"))
-        card2.addView(switchRow("记忆播放进度(下次续播)", "resume_play"))
+        switchBox.addView(switchRow("播完自动播放下一集", "auto_next"))
+        switchBox.addView(switchRow("记忆播放进度(下次续播)", "resume_play"))
         val histRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -339,7 +368,7 @@ class SettingsActivity : Activity() {
                 prefs().edit().putBoolean("history_enabled", on).apply()
             }
         })
-        card2.addView(histRow)
+        switchBox.addView(histRow)
         val clearRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(12), 0, 0)
@@ -351,7 +380,8 @@ class SettingsActivity : Activity() {
                 Toast.makeText(this@SettingsActivity, "观看历史已清空", Toast.LENGTH_SHORT).show()
             }
         })
-        card2.addView(clearRow)
+        switchBox.addView(clearRow)
+        card2.addView(switchBox)
         body.addView(card2)
 
         // ---- 插件(整栏折叠,默认收起,点标题展开) ----
@@ -409,9 +439,30 @@ class SettingsActivity : Activity() {
         body.addView(cardP)
         loadPluginStats(pySub, jsSub, jarSub)
 
-        // ---- 存储 / 缓存 ----
-        body.addView(section("存储"))
-        val cardC = card()
+        // ---- 存储 / 缓存(整块折叠,默认收起只显示标题行,点一下展开) ----
+        val storageHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(16), dp(4), dp(8))
+        }
+        storageHead.addView(TextView(this).apply {
+            text = "存储"; textSize = 17f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val storageArrow = TextView(this).apply {
+            text = "›"; textSize = 22f; setTextColor(Color.WHITE)
+            setPadding(dp(10), 0, dp(2), 0)
+        }
+        storageHead.addView(storageArrow)
+        body.addView(storageHead)
+        val cardC = card().apply { visibility = android.view.View.GONE }
+        storageHead.setOnClickListener {
+            val show = cardC.visibility != android.view.View.VISIBLE
+            cardC.visibility = if (show) android.view.View.VISIBLE
+                               else android.view.View.GONE
+            storageArrow.text = if (show) "⌄" else "›"
+        }
         val cacheTv = TextView(this).apply {
             text = "缓存占用计算中…"; textSize = 14f
             setTextColor(Color.parseColor("#333333"))
