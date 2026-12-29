@@ -207,14 +207,14 @@ class OkHttp {
 
         @JvmStatic
         fun string(url: String): String =
-            OkRequest(GET, url, null, null, null).execute(client()).body
+            OkRequest(GET, url, null as Map<String, String>?, null, null).execute(client()).body
 
         @JvmStatic
         fun string(proxy: Boolean, url: String): String = string(url)
 
         @JvmStatic
         fun string(url: String, header: Map<String, String>?): String =
-            OkRequest(GET, url, null, header, null).execute(client()).body
+            OkRequest(GET, url, null as Map<String, String>?, header, null).execute(client()).body
 
         @JvmStatic
         fun string(proxy: Boolean, url: String, header: Map<String, String>?): String =
@@ -223,7 +223,7 @@ class OkHttp {
         @JvmStatic
         fun string(url: String, header: Map<String, String>?,
                    respHeader: MutableMap<String, List<String>>?): String =
-            OkRequest(GET, url, null, header, respHeader).execute(client()).body
+            OkRequest(GET, url, null as Map<String, String>?, header, respHeader).execute(client()).body
 
         @JvmStatic
         fun string(url: String, params: Map<String, String>?,
@@ -243,7 +243,7 @@ class OkHttp {
 
         @JvmStatic
         fun string(url: String, tag: String?, header: Map<String, String>?): String =
-            OkRequest(GET, url, null, header).tag(tag).execute(client()).body
+            OkRequest(GET, url, null as Map<String, String>?, header, null).tag(tag).execute(client()).body
 
         @JvmStatic
         fun string(url: String, tag: String?, params: Map<String, String>?,
@@ -265,7 +265,7 @@ class OkHttp {
         @JvmStatic
         fun stringNoRedirect(url: String, header: Map<String, String>?,
                              respHeader: MutableMap<String, List<String>>?) {
-            OkRequest(GET, url, null, header, respHeader).execute(noRedirectClient)
+            OkRequest(GET, url, null as Map<String, String>?, header, respHeader).execute(noRedirectClient)
         }
 
         @JvmStatic
