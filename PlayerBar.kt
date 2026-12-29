@@ -1,7 +1,9 @@
 package com.zaier.shell
 
 import android.content.Context
-import android.graphics.Color
+import android.graphics.*
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -38,7 +40,7 @@ class PlayerBar(
 
     private val speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, 3f, 5f)
     private var speedIdx = speeds.indexOfFirst { it == initialSpeed }.coerceAtLeast(0)
-    private val playBtn: TextView
+    private val playBtn: ImageView
     private val curText: TextView
     private val durText: TextView
     private val seek: SeekBar
@@ -65,10 +67,14 @@ class PlayerBar(
             gravity = Gravity.CENTER
             setPadding(d(6), d(3), d(6), d(3))
         }
-        if (!seekOnly) addView(btn("⏪10s", 12f).apply {
+        if (!seekOnly) addView(btn("«10s", 12f).apply {
             setOnClickListener { seekBy(-10_000) }
         })
-        playBtn = btn("⏸", 15f).apply {
+        playBtn = ImageView(ctx).apply {
+            setImageDrawable(PlayIcons.drawable(ctx, PlayIcons.PAUSE, 20, false))
+            layoutParams = LayoutParams(d(34), d(30))
+            setPadding(d(7), d(5), d(7), d(5))
+            scaleType = ImageView.ScaleType.FIT_CENTER
             setOnClickListener {
                 val p = player() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
@@ -76,7 +82,7 @@ class PlayerBar(
             }
         }
         if (!seekOnly) addView(playBtn)
-        if (!seekOnly) addView(btn("10s⏩", 12f).apply {
+        if (!seekOnly) addView(btn("10s»", 12f).apply {
             setOnClickListener { seekBy(10_000) }
         })
         curText = btn("00:00", if (seekOnly) 12f else 11f); addView(curText)
@@ -129,7 +135,7 @@ class PlayerBar(
 
     private fun refresh() {
         val p = player() ?: return
-        playBtn.text = if (p.isPlaying) "⏸" else "▶"
+        playBtn.setImageDrawable(PlayIcons.drawable(context, if (p.isPlaying) PlayIcons.PAUSE else PlayIcons.PLAY, 20, false))
         val dur = p.duration
         if (dur > 0) {
             durText.text = fmt(dur)
@@ -156,5 +162,57 @@ class PlayerBar(
             return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60)
             else "%02d:%02d".format(s / 60, s % 60)
         }
+    }
+}
+
+/** 自绘播放图标:半透明圆底+白色图形,避开 ⏸ 等 emoji 的橙色方块渲染。 */
+object PlayIcons {
+    const val PLAY = 0; const val PAUSE = 1; const val PREV = 2; const val NEXT = 3
+    fun drawable(ctx: Context, kind: Int, sizeDp: Int, circle: Boolean): Drawable {
+        val s = Ui.dp(ctx, sizeDp).coerceAtLeast(8)
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        if (circle) {
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73000000 }
+            c.drawCircle(s / 2f, s / 2f, s / 2f, bg)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val cx = s / 2f; val cy = s / 2f
+        fun tri(xOff: Float, w: Float, h: Float) {
+            val path = Path().apply {
+                moveTo(cx + xOff - w / 2, cy - h / 2)
+                lineTo(cx + xOff - w / 2, cy + h / 2)
+                lineTo(cx + xOff + w / 2, cy)
+                close()
+            }
+            c.drawPath(path, paint)
+        }
+        fun triL(xOff: Float, w: Float, h: Float) {
+            val path = Path().apply {
+                moveTo(cx + xOff + w / 2, cy - h / 2)
+                lineTo(cx + xOff + w / 2, cy + h / 2)
+                lineTo(cx + xOff - w / 2, cy)
+                close()
+            }
+            c.drawPath(path, paint)
+        }
+        when (kind) {
+            PLAY -> tri(s * 0.04f, s * 0.42f, s * 0.5f)
+            PAUSE -> {
+                val bw = s * 0.13f; val bh = s * 0.46f; val gap = s * 0.11f
+                val r = s * 0.03f
+                c.drawRoundRect(cx - gap / 2 - bw, cy - bh / 2, cx - gap / 2, cy + bh / 2, r, r, paint)
+                c.drawRoundRect(cx + gap / 2, cy - bh / 2, cx + gap / 2 + bw, cy + bh / 2, r, r, paint)
+            }
+            PREV -> { // 竖线 + 双三角朝左
+                c.drawRect(cx - s * 0.30f, cy - s * 0.22f, cx - s * 0.24f, cy + s * 0.22f, paint)
+                triL(-s * 0.02f, s * 0.26f, s * 0.42f); triL(s * 0.22f, s * 0.26f, s * 0.42f)
+            }
+            NEXT -> {
+                tri(-s * 0.22f, s * 0.26f, s * 0.42f); tri(s * 0.02f, s * 0.26f, s * 0.42f)
+                c.drawRect(cx + s * 0.24f, cy - s * 0.22f, cx + s * 0.30f, cy + s * 0.22f, paint)
+            }
+        }
+        return BitmapDrawable(ctx.resources, bmp)
     }
 }
