@@ -33,7 +33,8 @@ import kotlin.concurrent.thread
  *  点一下屏幕出选台面板(分组+搜索+频道列表+上一台/下一台),再点消失。
  *  来源:配置 lives 字段 [{name,url,type:0}](m3u/txt 订阅) + 设置手动 live_url。 */
 class LiveActivity : Activity() {
-    data class Channel(val name: String, val url: String, val group: String)
+    data class Channel(val name: String, val url: String, val group: String,
+                       val ua: String = "", val headers: Map<String, String> = emptyMap())
 
     private var player: ExoPlayer? = null
     private lateinit var status: TextView
@@ -55,6 +56,9 @@ class LiveActivity : Activity() {
     private var startVolFrac = 0f
     private var startBrightness = 0.5f
     private var channelSwitched = false
+    private lateinit var playerViewRef: PlayerView
+    private var formatRetried = false
+    private var failStreak = 0
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -71,6 +75,7 @@ class LiveActivity : Activity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
+        playerViewRef = playerView
         root.addView(playerView)
 
         // 中央状态提示(加载中/失败)
@@ -253,31 +258,6 @@ class LiveActivity : Activity() {
             setPanel(false)
         }
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(30000)
-            .setDefaultRequestProperties(mapOf(
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"))
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-            .build()
-            .also { exo ->
-                playerView.player = exo
-                exo.addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        status.text = "播放失败,点屏幕换个台试试"
-                        status.visibility = View.VISIBLE
-                    }
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == Player.STATE_READY) {
-                            status.visibility = View.GONE
-                            hint.visibility = if (panelShown) View.GONE else View.VISIBLE
-                            handler.postDelayed({ hint.visibility = View.GONE }, 3000)
-                        }
-                    }
-                })
-            }
         loadLives()
     }
 
@@ -304,23 +284,45 @@ class LiveActivity : Activity() {
         val manual = prefs().getString("live_url", "")?.trim() ?: ""
         val configUrl = prefs().getString("config_url", "") ?: ""
         thread {
-            val subs = mutableListOf<Pair<String, String>>()
-            if (manual.isNotEmpty()) subs.add("我的订阅" to manual)
+            // (名称, 地址, ua);type3/csp 直播单独走 jar spider liveContent
+            val subs = mutableListOf<Triple<String, String, String>>()
+            val cspLives = mutableListOf<Triple<String, String, String>>()
+            if (manual.isNotEmpty()) subs.add(Triple("我的订阅", manual, ""))
             if (configUrl.isNotEmpty()) {
                 try {
                     val cfg = SpiderManager.parseConfig(
                         SpiderManager.httpGetBytes(configUrl, 15000))
+                    val spiderJar = cfg.optString("spider", "")
                     val lives = cfg.optJSONArray("lives")
                     if (lives != null) for (i in 0 until lives.length()) {
                         val l = lives.optJSONObject(i) ?: continue
+                        val ua = l.optString("ua").trim()
+                        val api = l.optString("api")
                         val u = l.optString("url")
+                        if (l.optInt("type", 0) == 3 || api.startsWith("csp_") ||
+                            u.startsWith("csp_")) {
+                            val cspApi = api.ifEmpty { u }
+                            if (cspApi.startsWith("csp_")) {
+                                var jar = l.optString("jar").ifEmpty { spiderJar }
+                                if (jar.isNotEmpty()) {
+                                    val ju = jar.substringBefore(";")
+                                    val rest = jar.substringAfter(";", "")
+                                    val abs = SpiderManager.resolveUrl(configUrl, ju)
+                                    jar = if (rest.isEmpty()) abs else "$abs;$rest"
+                                }
+                                cspLives.add(Triple(l.optString("name", "直播"),
+                                    "jar://$jar#$cspApi",
+                                    l.optString("ext")))
+                            }
+                            continue
+                        }
                         if (u.isEmpty()) continue
-                        subs.add(l.optString("name", "直播") to
-                            SpiderManager.resolveUrl(configUrl, u))
+                        subs.add(Triple(l.optString("name", "直播"),
+                            SpiderManager.resolveUrl(configUrl, u), ua))
                     }
                 } catch (e: Exception) { }
             }
-            if (subs.isEmpty()) {
+            if (subs.isEmpty() && cspLives.isEmpty()) {
                 runOnUiThread {
                     status.text = "还没有直播源:去设置里填直播订阅地址,或换带 lives 的接口"
                 }
@@ -328,11 +330,16 @@ class LiveActivity : Activity() {
             }
             val all = mutableListOf<Channel>()
             var lastErr = ""
-            for ((name, url) in subs) {
+            for ((name, url, ua) in subs) {
                 try {
-                    val text = String(SpiderManager.httpGetBytes(url, 20000), Charsets.UTF_8)
-                    all.addAll(parseSubscription(text, name))
+                    val text = String(
+                        SpiderManager.httpGetBytes(url, 20000, ua), Charsets.UTF_8)
+                    all.addAll(parseSubscription(text, name, ua))
                 } catch (e: Exception) { lastErr = e.message ?: "" }
+            }
+            for ((name, apiUrl, ext) in cspLives) {
+                try { all.addAll(loadCspLive(name, apiUrl, ext)) }
+                catch (e: Exception) { lastErr = e.message ?: "" }
             }
             runOnUiThread {
                 if (all.isEmpty()) {
@@ -349,20 +356,90 @@ class LiveActivity : Activity() {
         }
     }
 
-    private fun parseSubscription(text: String, subName: String): List<Channel> {
+    /** type3/csp 直播:加载 jar spider 调 liveContent,解析 list 或 m3u/txt 文本。 */
+    private fun loadCspLive(name: String, apiUrl: String, ext: String): List<Channel> {
+        val key = "live_" + name
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var loadErr: String? = null
+        SpiderManager.loadSpider(this, key, apiUrl, ext) { err ->
+            loadErr = err; latch.countDown()
+        }
+        latch.await(60, java.util.concurrent.TimeUnit.SECONDS)
+        if (loadErr != null) throw Exception(loadErr)
+        val latch2 = java.util.concurrent.CountDownLatch(1)
+        var result: org.json.JSONObject? = null
+        var callErr: String? = null
+        SpiderManager.call(key, "liveContent",
+            org.json.JSONArray().put(ext)) { r, err ->
+            result = r; callErr = err; latch2.countDown()
+        }
+        latch2.await(60, java.util.concurrent.TimeUnit.SECONDS)
+        val res = result ?: throw Exception(callErr ?: "liveContent 返回空")
+        val out = mutableListOf<Channel>()
+        val list = res.optJSONArray("list")
+        if (list != null) {
+            for (i in 0 until list.length()) {
+                val o = list.optJSONObject(i) ?: continue
+                val group = o.optString("group").ifEmpty {
+                    o.optString("genre").ifEmpty { name } }
+                val urls = o.optJSONArray("urls")
+                if (urls != null) {
+                    for (j in 0 until urls.length()) {
+                        val u = urls.optString(j)
+                        if (u.startsWith("http"))
+                            out.add(Channel(o.optString("name"), u, group))
+                    }
+                } else {
+                    val u = o.optString("url")
+                    if (u.startsWith("http"))
+                        out.add(Channel(o.optString("name"), u, group))
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            val text = res.optString("value").ifEmpty { res.toString() }
+            out.addAll(parseSubscription(text, name, ""))
+        }
+        return out
+    }
+
+    private fun parseSubscription(text: String, subName: String,
+                                  subUa: String): List<Channel> {
         val out = mutableListOf<Channel>()
         val lines = text.lines()
         if (text.contains("#EXTINF")) {
             var group = subName
             var name = ""
+            var chUa = subUa
+            var chHeaders = mutableMapOf<String, String>()
             for (raw in lines) {
                 val line = raw.trim()
                 if (line.startsWith("#EXTINF")) {
                     val m = Regex("group-title=\"([^\"]*)\"").find(line)
                     if (m != null && m.groupValues[1].isNotEmpty()) group = m.groupValues[1]
                     name = line.substringAfterLast(",").trim()
+                    chUa = subUa; chHeaders = mutableMapOf()
+                } else if (line.startsWith("#EXTVLCOPT:")) {
+                    val opt = line.removePrefix("#EXTVLCOPT:")
+                    when {
+                        opt.startsWith("http-user-agent=") ->
+                            chUa = opt.removePrefix("http-user-agent=").trim()
+                        opt.startsWith("http-referrer=") ->
+                            chHeaders["Referer"] = opt.removePrefix("http-referrer=").trim()
+                    }
+                } else if (line.startsWith("#EXTHTTP:")) {
+                    try {
+                        val o = org.json.JSONObject(line.removePrefix("#EXTHTTP:").trim())
+                        o.keys().forEach { k ->
+                            if (k.equals("User-Agent", true)) chUa = o.optString(k)
+                            else chHeaders[k] = o.optString(k)
+                        }
+                    } catch (e: Exception) { }
                 } else if (line.isNotEmpty() && !line.startsWith("#")) {
-                    if (name.isNotEmpty()) out.add(Channel(name, line, group))
+                    if (name.isNotEmpty()) {
+                        val (u, ua2, h2) = splitPipeHeaders(line, chUa, chHeaders)
+                        out.add(Channel(name, u, group, ua2, h2))
+                    }
                     name = ""
                 }
             }
@@ -376,7 +453,10 @@ class LiveActivity : Activity() {
                 val a = parts[0].trim(); val b = parts[1].trim()
                 if (b.startsWith("#genre#")) { group = a; continue }
                 val url = b.substringBefore("$").substringBefore("#").trim()
-                if (url.startsWith("http")) out.add(Channel(a, url, group))
+                if (url.startsWith("http")) {
+                    val (u, ua2, h2) = splitPipeHeaders(url, subUa, emptyMap())
+                    out.add(Channel(a, u, group, ua2, h2))
+                }
             }
         }
         return out
@@ -410,16 +490,100 @@ class LiveActivity : Activity() {
         adapter.notifyDataSetChanged()
     }
 
+    /** 频道地址尾巴 |User-Agent=..&Referer=.. 管道头拆出来。 */
+    private fun splitPipeHeaders(raw: String, ua: String,
+        headers: Map<String, String>): Triple<String, String, Map<String, String>> {
+        val idx = raw.indexOf('|')
+        if (idx < 0) return Triple(raw.trim(), ua, headers)
+        var outUa = ua
+        val outH = HashMap(headers)
+        for (pair in raw.substring(idx + 1).split("&")) {
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            val k = pair.substring(0, eq).trim()
+            val v = try { java.net.URLDecoder.decode(
+                pair.substring(eq + 1).trim(), "UTF-8") }
+                catch (e: Exception) { pair.substring(eq + 1).trim() }
+            if (k.equals("User-Agent", true) || k.equals("ua", true)) outUa = v
+            else outH[k] = v
+        }
+        return Triple(raw.substring(0, idx).trim(), outUa, outH)
+    }
+
+    /**
+     * 直播格式判定:mp4/mkv/flv 等渐进文件不能强制 HLS(虎牙等源首频道是
+     * mp4 占位片,强制 hls 必失败);无扩展名多半重定向到 m3u8,默认 HLS。
+     */
+    private fun liveFormat(url: String): String {
+        val u = url.lowercase().substringBefore("?")
+        return when {
+            u.endsWith(".mpd") -> "dash"
+            u.endsWith(".mp4") || u.endsWith(".mkv") || u.endsWith(".avi") ||
+                u.endsWith(".mov") || u.endsWith(".flv") || u.endsWith(".webm") ||
+                u.endsWith(".ts") -> ""
+            else -> "hls"
+        }
+    }
+
     private fun playChannel(idx: Int) {
         val ch = channels.getOrNull(idx) ?: return
         curIndex = idx
+        formatRetried = false
         nowTv.text = "▶ ${ch.name}(${ch.group})"
         status.text = "正在加载: ${ch.name}"
         status.visibility = View.VISIBLE
         prefs().edit().putString("live_last", ch.url).apply()
         adapter.notifyDataSetChanged()
+        startLive(ch, liveFormat(ch.url))
+    }
+
+    /** 按频道 ua/headers 重建播放器(lives 的 ua 必须传到播放器,不然源站拒)。 */
+    private fun startLive(ch: Channel, format: String) {
+        val headers = HashMap<String, String>()
+        headers["User-Agent"] = ch.ua.ifEmpty {
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" }
+        headers.putAll(ch.headers)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(30000)
+            .setDefaultRequestProperties(headers)
+        player?.release()
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build()
+            .also { exo ->
+                playerViewRef.player = exo
+                exo.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (isFinishing || isDestroyed) return
+                        // 格式猜错先换一种再试(无扩展名可能是渐进流,反之亦然)
+                        if (!formatRetried) {
+                            formatRetried = true
+                            startLive(ch, if (format == "hls") "" else "hls")
+                            return
+                        }
+                        failStreak++
+                        status.text = "播放失败(${error.errorCodeName}): ${ch.name}" +
+                            if (failStreak < 10) ",自动换下一台…" else ",点屏幕换个台试试"
+                        status.visibility = View.VISIBLE
+                        if (failStreak < 10 && channels.size > 1)
+                            handler.postDelayed({
+                                if (!isFinishing && !isDestroyed) step(1)
+                            }, 1500)
+                    }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == Player.STATE_READY) {
+                            failStreak = 0
+                            status.visibility = View.GONE
+                            hint.visibility = if (panelShown) View.GONE else View.VISIBLE
+                            handler.postDelayed({ hint.visibility = View.GONE }, 3000)
+                        }
+                    }
+                })
+            }
         player?.let { exo ->
-            exo.setMediaItem(Ui.mediaItem(ch.url, "hls"))
+            exo.setMediaItem(Ui.mediaItem(ch.url, format))
             exo.prepare(); exo.play()
         }
     }
