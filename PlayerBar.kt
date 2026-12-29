@@ -13,7 +13,8 @@ class PlayerBar(
     ctx: Context,
     private val player: () -> ExoPlayer?,
     initialSpeed: Float = 1f,
-    private val onSpeed: (Float) -> Unit = {}
+    private val onSpeed: (Float) -> Unit = {},
+    showSpeed: Boolean = true
 ) : LinearLayout(ctx) {
 
     private val speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, 3f, 5f)
@@ -89,7 +90,7 @@ class PlayerBar(
                 onSpeed(s)
             }
         }
-        addView(speedBtn)
+        if (showSpeed) addView(speedBtn)
     }
 
     private fun speedLabel(): String {
