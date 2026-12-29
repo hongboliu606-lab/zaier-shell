@@ -225,10 +225,8 @@ class OkHttp {
                    respHeader: MutableMap<String, List<String>>?): String =
             OkRequest(GET, url, null as Map<String, String>?, header, respHeader).execute(client()).body
 
-        @JvmStatic
-        fun string(url: String, params: Map<String, String>?,
-                   header: Map<String, String>?): String =
-            OkRequest(GET, url, params, header).execute(client()).body
+        // 注:string(url,params,header) 与 string(url,header,respHeader)
+        // JVM 擦除同签名只能留一个(FongMi 新版留 respHeader 版,params 版叫 get)
 
         @JvmStatic
         fun string(proxy: Boolean, url: String, params: Map<String, String>?,
@@ -270,7 +268,8 @@ class OkHttp {
 
         @JvmStatic
         fun get(url: String, params: Map<String, String>?,
-                header: Map<String, String>?): String = string(url, params, header)
+                header: Map<String, String>?): String =
+            OkRequest(GET, url, params, header).execute(client()).body
 
         @JvmStatic
         fun post(url: String, params: Map<String, String>?): String =
@@ -345,7 +344,7 @@ class OkHttpUtil {
         @JvmStatic
         fun string(url: String, params: Map<String, String>?,
                    header: Map<String, String>?): String =
-            OkHttp.string(url, params, header)
+            OkHttp.get(url, params, header)
 
         @JvmStatic
         fun post(url: String, params: Map<String, String>?): String =
@@ -401,7 +400,7 @@ class Cronet {
         @JvmStatic
         fun string(url: String, params: Map<String, String>?,
                    header: Map<String, String>?): String =
-            OkHttp.string(url, params, header)
+            OkHttp.get(url, params, header)
 
         @JvmStatic
         fun post(url: String, params: Map<String, String>?): String =
