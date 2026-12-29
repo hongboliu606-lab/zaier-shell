@@ -1,6 +1,11 @@
 package com.zaier.shell
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.util.Rational
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -8,7 +13,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -40,6 +47,10 @@ class DetailActivity : Activity() {
     private var speed = 1f
     private var loadingView: ProgressBar? = null
     private lateinit var playerBox: FrameLayout
+    private lateinit var detailRoot: LinearLayout
+    private lateinit var danmakuLayer: FrameLayout
+    private var castingDevice: Dlna.Device? = null
+    private var inPip = false
     private var pendingFullscreen = false
     private var vodId = ""
     private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -88,6 +99,7 @@ class DetailActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = Ui.detailGradient()
         }
+        detailRoot = root
         // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
         playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply {
@@ -155,6 +167,24 @@ class DetailActivity : Activity() {
         }
         playerBox.addView(PlayerBar(this, { player?.let { ExoCtl(it) } }, speed) { speed = it },
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // 弹幕层(开关在 ⋮ 菜单,当前源无弹幕数据时只飘系统提示)
+        danmakuLayer = FrameLayout(this).apply {
+            visibility = if (getSharedPreferences("zaier", MODE_PRIVATE)
+                    .getBoolean("danmaku_on", false)) View.VISIBLE else View.GONE
+            isClickable = false
+        }
+        playerBox.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
+        // 右上角 ⋮ 功能菜单(与首页/全屏共用,作用于当前播放集)
+        val menuBtn = TextView(this).apply {
+            text = "⋮"; textSize = 22f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = Ui.round(0x66000000, 18, this@DetailActivity)
+            setPadding(d(10), d(1), d(10), d(5))
+            setOnClickListener { showDetailMenu() }
+        }
+        playerBox.addView(menuBtn, FrameLayout.LayoutParams(-2, -2,
+            Gravity.TOP or Gravity.END).apply { setMargins(0, d(8), d(10), 0) })
+        applyDetailRatio()
         root.addView(playerBox)
 
         val pad = d(18)
@@ -372,6 +402,17 @@ class DetailActivity : Activity() {
                 put(JSONArray().put(ep.first).put(ep.second))
             }
         }
+        // 全部线路一起传过去,全屏里「清晰度」能切线路
+        val linesJson = JSONArray().apply {
+            episodes.forEachIndexed { i, eps ->
+                put(JSONObject().apply {
+                    put("flag", flags.getOrNull(i) ?: "")
+                    put("eps", JSONArray().apply {
+                        eps.forEach { ep -> put(JSONArray().put(ep.first).put(ep.second)) }
+                    })
+                })
+            }
+        }
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(this, PlayerActivity::class.java).apply {
             putExtra("url", curUrl)
@@ -385,6 +426,8 @@ class DetailActivity : Activity() {
             putExtra("ext", intent.getStringExtra("ext") ?: "")
             putExtra("flag", this@DetailActivity.flags.getOrNull(curLine) ?: "")
             putExtra("episodes", epsJson.toString())
+            putExtra("lines", linesJson.toString())
+            putExtra("curLine", curLine)
             putExtra("epIndex", curEp)
             putExtra("vodId", vodId)
         }, 1)
@@ -398,12 +441,249 @@ class DetailActivity : Activity() {
         if (requestCode != 1 || data == null) return
         speed = data.getFloatExtra("speed", speed)
         val ep = data.getIntExtra("epIndex", curEp)
+        val line = data.getIntExtra("curLine", curLine)
         val pos = data.getLongExtra("pos", 0L)
-        if (ep != curEp && ep >= 0) {
+        if ((ep != curEp || line != curLine) && ep >= 0) {
             pendingPos = pos
-            playEp(curLine, ep)
+            playEp(line, ep)
         } else if (pos > 0) {
             player?.seekTo(pos)
+        }
+    }
+
+    // ---------- 右上角 ⋮ 功能菜单(作用于当前播放集) ----------
+
+    private fun curEpTitle(): String {
+        val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+        return if (ep.isNotEmpty()) "$title $ep" else title.toString()
+    }
+
+    private fun showDetailMenu() {
+        PlayerMenu.show(this, object : PlayerMenu.Host {
+            override val playing: Boolean get() = curUrl.isNotEmpty()
+            override fun qualityLabel(): String {
+                val lineName = flags.getOrNull(curLine)?.ifEmpty { "线路${curLine + 1}" } ?: ""
+                val vf = player?.videoFormat
+                val res = if (vf != null && vf.height > 0) "${vf.height}p" else ""
+                return listOf(lineName, res).filter { it.isNotEmpty() }
+                    .joinToString(" · ")
+            }
+            override fun onQuality(): Boolean { showQualityDialog(); return true }
+            override fun danmakuOn(): Boolean = getSharedPreferences("zaier", MODE_PRIVATE)
+                .getBoolean("danmaku_on", false)
+            override fun onDanmaku(on: Boolean) {
+                getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                    .putBoolean("danmaku_on", on).apply()
+                danmakuLayer.visibility = if (on) View.VISIBLE else View.GONE
+                if (on) spawnDanmaku("弹幕已开启 · 当前源暂无弹幕数据,接入弹幕源后自动显示")
+                else {
+                    danmakuLayer.removeAllViews()
+                    Toast.makeText(this@DetailActivity, "弹幕已关闭",
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+            override fun onDownload(): Boolean {
+                Downloader.start(this@DetailActivity, curUrl, curHeader,
+                    curEpTitle(), curFormat)
+                return true
+            }
+            override fun ratioLabel(): String = getSharedPreferences("zaier", MODE_PRIVATE)
+                .getString("player_ratio", "裁剪") ?: "裁剪"
+            override fun onRatio() =
+                PlayerMenu.showDefaultRatio(this@DetailActivity) { applyDetailRatio() }
+            override fun onCast(): Boolean {
+                if (curUrl.contains("127.0.0.1") || curUrl.contains("://localhost")) {
+                    Toast.makeText(this@DetailActivity,
+                        "当前是本地代理地址,电视够不着;可试系统投屏(镜像)",
+                        Toast.LENGTH_LONG).show()
+                }
+                Dlna.showCastDialog(this@DetailActivity, curUrl, curEpTitle(),
+                    curFormat, player?.currentPosition ?: 0L, castingDevice) { dev ->
+                    castingDevice = dev
+                }
+                return true
+            }
+            override fun onPip(): Boolean = enterPip()
+            override fun onSettings() {
+                startActivity(Intent(this@DetailActivity, SettingsActivity::class.java))
+            }
+        })
+    }
+
+    /** 清晰度:切线路(对上同一集)+ EXO 画质轨。 */
+    private fun showQualityDialog() {
+        val d = { v: Int -> Ui.dp(this, v) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xF21A1A1A.toInt())
+            setPadding(d(16), d(12), d(16), d(12))
+        }
+        lateinit var dialog: AlertDialog
+        fun head(text: String) = TextView(this).apply {
+            this.text = text; textSize = 15f; setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, d(6), 0, d(8))
+        }
+        fun chipRow(): Pair<HorizontalScrollView, LinearLayout> {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            return HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false; addView(row)
+            } to row
+        }
+        fun addChip(row: LinearLayout, label: String, selected: Boolean,
+                    click: () -> Unit) {
+            val btn = Ui.chip(this, label, selected)
+            btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, d(10), 0)
+            }
+            btn.setOnClickListener { click() }
+            row.addView(btn)
+        }
+        box.addView(head("线路"))
+        if (flags.size <= 1) {
+            box.addView(TextView(this).apply {
+                text = "只有一条线路" + (flags.firstOrNull()?.let { ":$it" } ?: "")
+                textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            })
+        } else {
+            val (scroll, row) = chipRow()
+            flags.forEachIndexed { idx, flag ->
+                addChip(row, flag.ifEmpty { "线路${idx + 1}" }, idx == curLine) {
+                    dialog.dismiss()
+                    if (idx != curLine) {
+                        val curName = episodes.getOrNull(curLine)
+                            ?.getOrNull(curEp)?.first
+                        val eps = episodes.getOrNull(idx) ?: emptyList()
+                        var target = eps.indexOfFirst { it.first == curName }
+                        if (target < 0) target = curEp.coerceIn(0, maxOf(0, eps.size - 1))
+                        pendingPos = player?.currentPosition ?: 0L
+                        Toast.makeText(this, "切换到线路:${flag.ifEmpty { "线路${idx + 1}" }}",
+                            Toast.LENGTH_SHORT).show()
+                        playEp(idx, target)
+                    }
+                }
+            }
+            box.addView(scroll)
+        }
+        box.addView(head("画质"))
+        val exo = player
+        val groups = exo?.currentTracks?.groups
+            ?.filter { it.type == C.TRACK_TYPE_VIDEO } ?: emptyList()
+        if (exo == null || groups.sumOf { it.length } <= 1) {
+            val vf = exo?.videoFormat
+            box.addView(TextView(this).apply {
+                text = if (vf != null && vf.height > 0)
+                    "当前 ${vf.width}×${vf.height},这个流只有一档画质"
+                else "这个流只有一档画质"
+                textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            })
+        } else {
+            val (scroll, row) = chipRow()
+            val hasOverride = exo.trackSelectionParameters.overrides.isNotEmpty()
+            addChip(row, "自动", !hasOverride) {
+                exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+                Toast.makeText(this, "画质:自动", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            for (g in groups) for (i in 0 until g.length) {
+                if (!g.isTrackSupported(i)) continue
+                val f = g.getTrackFormat(i)
+                val label = (if (f.height > 0) "${f.height}p"
+                    else if (f.bitrate > 0) "%.1fMbps".format(f.bitrate / 1_000_000f)
+                    else "画质${i + 1}") +
+                    if (f.bitrate > 0 && f.height > 0)
+                        " · %.1fM".format(f.bitrate / 1_000_000f) else ""
+                addChip(row, label, hasOverride && g.isTrackSelected(i)) {
+                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                        .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                        .build()
+                    Toast.makeText(this, "画质:$label", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }
+            }
+            box.addView(scroll)
+        }
+        dialog = AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("关闭", null)
+            .create()
+        dialog.show()
+    }
+
+    /** 小屏画幅:原屏 FIT / 裁剪 ZOOM / 铺满 FILL;定框比例在 16:9 框内居中。 */
+    private fun applyDetailRatio() {
+        if (!::playerView.isInitialized || !::playerBox.isInitialized) return
+        val ratio = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getString("player_ratio", "裁剪") ?: "裁剪"
+        val frame = when (ratio) {
+            "16:9" -> 16 to 9; "9:16" -> 9 to 16; "4:3" -> 4 to 3; else -> null
+        }
+        if (frame == null) {
+            playerView.resizeMode = when (ratio) {
+                "原屏" -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                "铺满" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                else -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
+            playerView.layoutParams = FrameLayout.LayoutParams(-1, -1)
+        } else {
+            playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            playerBox.post {
+                val bw = playerBox.width; val bh = playerBox.height
+                if (bw > 0 && bh > 0) {
+                    var w = bw; var h = bw * frame.second / frame.first
+                    if (h > bh) { h = bh; w = bh * frame.first / frame.second }
+                    playerView.layoutParams =
+                        FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+                }
+            }
+        }
+    }
+
+    private fun spawnDanmaku(text: String) {
+        if (danmakuLayer.width == 0) {
+            danmakuLayer.post { spawnDanmaku(text) }; return
+        }
+        val tv = TextView(this).apply {
+            this.text = text; textSize = 15f; setTextColor(Color.WHITE)
+            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            maxLines = 1
+        }
+        danmakuLayer.addView(tv, FrameLayout.LayoutParams(-2, -2).apply {
+            topMargin = Ui.dp(this@DetailActivity, 40)
+        })
+        tv.post {
+            tv.translationX = danmakuLayer.width.toFloat()
+            tv.animate().translationX(-tv.width.toFloat())
+                .setDuration(9000)
+                .withEndAction { danmakuLayer.removeView(tv) }
+                .start()
+        }
+    }
+
+    /** 小窗播放(画中画):小窗里只留播放器。 */
+    private fun enterPip(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 26 ||
+            !packageManager.hasSystemFeature(
+                PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Toast.makeText(this, "这台手机不支持小窗播放", Toast.LENGTH_LONG).show()
+            return false
+        }
+        val vf = player?.videoFormat
+        var w = vf?.width ?: 0; var h = vf?.height ?: 0
+        if (w <= 0 || h <= 0) { w = 16; h = 9 }
+        val ratioF = (w.toFloat() / h).coerceIn(0.42f, 2.38f)
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratioF * 100).toInt(), 100))
+            .build()
+        return try {
+            val ok = enterPictureInPictureMode(params)
+            if (!ok) Toast.makeText(this, "进小窗失败,可能被系统设置禁用",
+                Toast.LENGTH_LONG).show()
+            ok
+        } catch (e: Exception) {
+            Toast.makeText(this, "进小窗失败:${e.message}", Toast.LENGTH_LONG).show()
+            false
         }
     }
 
@@ -419,7 +699,37 @@ class DetailActivity : Activity() {
         saveProgress()
         saveHandler.removeCallbacks(saveRunnable)
         wasPlaying = player?.isPlaying == true
+        if (android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode) return
         player?.pause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!inPip && ::playerBox.isInitialized) {
+            val w = resources.displayMetrics.widthPixels
+            val h = resources.displayMetrics.heightPixels
+            playerBox.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                minOf(w * 9 / 16, h * 3 / 5))
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (!::detailRoot.isInitialized) return
+        // 小窗里只留播放器,回来恢复详情内容
+        for (i in 0 until detailRoot.childCount) {
+            val child = detailRoot.getChildAt(i)
+            if (child !== playerBox)
+                child.visibility = if (inPip) View.GONE else View.VISIBLE
+        }
+        playerBox.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (inPip) ViewGroup.LayoutParams.MATCH_PARENT
+            else minOf(resources.displayMetrics.widthPixels * 9 / 16,
+                resources.displayMetrics.heightPixels * 3 / 5))
     }
 
     override fun onDestroy() {
