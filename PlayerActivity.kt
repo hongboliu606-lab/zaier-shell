@@ -573,6 +573,42 @@ class PlayerActivity : Activity() {
         topBar.visibility = v; centerRow.visibility = v; bottomBox.visibility = v
         if (!show) { panel.visibility = View.GONE; panelKind = "" }
         if (show) refreshPlayBtn()
+        setSystemBars(show) // 系统栏与壳子控制层一起显隐(沉浸式)
+    }
+
+    /** 沉浸式:隐藏手机状态栏+导航按键;点屏幕出控制层时一起显示。 */
+    private fun setSystemBars(show: Boolean) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val controller = window.insetsController ?: return
+                if (show) {
+                    controller.show(android.view.WindowInsets.Type.systemBars())
+                } else {
+                    controller.systemBarsBehavior =
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(android.view.WindowInsets.Type.systemBars())
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = if (show)
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                else
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+        } catch (e: Exception) { }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // 弹窗/切后台回来后,若控制层是隐藏的,系统栏保持隐藏
+        if (hasFocus && !controlsShown) setSystemBars(false)
     }
 
     /** 有操作就重置自动隐藏计时(4秒)。 */
