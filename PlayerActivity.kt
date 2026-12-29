@@ -95,6 +95,39 @@ class PlayerActivity : Activity() {
     private var curHeader = "{}"
     private var curFormat = ""
     private var resolving = false
+    private var vodId = ""
+    private var endedHandled = false
+    private val saveRunnable = object : Runnable {
+        override fun run() {
+            saveProgress()
+            handler.postDelayed(this, 5000)
+        }
+    }
+    private fun curProgressId(): String {
+        val ep = episodes.getOrNull(epIndex) ?: return ""
+        if (key.isEmpty() || vodId.isEmpty()) return ""
+        return Store.progressId(key, vodId, ep.second)
+    }
+    private fun saveProgress() {
+        val c = ctl() ?: return
+        val id = curProgressId(); if (id.isEmpty()) return
+        try { Store.saveProgress(this, id, c.currentPosition, c.duration) } catch (e: Exception) { }
+    }
+    private fun onEnded() {
+        if (endedHandled) return
+        endedHandled = true
+        val id = curProgressId()
+        if (id.isNotEmpty()) Store.clearProgress(this, id)
+        if (key.isEmpty()) return // 直播流结束不自动换台
+        val autoNext = getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_next", true)
+        if (autoNext && epIndex + 1 < episodes.size) {
+            Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
+            resolveAndPlay(epIndex + 1, 0L)
+        } else {
+            Toast.makeText(this, "已经是最后一集,播放完毕", Toast.LENGTH_SHORT).show()
+            setControls(true)
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable {
@@ -131,6 +164,7 @@ class PlayerActivity : Activity() {
         apiUrl = intent.getStringExtra("apiUrl") ?: ""
         ext = intent.getStringExtra("ext") ?: ""
         flag = intent.getStringExtra("flag") ?: ""
+        vodId = intent.getStringExtra("vodId") ?: ""
         epIndex = intent.getIntExtra("epIndex", -1)
         try {
             val arr = JSONArray(intent.getStringExtra("episodes") ?: "[]")
@@ -430,7 +464,11 @@ class PlayerActivity : Activity() {
 
         updateTitle()
         refreshEpBtns()
-        startPlay(curUrl, curHeader, intent.getLongExtra("pos", 0L))
+        val initPos = intent.getLongExtra("pos", 0L).let {
+            if (it > 0) it else Store.loadProgress(this, curProgressId())
+        }
+        startPlay(curUrl, curHeader, initPos)
+        handler.postDelayed(saveRunnable, 5000)
         poke()
     }
 
@@ -743,6 +781,7 @@ class PlayerActivity : Activity() {
             Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show(); return
         }
         if (idx == epIndex) return
+        saveProgress()
         resolveAndPlay(idx, 0L)
     }
 
@@ -754,8 +793,10 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun resolveAndPlay(idx: Int, pos: Long, retried: Boolean = false) {
+    private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false) {
         val ep = episodes.getOrNull(idx) ?: return
+        val pos = if (posIn > 0 || idx == epIndex || key.isEmpty() || vodId.isEmpty()) posIn
+            else Store.loadProgress(this, Store.progressId(key, vodId, ep.second))
         resolving = true
         if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
         // 直播换台:集 id 本身就是播放地址,无需源解析
@@ -809,6 +850,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun startPlay(url: String, headerJson: String, pos: Long) {
+        endedHandled = false
         if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
         ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }; ijk = null
         ijkSurface.visibility = View.GONE
@@ -864,6 +906,9 @@ class PlayerActivity : Activity() {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         refreshPlayBtn()
                         if (isPlaying && controlsShown) poke()
+                    }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == Player.STATE_ENDED) onEnded()
                     }
                 })
                 exo.setPlaybackSpeed(speed)
@@ -922,7 +967,7 @@ class PlayerActivity : Activity() {
                 Toast.makeText(this, "IJK播放失败: $what/$extra", Toast.LENGTH_LONG).show()
                 true
             }
-            p.setOnCompletionListener { refreshPlayBtn() }
+            p.setOnCompletionListener { refreshPlayBtn(); onEnded() }
             if (headers.isNotEmpty()) p.setDataSource(url, headers) else p.setDataSource(url)
             p.prepareAsync()
         } catch (e: Exception) {
@@ -933,10 +978,12 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        saveProgress()
         ctl()?.pause()
     }
 
     override fun finish() {
+        saveProgress()
         // 把当前集/进度/倍速带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
             putExtra("epIndex", epIndex)
@@ -947,6 +994,8 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        saveProgress()
+        handler.removeCallbacks(saveRunnable)
         handler.removeCallbacks(hideRunnable)
         player?.release()
         player = null
