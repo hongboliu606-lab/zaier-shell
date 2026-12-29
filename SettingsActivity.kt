@@ -91,12 +91,15 @@ class SettingsActivity : Activity() {
         card1.addView(hintLabel("配置源地址 (tvbox.json),手动输入,壳子不内置接口"))
         urlEdit = EditText(this).apply {
             setText(prefs().getString("config_url", "") ?: "")
-            hint = "https://…/tvbox.json"; textSize = 14f
+            hint = "https://…/tvbox.json"; textSize = 12.5f
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MIDDLE
             setTextColor(Color.parseColor("#222222"))
             setHintTextColor(Color.parseColor("#999999"))
-            background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@SettingsActivity)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = Ui.round(Color.parseColor("#F2F2F2"), 10, this@SettingsActivity)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             minHeight = 0; minimumHeight = 0
+            layoutParams = LinearLayout.LayoutParams(-1, dp(40))
         }
         card1.addView(urlEdit)
         val btnRow = LinearLayout(this).apply {
@@ -125,10 +128,24 @@ class SettingsActivity : Activity() {
             }
         })
         card1.addView(btnRow)
-        card1.addView(hintLabel("配置历史(点选切换,🗑删除)").apply {
-            setPadding(0, dp(18), 0, dp(8))
-        })
-        histBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // 配置历史折叠:默认收起,点「历史」展开点选切换/删除
+        histBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        val histHead = TextView(this).apply {
+            text = "🕐 历史  ›"; textSize = 14f
+            setTextColor(Color.parseColor("#555555"))
+            setPadding(0, dp(14), 0, dp(4))
+            setOnClickListener {
+                val show = histBox.visibility != android.view.View.VISIBLE
+                histBox.visibility = if (show) android.view.View.VISIBLE
+                                     else android.view.View.GONE
+                text = if (show) "🕐 历史(点选切换,🗑删除)  ⌄" else "🕐 历史  ›"
+            }
+        }
+        card1.addView(histHead)
         card1.addView(histBox)
         body.addView(card1)
         renderHist()
