@@ -31,6 +31,53 @@ object SpiderManager {
 
     fun clearDohCache() { dohCache.clear() }
 
+
+    /** 完整异常链:类名+message+cause 链+首个业务帧,绝不只报 message(null 时没法查)。 */
+    fun describeError(t: Throwable?): String {
+        if (t == null) return "未知错误"
+        val sb = StringBuilder()
+        var cur: Throwable? = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (depth > 0) sb.append(" <- ")
+            sb.append(cur.javaClass.simpleName)
+            cur.message?.let { if (it.isNotBlank()) sb.append(": ").append(it) }
+            cur = cur.cause
+            depth++
+        }
+        val frame = t.stackTrace.firstOrNull {
+            !it.className.startsWith("java.lang.reflect") &&
+                !it.className.startsWith("jdk.internal.reflect")
+        } ?: t.stackTrace.firstOrNull()
+        frame?.let { sb.append(" @").append(it.className.substringAfterLast('.'))
+            .append('.').append(it.methodName).append(':').append(it.lineNumber) }
+        return sb.toString()
+    }
+
+    /**
+     * 统一错误文案:err 优先;err 为空/字面 "null" 时从 result 的
+     * msg/message/value 里取;再没有就用 fallback。杜绝界面显示「失败: null」。
+     */
+    fun resultError(result: JSONObject?, err: String?, fallback: String): String {
+        val e = err?.trim()
+        if (!e.isNullOrEmpty() && e != "null") return e
+        if (result != null) {
+            for (k in listOf("msg", "message", "error", "value")) {
+                val v = result.opt(k)
+                if (v != null && v != JSONObject.NULL) {
+                    val t = v.toString().trim()
+                    if (t.isNotEmpty() && t != "null")
+                        return if (t.length > 200) t.substring(0, 200) else t
+                }
+            }
+            val raw = result.toString()
+            if (raw.length > 2)
+                return "源返回无有效数据: " +
+                    if (raw.length > 200) raw.substring(0, 200) else raw
+        }
+        return fallback
+    }
+
     fun ensurePython(ctx: Context) {
         initCtx(ctx)
         if (!started) {
@@ -53,7 +100,7 @@ object SpiderManager {
             bizExecutor.execute {
                 var err: String? = null
                 try { JarSpider.load(ctx, key, apiUrl, extend) }
-                catch (e: Throwable) { err = e.message ?: e.toString() }
+                catch (e: Throwable) { err = describeError(e) }
                 val e2 = err; main.post { cb(e2) }
             }
             return
@@ -80,9 +127,9 @@ object SpiderManager {
                 }
                 val ret = runner().callAttr("load", key, file.absolutePath, extend).toString()
                 val obj = JSONObject(ret)
-                if (!obj.optBoolean("ok")) err = obj.optString("error", "加载失败")
+                if (!obj.optBoolean("ok")) err = resultError(obj, obj.optString("error", ""), "加载失败")
             } catch (e: Exception) {
-                err = e.message ?: e.toString()
+                err = describeError(e)
             }
             val e2 = err
             main.post { cb(e2) }
@@ -96,7 +143,7 @@ object SpiderManager {
             bizExecutor.execute {
                 var result: JSONObject? = null; var err: String? = null
                 try { result = JarSpider.call(key, method, args) }
-                catch (e: Throwable) { err = e.message ?: e.toString() }
+                catch (e: Throwable) { err = describeError(e) }
                 val r2 = result; val e2 = err; main.post { cb(r2, e2) }
             }
             return
@@ -115,9 +162,9 @@ object SpiderManager {
                         is JSONArray -> JSONObject().put("list", r)
                         else -> JSONObject().put("value", r)
                     }
-                } else err = obj.optString("error", "调用失败")
+                } else err = resultError(obj, obj.optString("error", ""), "调用失败")
             } catch (e: Exception) {
-                err = e.message ?: e.toString()
+                err = describeError(e)
             }
             val r2 = result; val e2 = err
             main.post { cb(r2, e2) }
@@ -126,7 +173,7 @@ object SpiderManager {
 
     /** 本地代理:同步阻塞调用,由 ProxyServer 的线程调用。返回 (status, ctype, body)。 */
     fun proxyCall(key: String, params: JSONObject): Triple<Int, String, ByteArray> {
-        if (jarKeys.contains(key)) return try { JarSpider.proxy(key, params) } catch (e: Throwable) { Triple(502, "text/plain", ("jar proxy error: " + e.message).toByteArray()) }
+        if (jarKeys.contains(key)) return try { JarSpider.proxy(key, params) } catch (e: Throwable) { Triple(502, "text/plain", ("jar proxy error: " + describeError(e)).toByteArray()) }
         if (jsKeys.contains(key)) return JsSpider.proxyCall(key, params)
         return try {
             val future = proxyExecutor.submit<Triple<Int, String, ByteArray>> {
@@ -138,7 +185,7 @@ object SpiderManager {
             }
             future.get()
         } catch (e: Exception) {
-            Triple(502, "text/plain", ("proxy error: " + e.message).toByteArray())
+            Triple(502, "text/plain", ("proxy error: " + describeError(e)).toByteArray())
         }
     }
 
