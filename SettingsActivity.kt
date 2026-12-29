@@ -540,7 +540,7 @@ class SettingsActivity : Activity() {
             "个别混淆 jar 或依赖其他壳子基类的 jar 可能跑不了。")
         // 参考图模块管理逐项归入插件栏:能真接入的标已接入,不能的标明原因
         pluginRow(cardP, "🎬 MPV 插件", "✅ 已接入 · 全屏内核可选 MPV(安卓8.0+)",
-            "libmpv 1.5.1(Maven io.github.midasvo:libmpv,含 FFmpeg/libplacebo)。\n" +
+            "libmpv 0.5.1(Maven dev.jdtech.mpv:libmpv,含 FFmpeg)。\n" +
             "播放设置默认内核或全屏菜单「内核」里选 MPV;硬解/软解、倍速、选集、" +
             "记忆进度、请求头、壳子代理(http)都已接。格式兼容比 EXO/IJK 更广。\n" +
             "代价:安装包变大;GPL-3.0 许可。")
