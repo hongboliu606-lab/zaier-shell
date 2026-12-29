@@ -7,15 +7,34 @@ import java.util.HashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * CatVod 壳子兼容基类桩:jar 源的 Spider 类都继承 com.github.catvod.crawler.Spider,
+ * CatVod 壳子兼容基类:jar 源的 Spider 类都继承 com.github.catvod.crawler.Spider,
  * 壳子不提供这个类,DexClassLoader 加载子类就报找不到类(如 DouDouGuard)。
- * 方法签名按 CatVod 约定(实测嗷呜/饭太硬 jar 的 dex 引用),子类 override 后
- * JarSpider 反射调用。client()/safeDns() 给 jar 内部下载/请求用。
+ * 签名按 FongMi CatVodSpider 现行 Spider.java:siteKey 字段、proxy 开关、
+ * 静态 safeDns()/client()(jar 内桩返回 null,靠壳子 parent-first 提供真实现)。
  */
 open class Spider {
 
     @JvmField
+    var siteKey: String? = null
+
+    @JvmField
     protected var context: Context? = null
+
+    private var proxyFlag: Boolean = false
+    private var token: String? = null
+
+    open fun proxy(proxy: Boolean): Spider {
+        this.proxyFlag = proxy
+        return this
+    }
+
+    open fun proxy(): Boolean = proxyFlag
+
+    open fun getToken(): String? = token
+
+    open fun setToken(newToken: String?) {
+        token = newToken
+    }
 
     open fun init(context: Context, extend: String) {
         this.context = context
@@ -48,19 +67,15 @@ open class Spider {
 
     open fun liveContent(url: String): String = ""
 
-    open fun action(action: String): String = ""
+    open fun action(action: String): String? = null
 
-    open fun proxyLocal(params: Map<String, String>): Array<Any?> = emptyArray()
+    open fun proxyLocal(params: Map<String, String>): Array<Any?>? = null
 
     open fun isVideoFormat(url: String): Boolean = false
 
     open fun manualVideoCheck(): Boolean = false
 
     open fun destroy() {}
-
-    open fun client(): OkHttpClient = sharedClient
-
-    open fun safeDns(): Dns = Dns.SYSTEM
 
     companion object {
         /** 壳子 applicationContext(JarSpider 加载 jar 前注入,防 jar 内 Init/context 为 null)。 */
@@ -74,34 +89,76 @@ open class Spider {
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .build()
         }
+
+        @JvmStatic
+        fun safeDns(): Dns = Dns.SYSTEM
+
+        @JvmStatic
+        fun client(): OkHttpClient = sharedClient
     }
 }
 
 /**
- * CatVod 壳子兼容日志桩:jar 源(尤其加密载荷解密出的真实代码)大量调
- * SpiderDebug.log(String)/log(Throwable)/log(Exception),壳子不提供就
- * NoClassDefFoundError(如 playerContent @ProxyOrigin.getan)。
- * 三种签名都给,dex 按精确签名解析,少一个就 NoSuchMethodError。
+ * CatVod 壳子兼容日志:guard 解密出的真实代码大量调 SpiderDebug.log(...),
+ * 壳子不提供就 NoClassDefFoundError。除打 logcat 外环形缓存最近日志:
+ * guard 把内部失败吞成空返回时(如瓜子 detailContent 返回空),
+ * JarSpider 把调用期间新增日志拼进报错定位内部失败。
  */
 class SpiderDebug {
     companion object {
+        private const val MAX = 60
+        private val buffer = ArrayDeque<String>()
+        @Volatile private var seq = 0L
+
+        private fun record(text: String) {
+            synchronized(buffer) {
+                seq++
+                buffer.addLast(text.take(500))
+                while (buffer.size > MAX) buffer.removeFirst()
+            }
+        }
+
+        /** 当前日志序号,调用前记下,失败时取 since(mark) 的新增日志。 */
+        @JvmStatic
+        fun mark(): Long = synchronized(buffer) { seq }
+
+        @JvmStatic
+        fun since(mark: Long, limit: Int = 8): String = synchronized(buffer) {
+            val fresh = (seq - mark).toInt().coerceIn(0, buffer.size)
+            if (fresh == 0) ""
+            else buffer.takeLast(fresh).takeLast(limit).joinToString(" | ")
+        }
+
+        @JvmStatic
+        fun recent(limit: Int = 8): String = synchronized(buffer) {
+            buffer.takeLast(limit).joinToString(" | ")
+        }
+
         @JvmStatic
         fun log(msg: String?) {
+            record(msg ?: "null")
             try { android.util.Log.d("SpiderDebug", msg ?: "null") } catch (e: Throwable) { }
         }
 
         @JvmStatic
         fun log(e: Throwable?) {
+            record("Throwable: " + (e?.let {
+                it.javaClass.name + ": " + (it.message ?: "") +
+                    (it.stackTrace.firstOrNull()?.let { f ->
+                        " @${f.className}.${f.methodName}:${f.lineNumber}"
+                    } ?: "")
+            } ?: "null"))
             try { android.util.Log.d("SpiderDebug", "error", e) } catch (t: Throwable) { }
         }
 
         @JvmStatic
         fun log(e: Exception?) {
-            try { android.util.Log.d("SpiderDebug", "error", e) } catch (t: Throwable) { }
+            log(e as Throwable?)
         }
 
         @JvmStatic
         fun log(obj: Any?) {
+            record(obj?.toString() ?: "null")
             try { android.util.Log.d("SpiderDebug", obj?.toString() ?: "null") }
             catch (e: Throwable) { }
         }
