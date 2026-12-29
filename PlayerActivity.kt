@@ -1,17 +1,19 @@
 package com.zaier.shell
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -20,76 +22,193 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
+/**
+ * 全屏播放页:点屏幕呼出/隐藏控制层(顶部标题+返回、中间上/下集+播放暂停、
+ * 底部进度条+菜单行 选集/倍速/屏显/刷新),几秒无操作自动隐藏。
+ * 保留左右滑动快进、横竖屏、进度拖动、快进快退10s(PlayerBar)。
+ */
 class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
+    private lateinit var root: FrameLayout
+    private lateinit var playerView: PlayerView
     private lateinit var hint: TextView
+    private lateinit var topBar: LinearLayout
+    private lateinit var centerRow: LinearLayout
+    private lateinit var bottomBox: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var playBtn: TextView
+    private lateinit var prevBtn: TextView
+    private lateinit var nextBtn: TextView
+    private lateinit var rotateBtn: TextView
+    private lateinit var speedMenuBtn: TextView
+    private lateinit var ratioMenuBtn: TextView
+    private lateinit var panel: FrameLayout
+    private var panelKind = ""   // ep / speed / ratio / ""
+
     private var seekStartPos = 0L
     private var seekTarget = -1L
     private var landscape = true
+    private var controlsShown = true
+    private var speed = 1f
+    private var ratio = "裁剪"
+
+    // 选集数据(详情页传入;没有时选集/上集/下集不可用)
+    private var key = ""
+    private var apiUrl = ""
+    private var ext = ""
+    private var flag = ""
+    private var vodName = ""
+    private var episodes = listOf<Pair<String, String>>()
+    private var epIndex = -1
+    private var curUrl = ""
+    private var curHeader = "{}"
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val hideRunnable = Runnable {
+        if (player?.isPlaying == true) setControls(false)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        val url = intent.getStringExtra("url") ?: ""
-        val headerJson = intent.getStringExtra("header") ?: "{}"
-        title = intent.getStringExtra("title") ?: "播放"
-
-        val headers = mutableMapOf<String, String>()
+        curUrl = intent.getStringExtra("url") ?: ""
+        curHeader = intent.getStringExtra("header") ?: "{}"
+        vodName = intent.getStringExtra("title") ?: "播放"
+        title = vodName
+        speed = intent.getFloatExtra("speed", 1f)
+        key = intent.getStringExtra("key") ?: ""
+        apiUrl = intent.getStringExtra("apiUrl") ?: ""
+        ext = intent.getStringExtra("ext") ?: ""
+        flag = intent.getStringExtra("flag") ?: ""
+        epIndex = intent.getIntExtra("epIndex", -1)
         try {
-            val obj = JSONObject(headerJson)
-            val it = obj.keys()
-            while (it.hasNext()) {
-                val k = it.next()
-                headers[k] = obj.optString(k)
+            val arr = JSONArray(intent.getStringExtra("episodes") ?: "[]")
+            episodes = (0 until arr.length()).map {
+                val o = arr.getJSONArray(it); o.optString(0) to o.optString(1)
             }
-        } catch (e: Exception) {
-        }
+        } catch (e: Exception) { }
+        ratio = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getString("player_ratio", "裁剪") ?: "裁剪"
 
-        val root = FrameLayout(this)
-        root.setBackgroundColor(Color.BLACK)
-        val view = PlayerView(this).apply {
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            useController = false
-        }
-        root.addView(view, FrameLayout.LayoutParams(-1, -1))
-        root.addView(PlayerBar(this, { player },
-            intent.getFloatExtra("speed", 1f)),
-            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        val d = { v: Int -> Ui.dp(this, v) }
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        playerView = PlayerView(this).apply { useController = false }
+        root.addView(playerView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyRatio() }
 
-        hint = TextView(this)
-        hint.setTextColor(Color.WHITE)
-        hint.textSize = 20f
-        hint.setBackgroundColor(0x88000000.toInt())
-        hint.setPadding(36, 18, 36, 18)
-        hint.visibility = android.view.View.GONE
+        // 顶部:返回 + 片名集名 + 横竖屏
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(d(10), d(8), d(10), d(8))
+        }
+        topBar.addView(menuText("‹ 返回", 17f).apply {
+            setOnClickListener { finish() }
+        })
+        titleView = TextView(this).apply {
+            textSize = 17f; setTextColor(Color.WHITE); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(d(10), 0, d(10), 0)
+            }
+        }
+        topBar.addView(titleView)
+        rotateBtn = menuText("竖屏", 15f).apply {
+            setOnClickListener {
+                landscape = !landscape
+                requestedOrientation = if (landscape)
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                text = if (landscape) "竖屏" else "横屏"
+                poke()
+            }
+        }
+        topBar.addView(rotateBtn)
+        root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+
+        // 中间:上一集 / 播放暂停 / 下一集 大圆按钮
+        centerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        prevBtn = circleBtn("⏮", 52).apply {
+            setOnClickListener { switchEp(epIndex - 1) }
+        }
+        playBtn = circleBtn("⏸", 68).apply {
+            setOnClickListener {
+                val p = player ?: return@setOnClickListener
+                if (p.isPlaying) p.pause() else p.play()
+                refreshPlayBtn(); poke()
+            }
+        }
+        nextBtn = circleBtn("⏭", 52).apply {
+            setOnClickListener { switchEp(epIndex + 1) }
+        }
+        centerRow.addView(prevBtn)
+        centerRow.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply {
+            setMargins(d(36), 0, d(36), 0)
+        })
+        centerRow.addView(nextBtn)
+        root.addView(centerRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
+        // 底部:进度条(PlayerBar,含快进快退10s) + 菜单行
+        bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bottomBox.addView(PlayerBar(this, { player }, speed, {}, false))
+        val menuRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(d(6), d(4), d(6), d(8))
+        }
+        fun menu(label: String, click: () -> Unit): TextView =
+            menuText(label, 16f).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener { click(); poke() }
+            }
+        menuRow.addView(menu("选集") { togglePanel("ep") })
+        speedMenuBtn = menu("倍速 ${speedLabel(speed)}") { togglePanel("speed") }
+        menuRow.addView(speedMenuBtn)
+        ratioMenuBtn = menu("屏显 $ratio") { togglePanel("ratio") }
+        menuRow.addView(ratioMenuBtn)
+        menuRow.addView(menu("刷新") { refreshCurrent() })
+        bottomBox.addView(menuRow)
+        root.addView(bottomBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        // 选集/倍速/屏显面板(底部上方弹出)
+        panel = FrameLayout(this).apply {
+            setBackgroundColor(0xCC111111.toInt())
+            visibility = View.GONE
+        }
+        root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            bottomMargin = d(96)
+        })
+
+        hint = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 20f
+            setBackgroundColor(0x88000000.toInt())
+            setPadding(d(36), d(18), d(36), d(18))
+            visibility = View.GONE
+        }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-
-        val rotateBtn = Button(this)
-        rotateBtn.text = "竖屏"
-        rotateBtn.alpha = 0.85f
-        val lp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
-        lp.setMargins(0, 24, 24, 0)
-        root.addView(rotateBtn, lp)
-        rotateBtn.setOnClickListener {
-            landscape = !landscape
-            requestedOrientation = if (landscape)
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            rotateBtn.text = if (landscape) "竖屏" else "横屏"
-        }
         setContentView(root)
 
-        // 左右滑动快进/快退:滑动时预览时间,松手跳转
+        // 点屏幕呼出/隐藏控制层;左右滑动快进/快退
         val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
                 seekStartPos = player?.currentPosition ?: 0L
                 seekTarget = -1L
                 return false
+            }
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                setControls(!controlsShown)
+                if (controlsShown) poke()
+                return true
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
@@ -100,58 +219,255 @@ class PlayerActivity : Activity() {
                 if (abs(dx) < abs(dy) * 1.5f) return false
                 val dur = exo.duration
                 if (dur <= 0) return false
-                // 滑满屏宽约跳 3 分钟
                 val delta = (dx / root.width * 180_000).toLong()
                 seekTarget = (seekStartPos + delta).coerceIn(0L, dur)
-                hint.text = "${fmt(seekTarget)} / ${fmt(dur)}  ${if (delta >= 0) "+" else ""}${delta / 1000}s"
-                hint.visibility = android.view.View.VISIBLE
+                hint.text = "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
+                    "${if (delta >= 0) "+" else ""}${delta / 1000}s"
+                hint.visibility = View.VISIBLE
                 return true
             }
         })
-        view.setOnTouchListener { v, ev ->
+        playerView.setOnTouchListener { _, ev ->
             gesture.onTouchEvent(ev)
             if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) {
                 if (seekTarget >= 0) {
                     player?.seekTo(seekTarget)
                     seekTarget = -1L
-                    hint.postDelayed({ hint.visibility = android.view.View.GONE }, 600)
+                    hint.postDelayed({ hint.visibility = View.GONE }, 600)
                     return@setOnTouchListener true
                 }
-                hint.visibility = android.view.View.GONE
+                hint.visibility = View.GONE
             }
             false
         }
 
+        updateTitle()
+        refreshEpBtns()
+        startPlay(curUrl, curHeader, intent.getLongExtra("pos", 0L))
+        poke()
+    }
+
+    private fun menuText(text: String, size: Float): TextView = TextView(this).apply {
+        this.text = text; textSize = size; setTextColor(Color.WHITE)
+        setPadding(Ui.dp(this@PlayerActivity, 12), Ui.dp(this@PlayerActivity, 6),
+            Ui.dp(this@PlayerActivity, 12), Ui.dp(this@PlayerActivity, 6))
+    }
+
+    private fun circleBtn(text: String, sizeDp: Int): TextView {
+        val s = Ui.dp(this, sizeDp)
+        return TextView(this).apply {
+            this.text = text; textSize = sizeDp * 0.42f
+            setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(0x66000000)
+            }
+            layoutParams = LinearLayout.LayoutParams(s, s)
+        }
+    }
+
+    private fun speedLabel(s: Float): String =
+        (if (s % 1f == 0f) s.toInt().toString() else s.toString()) + "x"
+
+    private fun updateTitle() {
+        val epName = episodes.getOrNull(epIndex)?.first ?: ""
+        titleView.text = if (epName.isNotEmpty()) "$vodName  $epName" else vodName
+    }
+
+    private fun refreshPlayBtn() {
+        playBtn.text = if (player?.isPlaying == true) "⏸" else "▶"
+    }
+
+    private fun refreshEpBtns() {
+        prevBtn.alpha = if (epIndex > 0) 1f else 0.35f
+        nextBtn.alpha = if (epIndex in 0 until episodes.size - 1) 1f else 0.35f
+    }
+
+    private fun setControls(show: Boolean) {
+        controlsShown = show
+        val v = if (show) View.VISIBLE else View.GONE
+        topBar.visibility = v; centerRow.visibility = v; bottomBox.visibility = v
+        if (!show) { panel.visibility = View.GONE; panelKind = "" }
+        if (show) refreshPlayBtn()
+    }
+
+    /** 有操作就重置自动隐藏计时(4秒)。 */
+    private fun poke() {
+        handler.removeCallbacks(hideRunnable)
+        handler.postDelayed(hideRunnable, 4000)
+    }
+
+    private fun togglePanel(kind: String) {
+        if (panelKind == kind && panel.visibility == View.VISIBLE) {
+            panel.visibility = View.GONE; panelKind = ""; return
+        }
+        panelKind = kind
+        panel.removeAllViews()
+        val d = { v: Int -> Ui.dp(this, v) }
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(d(14), d(12), d(14), d(12))
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addChip(label: String, selected: Boolean, click: () -> Unit) {
+            val btn = Ui.chip(this, label, selected)
+            btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, d(10), 0)
+            }
+            btn.setOnClickListener { click(); poke() }
+            row.addView(btn)
+        }
+        when (kind) {
+            "ep" -> {
+                if (episodes.isEmpty()) {
+                    row.addView(Ui.label(this, "没有选集数据", 15f))
+                } else episodes.forEachIndexed { idx, ep ->
+                    addChip(ep.first, idx == epIndex) {
+                        panel.visibility = View.GONE; panelKind = ""
+                        switchEp(idx)
+                    }
+                }
+            }
+            "speed" -> floatArrayOf(0.5f, 1f, 1.25f, 1.5f, 2f, 3f, 5f).forEach { s ->
+                addChip(speedLabel(s), s == speed) {
+                    speed = s
+                    player?.setPlaybackSpeed(s)
+                    speedMenuBtn.text = "倍速 ${speedLabel(s)}"
+                    panel.visibility = View.GONE; panelKind = ""
+                }
+            }
+            "ratio" -> listOf("9:16", "原屏", "裁剪", "铺满").forEach { r ->
+                addChip(r, r == ratio) {
+                    ratio = r
+                    getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                        .putString("player_ratio", r).apply()
+                    ratioMenuBtn.text = "屏显 $r"
+                    applyRatio()
+                    panel.visibility = View.GONE; panelKind = ""
+                }
+            }
+        }
+        scroll.addView(row)
+        panel.addView(scroll)
+        panel.visibility = View.VISIBLE
+    }
+
+    /** 屏显比例:9:16 居中定框 / 原屏 FIT / 裁剪 ZOOM / 铺满 FILL。 */
+    private fun applyRatio() {
+        if (!::playerView.isInitialized) return
+        when (ratio) {
+            "原屏" -> {
+                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                playerView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+            }
+            "铺满" -> {
+                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                playerView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+            }
+            "9:16" -> {
+                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                val rw = root.width; val rh = root.height
+                if (rw > 0 && rh > 0) {
+                    var w = rh * 9 / 16; var h = rh
+                    if (w > rw) { w = rw; h = rw * 16 / 9 }
+                    val cur = playerView.layoutParams
+                    if (cur.width != w || cur.height != h)
+                        playerView.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+                }
+            }
+            else -> { // 裁剪
+                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                playerView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+            }
+        }
+    }
+
+    private fun switchEp(idx: Int) {
+        if (idx == epIndex || idx !in episodes.indices) { poke(); return }
+        resolveAndPlay(idx, 0L)
+        poke()
+    }
+
+    private fun refreshCurrent() {
+        if (epIndex in episodes.indices && key.isNotEmpty()) {
+            resolveAndPlay(epIndex, player?.currentPosition ?: 0L)
+        } else if (curUrl.isNotEmpty()) {
+            startPlay(curUrl, curHeader, player?.currentPosition ?: 0L)
+        }
+    }
+
+    private fun resolveAndPlay(idx: Int, pos: Long, retried: Boolean = false) {
+        val ep = episodes.getOrNull(idx) ?: return
+        hint.text = "正在解析 ${ep.first} …"
+        hint.visibility = View.VISIBLE
+        val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
+        SpiderManager.call(key, "playerContent", args) { result, err ->
+            if (isFinishing || isDestroyed) return@call
+            val url = result?.optString("url") ?: ""
+            if (result == null || url.isEmpty()) {
+                // 源可能没加载(如进程重启):加载一次再重试
+                if (!retried && apiUrl.isNotEmpty()) {
+                    SpiderManager.loadSpider(this, key, apiUrl, ext) { loadErr ->
+                        if (loadErr == null) resolveAndPlay(idx, pos, true)
+                        else {
+                            hint.visibility = View.GONE
+                            Toast.makeText(this, "解析失败: $err", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } else {
+                    hint.visibility = View.GONE
+                    Toast.makeText(this, "解析失败: $err", Toast.LENGTH_LONG).show()
+                }
+                return@call
+            }
+            if (result.optInt("parse", 0) == 1) {
+                hint.visibility = View.GONE
+                Toast.makeText(this, "这个源需要嗅探(parse=1),暂不支持", Toast.LENGTH_LONG).show()
+                return@call
+            }
+            hint.visibility = View.GONE
+            epIndex = idx
+            curUrl = url
+            curHeader = result.optJSONObject("header")?.toString() ?: "{}"
+            updateTitle(); refreshEpBtns()
+            startPlay(curUrl, curHeader, pos)
+        }
+    }
+
+    private fun startPlay(url: String, headerJson: String, pos: Long) {
+        val headers = mutableMapOf<String, String>()
+        try {
+            val obj = JSONObject(headerJson)
+            val it = obj.keys()
+            while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
+        } catch (e: Exception) { }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(30000)
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
-
+        player?.release()
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
             .also { exo ->
-                view.player = exo
+                playerView.player = exo
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         Toast.makeText(this@PlayerActivity,
                             "播放失败: ${error.message}", Toast.LENGTH_LONG).show()
                     }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        refreshPlayBtn()
+                        if (isPlaying && controlsShown) poke()
+                    }
                 })
-                exo.setPlaybackSpeed(intent.getFloatExtra("speed", 1f))
+                exo.setPlaybackSpeed(speed)
                 exo.setMediaItem(MediaItem.fromUri(url))
-                val pos = intent.getLongExtra("pos", 0L)
                 if (pos > 0) exo.seekTo(pos)
                 exo.prepare()
                 exo.play()
             }
-    }
-
-    private fun fmt(ms: Long): String {
-        val s = ms / 1000
-        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60)
-        else "%02d:%02d".format(s / 60, s % 60)
+        applyRatio()
+        refreshPlayBtn()
     }
 
     override fun onStop() {
@@ -159,7 +475,18 @@ class PlayerActivity : Activity() {
         player?.pause()
     }
 
+    override fun finish() {
+        // 把当前集/进度/倍速带回详情页,保持同步
+        setResult(RESULT_OK, Intent().apply {
+            putExtra("epIndex", epIndex)
+            putExtra("pos", player?.currentPosition ?: 0L)
+            putExtra("speed", speed)
+        })
+        super.finish()
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacks(hideRunnable)
         player?.release()
         player = null
         super.onDestroy()
