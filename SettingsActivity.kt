@@ -112,7 +112,14 @@ class SettingsActivity : Activity() {
         // ---- 播放设置 ----
         body.addView(section("播放设置"))
         val card2 = card()
-        card2.addView(hintLabel("默认倍速(进播放时)"))
+        card2.addView(hintLabel("默认播放内核(全屏菜单也可切换)"))
+        card2.addView(choiceRow(
+            listOf("EXO", "IJK"),
+            if (prefs().getString("default_player", "exo") == "ijk") "IJK" else "EXO"
+        ) { v -> prefs().edit().putString("default_player", v.lowercase()).apply() })
+        card2.addView(hintLabel("默认倍速(进播放时)").apply {
+            setPadding(0, dp(16), 0, dp(8))
+        })
         card2.addView(speedRow("default_speed", 1f))
         card2.addView(hintLabel("长按倍速(长按屏幕快进,松手恢复)").apply {
             setPadding(0, dp(16), 0, dp(8))
@@ -158,7 +165,7 @@ class SettingsActivity : Activity() {
         })
         card3.addView(TextView(this).apply {
             text = "纯壳,不内置接口。手动填 tvbox.json 配置地址后加载 py 源;" +
-                "播放器为 ExoPlayer(Media3),支持滑动快进、长按倍速、选集、屏显比例、收藏与最近观看。"
+                "播放器双内核 ExoPlayer(Media3)/IJK,支持滑动快进、长按倍速、选集、屏显比例、收藏与最近观看。"
             textSize = 13f; setTextColor(Color.parseColor("#666666"))
             setPadding(0, dp(8), 0, 0)
         })
