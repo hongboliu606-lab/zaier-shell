@@ -17,8 +17,19 @@ import java.util.concurrent.ConcurrentHashMap
  * apiUrl 编码约定:"jar://<jar地址>#csp_Xxx"(MainActivity 拼,Store 原样存)。
  */
 object JarSpider {
-    private class Entry(val obj: Any, val cls: Class<*>)
+    /** 代理响应:status/ctype/body + 额外响应头(Location 等,重定向靠它)。 */
+    data class ProxyResp(val status: Int, val ctype: String, val body: ByteArray,
+                         val headers: Map<String, String> = emptyMap())
+
+    private class Entry(val obj: Any, val cls: Class<*>, val loader: DexClassLoader,
+                        val jarFile: File, val extend: String, val ctx: Context)
     private val entries = ConcurrentHashMap<String, Entry>()
+    /** 最近加载/调用的 jar 站 key:Proxy.getUrl() 和无 siteKey 的代理地址靠它路由。 */
+    @Volatile private var curKey: String = ""
+    fun currentKey(): String =
+        if (curKey.isNotEmpty() && entries.containsKey(curKey)) curKey
+        else entries.keys.firstOrNull() ?: ""
+    fun hasEntry(key: String): Boolean = entries.containsKey(key)
     private val loaders = ConcurrentHashMap<String, DexClassLoader>()
     private val initErrors = ConcurrentHashMap<String, String>()
 
@@ -131,7 +142,8 @@ object JarSpider {
         if (!initDone && initErr != null) throw Exception(
             "init 调用失败: ${describe(initErr)}" + initErrorSuffix(jarFile))
         injectContext(obj, app)
-        entries[key] = Entry(obj, clazz)
+        entries[key] = Entry(obj, clazz, loader, jarFile, extend, app)
+        curKey = key
     }
 
     private fun initErrorSuffix(jarFile: File): String {
@@ -371,6 +383,7 @@ object JarSpider {
     /** 同步调用,返回 JSONObject(与 py 路径同形状)。 */
     fun call(key: String, method: String, args: JSONArray): JSONObject {
         val e = entries[key] ?: throw Exception("jar 源未加载: $key")
+        curKey = key
         val ret: Any? = when (method) {
             "homeContent" -> invokeAny(e.obj, method, listOf(
                 arrayOf<Any?>(args.optBoolean(0, false)),
@@ -385,15 +398,7 @@ object JarSpider {
                         args.optBoolean(2, false), ext),
                     arrayOf<Any?>(args.optString(0), args.optString(1, "1"))))
             }
-            "detailContent" -> {
-                val ids = ArrayList<String>()
-                val ia = args.optJSONArray(0)
-                if (ia != null) for (i in 0 until ia.length()) ids.add(ia.optString(i))
-                else ids.add(args.optString(0))
-                invokeAny(e.obj, method, listOf(
-                    arrayOf<Any?>(ids),
-                    arrayOf<Any?>(ids.firstOrNull() ?: "")))
-            }
+            "detailContent" -> detailWithRetry(e, args)
             "searchContent" -> invokeAny(e.obj, method, listOf(
                 arrayOf<Any?>(args.optString(0), args.optBoolean(1, false),
                     args.optString(2, "1")),
@@ -407,6 +412,8 @@ object JarSpider {
                     arrayOf<Any?>(args.optString(0), args.optString(1), vip),
                     arrayOf<Any?>(args.optString(0), args.optString(1))))
             }
+            "liveContent" -> invokeAny(e.obj, method, listOf(
+                arrayOf<Any?>(args.optString(0)), emptyArray()))
             else -> invokeAny(e.obj, method, listOf(emptyArray()))
         }
         // guard 委托内部失败常被吞掉返回 null/空串,界面只会看到「失败: null」。
@@ -414,7 +421,7 @@ object JarSpider {
         val emptyRet = ret == null || (ret is String && ret.isBlank())
         if (emptyRet && method in listOf("categoryContent", "detailContent", "playerContent"))
             throw Exception("$method 返回空(源内部失败被 guard 吞掉,常见缺壳子兼容类或源站请求失败)")
-        return when (ret) {
+        val obj = when (ret) {
             null -> JSONObject()
             is JSONObject -> ret
             is JSONArray -> JSONObject().put("list", ret)
@@ -422,32 +429,217 @@ object JarSpider {
                 catch (ex: Exception) { JSONObject().put("value", ret) }
             else -> JSONObject().put("value", ret.toString())
         }
+        normalizeResult(key, method, obj)
+        return obj
     }
 
-    /** 本地代理:jar localProxy(Map) 返回 Object[]{status,ctype,InputStream/byte[]} 等。 */
-    fun proxy(key: String, params: JSONObject): Triple<Int, String, ByteArray> {
-        val e = entries[key] ?: return Triple(502, "text/plain",
-            "jar spider not loaded".toByteArray())
+    /**
+     * detailContent 逐个试参数格式:guard 委托内部失败常被吞成空返回(瓜子站),
+     * List<String> 返回空再试 String;还空就重新 init(ext)+homeContent 拿会话后重试。
+     */
+    private fun detailWithRetry(e: Entry, args: JSONArray): Any? {
+        val ids = ArrayList<String>()
+        val ia = args.optJSONArray(0)
+        if (ia != null) for (i in 0 until ia.length()) ids.add(ia.optString(i))
+        else if (args.optString(0).isNotEmpty()) ids.add(args.optString(0))
+        val id = ids.firstOrNull() ?: ""
+        fun usable(r: Any?): Boolean {
+            if (r == null) return false
+            if (r is String) {
+                if (r.isBlank()) return false
+                return try {
+                    val o = JSONObject(r)
+                    (o.optJSONArray("list")?.length() ?: 0) > 0
+                } catch (ex: Exception) { false }
+            }
+            if (r is JSONObject) return (r.optJSONArray("list")?.length() ?: 0) > 0
+            return true
+        }
+        fun tryAll(): Any? {
+            var last: Any? = null
+            for (params in listOf(arrayOf<Any?>(ids), arrayOf<Any?>(id))) {
+                val m = findMethod(e.obj.javaClass, "detailContent", params) ?: continue
+                try {
+                    m.isAccessible = true
+                    val r = m.invoke(e.obj, *params)
+                    if (usable(r)) return r
+                    if (r != null && r.toString().isNotBlank()) last = r
+                } catch (ex: Throwable) {
+                    val t = (ex as? InvocationTargetException)?.targetException ?: ex
+                    throw Exception("detailContent 调用失败: ${describe(t)}")
+                }
+            }
+            return last
+        }
+        val first = tryAll()
+        if (first != null && usable(first)) return first
+        // 会话/token 可能没建立:重新 init(带 ext)+homeContent 后再试一轮
+        try {
+            val app = e.ctx.applicationContext ?: e.ctx
+            injectContext(e.obj, app)
+            findMethod(e.obj.javaClass, "init", arrayOf<Any?>(app, e.extend))
+                ?.apply { isAccessible = true }?.invoke(e.obj, app, e.extend)
+            injectContext(e.obj, app)
+            findMethod(e.obj.javaClass, "homeContent", arrayOf<Any?>(true))
+                ?.apply { isAccessible = true }?.invoke(e.obj, true)
+        } catch (ex: Throwable) { /* 重试准备失败不挡,下面照样再试 detail */ }
+        val again = tryAll()
+        if (again != null && usable(again)) return again
+        return again ?: first ?: ""
+    }
+
+    /**
+     * 规范化 jar 返回:本地代理地址补 siteKey(无 siteKey 代理端点没法路由),
+     * 127.0.0.1/localhost 其它端口改 9978,相对 /proxy 补全;
+     * playerContent 的 url 数组/header 字符串格式统一,缺 header 给 okhttp UA,
+     * 代理 m3u8 补 format=hls(否则 EXO 按普通文件解析播放列表失败)。
+     */
+    private fun normalizeResult(key: String, method: String, obj: JSONObject) {
+        fun fixProxyUrl(u: String): String {
+            var s = u.trim()
+            if (s.startsWith("/proxy?") || s.startsWith("proxy?"))
+                s = "http://127.0.0.1:9978/" + s.trimStart('/')
+            val m = Regex("^https?://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/proxy\\?.*)$")
+                .matchEntire(s) ?: return s
+            s = "http://127.0.0.1:9978" + m.groupValues[3]
+            if (!s.contains("siteKey="))
+                s += (if (s.contains("?")) "&" else "?") +
+                    "siteKey=" + java.net.URLEncoder.encode(key, "UTF-8")
+            return s
+        }
+        fun walk(v: Any?) {
+            when (v) {
+                is JSONObject -> {
+                    val keys = ArrayList<String>()
+                    v.keys().forEach { keys.add(it) }
+                    for (k in keys) {
+                        val child = v.opt(k)
+                        if (child is String && child.contains("/proxy?"))
+                            v.put(k, fixProxyUrl(child))
+                        else walk(child)
+                    }
+                }
+                is JSONArray -> for (i in 0 until v.length()) {
+                    val child = v.opt(i)
+                    if (child is String && child.contains("/proxy?"))
+                        v.put(i, fixProxyUrl(child))
+                    else walk(child)
+                }
+            }
+        }
+        walk(obj)
+        if (method != "playerContent") return
+        // url 可能是数组:[名称,地址,...] 或 [地址],取第一个 http 地址
+        val urlAny = obj.opt("url")
+        if (urlAny is JSONArray) {
+            var picked = ""
+            for (i in 0 until urlAny.length()) {
+                val t = urlAny.optString(i)
+                if (t.startsWith("http")) { picked = t; break }
+            }
+            obj.put("url", fixProxyUrl(picked))
+        } else if (urlAny is String) {
+            obj.put("url", fixProxyUrl(urlAny))
+        }
+        // header 可能是 JSON 字符串或 "k:v" 数组,统一成 JSONObject
+        var header = obj.optJSONObject("header")
+        val headerAny = obj.opt("header")
+        if (header == null && headerAny is String && headerAny.isNotBlank()) {
+            header = try { JSONObject(headerAny) } catch (ex: Exception) { null }
+            if (header != null) obj.put("header", header)
+        }
+        if (header == null && headerAny is JSONArray) {
+            header = JSONObject()
+            for (i in 0 until headerAny.length()) {
+                val line = headerAny.optString(i)
+                val idx = line.indexOf(':')
+                if (idx > 0) header.put(line.substring(0, idx).trim(),
+                    line.substring(idx + 1).trim())
+            }
+            obj.put("header", header)
+        }
+        val url = obj.optString("url")
+        if (url.startsWith("http") && !url.contains("127.0.0.1")) {
+            if (header == null) { header = JSONObject(); obj.put("header", header) }
+            val hasUa = header.keys().asSequence()
+                .any { it.equals("User-Agent", true) }
+            if (!hasUa) header.put("User-Agent", "okhttp/4.12.0")
+        }
+        if (obj.optString("format").isEmpty()) {
+            val u = url.lowercase()
+            if (u.contains(".m3u8") || u.contains("type=m3u8") ||
+                u.contains("format=hls") || u.contains("/m3u8/"))
+                obj.put("format", "hls")
+        }
+    }
+
+    /**
+     * 本地代理:依次试 spider 的 proxyLocal/localProxy/proxy,
+     * 都没有/返回空再走 jar 的 Init.proxyInvoke(Map)
+     * (饭太硬 BaseSpiderGuard 没有 proxyLocal,代理全靠 Init.proxyInvoke;
+     * 壳子 Proxy.proxy 也路由到这里)。返回 Object[]{status,ctype,body[,headers]}。
+     */
+    fun proxy(key: String, params: JSONObject): ProxyResp {
+        val e = entries[key] ?: return ProxyResp(502, "text/plain",
+            "jar spider not loaded: $key".toByteArray())
+        curKey = key
         val map = HashMap<String, String>()
         params.keys().forEach { k -> map[k] = params.optString(k) }
-        // 嗷呜/饭太硬 guard 用 proxyLocal,普通 jar 用 localProxy,个别用 proxy
-        var ret: Any? = null
-        for (name in listOf("localProxy", "proxyLocal", "proxy")) {
-            ret = invokeAny(e.obj, name, listOf(arrayOf<Any?>(map)), required = false)
-            if (ret != null) break
-        }
-        ret ?: return Triple(502, "text/plain", "empty proxy".toByteArray())
-        return when (ret) {
-            is Array<*> -> {
-                val status = (ret.getOrNull(0) as? Number)?.toInt() ?: 200
-                val ctype = ret.getOrNull(1)?.toString() ?: "application/octet-stream"
-                Triple(status, ctype, toBytes(ret.getOrNull(2)))
+        var lastErr: Throwable? = null
+        for (name in listOf("proxyLocal", "localProxy", "proxy")) {
+            val m = findMethod(e.obj.javaClass, name, arrayOf<Any?>(map)) ?: continue
+            // 基类桩的 proxyLocal 返回空数组,不能当成功挡住 Init.proxyInvoke
+            if (m.declaringClass.name == "com.github.catvod.crawler.Spider") continue
+            try {
+                m.isAccessible = true
+                val ret = m.invoke(e.obj, map)
+                if (ret != null && !(ret is Array<*> && ret.isEmpty()))
+                    return toProxyResp(ret)
+            } catch (ex: Throwable) {
+                lastErr = (ex as? InvocationTargetException)?.targetException ?: ex
             }
-            is ByteArray -> Triple(200, "application/octet-stream", ret)
-            is InputStream -> Triple(200, "application/octet-stream", ret.readBytes())
-            is String -> Triple(200, "text/plain", ret.toByteArray())
-            else -> Triple(200, "text/plain", ret.toString().toByteArray())
         }
+        // Init.proxyInvoke(Map):guard 解密载荷的代理入口
+        try {
+            val initCls = e.loader.loadClass("com.github.catvod.spider.Init")
+            val m = initCls.declaredMethods.firstOrNull {
+                it.name == "proxyInvoke" && it.parameterCount == 1
+            }
+            if (m != null) {
+                m.isAccessible = true
+                val target = if (java.lang.reflect.Modifier.isStatic(m.modifiers)) null
+                    else try { initCls.getMethod("get").invoke(null) }
+                        catch (ex: Throwable) {
+                            try { initCls.getField("INSTANCE").get(null) }
+                            catch (ex2: Throwable) { null }
+                        }
+                val ret = m.invoke(target, map)
+                if (ret != null && !(ret is Array<*> && ret.isEmpty()))
+                    return toProxyResp(ret)
+            }
+        } catch (ex: Throwable) {
+            lastErr = (ex as? InvocationTargetException)?.targetException ?: ex
+        }
+        return ProxyResp(502, "text/plain",
+            ("empty proxy" + (lastErr?.let { ": ${describe(it)}" } ?: "")).toByteArray())
+    }
+
+    private fun toProxyResp(ret: Any): ProxyResp = when (ret) {
+        is Array<*> -> {
+            val status = (ret.getOrNull(0) as? Number)?.toInt() ?: 200
+            val ctype = ret.getOrNull(1)?.toString() ?: "application/octet-stream"
+            val headers = HashMap<String, String>()
+            when (val h = ret.getOrNull(3)) {
+                is Map<*, *> -> for ((k, v) in h)
+                    if (k != null && v != null) headers[k.toString()] = v.toString()
+                is JSONObject -> h.keys().forEach { k -> headers[k] = h.optString(k) }
+            }
+            ProxyResp(status, ctype, toBytes(ret.getOrNull(2)), headers)
+        }
+        is ByteArray -> ProxyResp(200, "application/octet-stream", ret)
+        is InputStream -> ProxyResp(200, "application/octet-stream", ret.use { it.readBytes() })
+        is String -> ProxyResp(200, "text/plain", ret.toByteArray())
+        else -> ProxyResp(200, "text/plain", ret.toString().toByteArray())
     }
 
     private fun toBytes(v: Any?): ByteArray = when (v) {
