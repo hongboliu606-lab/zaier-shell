@@ -177,26 +177,49 @@ object SpiderManager {
         parseJsonText(String(bytes, Charsets.UTF_8), 0)
             ?: throw Exception("配置不是有效 JSON(可能是网页或已失效)")
 
+    /** 像不像 TVBox 配置(防提取时误取内层站点对象)。 */
+    private fun isConfig(o: JSONObject): Boolean =
+        o.has("sites") || o.has("lives") || o.has("urls") || o.has("spider")
+
     private fun parseJsonText(text: String, depth: Int): JSONObject? {
         val t = text.trim().trimStart('﻿')
-        try { return JSONObject(t) } catch (e: Exception) { }
-        // 提取平衡括号的 JSON 对象子串(字符串/转义感知)
+        var fallback: JSONObject? = null
+        try {
+            val o = JSONObject(t)
+            if (isConfig(o)) return o else fallback = o
+        } catch (e: Exception) { }
+        // 配置里可能有 // 注释行(饭太硬),去掉整行注释再试
+        val noComment = t.lines().filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        if (noComment != t) {
+            try {
+                val o = JSONObject(noComment)
+                if (isConfig(o)) return o else if (fallback == null) fallback = o
+            } catch (e: Exception) { }
+        }
+        // 提取平衡括号的 JSON 对象子串(字符串/转义感知),只认配置形状
         var idx = t.indexOf('{')
         var attempts = 0
         while (idx >= 0 && attempts < 50) {
             attempts++
             val end = balancedEnd(t, idx)
             if (end > idx) {
-                try { return JSONObject(t.substring(idx, end + 1)) }
-                catch (e: Exception) { }
+                try {
+                    val o = JSONObject(t.substring(idx, end + 1))
+                    if (isConfig(o)) return o
+                    if (fallback == null) fallback = o
+                } catch (e: Exception) { }
             }
             idx = t.indexOf('{', idx + 1)
         }
         // 兜底:第一个 { 到最后一个 }
         val first = t.indexOf('{'); val last = t.lastIndexOf('}')
         if (first >= 0 && last > first) {
-            try { return JSONObject(t.substring(first, last + 1)) }
-            catch (e: Exception) { }
+            try {
+                val o = JSONObject(t.substring(first, last + 1))
+                if (isConfig(o)) return o
+                if (fallback == null) fallback = o
+            } catch (e: Exception) { }
         }
         // 图片尾巴追加的 Base64 JSON:取最长的几段试解码
         if (depth < 2) {
@@ -209,12 +232,13 @@ object SpiderManager {
                 try {
                     val padded = run + "=".repeat((4 - run.length % 4) % 4)
                     val decoded = Base64.decode(padded, Base64.DEFAULT)
-                    parseJsonText(String(decoded, Charsets.UTF_8), depth + 1)
-                        ?.let { return it }
+                    val o = parseJsonText(String(decoded, Charsets.UTF_8), depth + 1)
+                    if (o != null && isConfig(o)) return o
+                    if (o != null && fallback == null) fallback = o
                 } catch (e: Exception) { }
             }
         }
-        return null
+        return fallback
     }
 
     /** 从 start 的 { 出发找配对的 },跳过字符串内括号;找不到返回 -1。 */
