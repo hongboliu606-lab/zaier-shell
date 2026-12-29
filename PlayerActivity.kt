@@ -133,6 +133,8 @@ class PlayerActivity : Activity() {
                     }
                 })
                 exo.setMediaItem(MediaItem.fromUri(url))
+                val pos = intent.getLongExtra("pos", 0L)
+                if (pos > 0) exo.seekTo(pos)
                 exo.prepare()
                 exo.play()
             }
