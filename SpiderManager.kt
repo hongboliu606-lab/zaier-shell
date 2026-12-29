@@ -59,7 +59,8 @@ object SpiderManager {
             return
         }
         jarKeys.remove(key)
-        if (apiUrl.substringBefore('?').endsWith(".js", true)) {
+        val apiPath = apiUrl.substringBefore('?')
+        if (apiPath.endsWith(".js", true) || apiPath.endsWith(".hjs", true)) {
             jsKeys.add(key)
             JsSpider.load(ctx, key, apiUrl, extend, cb)
             return
@@ -155,9 +156,17 @@ object SpiderManager {
         val colon = hostPort.lastIndexOf(':')
         val host = if (colon >= 0) hostPort.substring(0, colon) else hostPort
         val port = if (colon >= 0) hostPort.substring(colon) else ""
-        if (host.isEmpty() || host.all { it.code < 128 }) return s
-        val ascii = try { IDN.toASCII(host) } catch (e: Exception) { return s }
-        return scheme + userInfo + ascii + port + rest
+        val asciiHost = if (host.isEmpty() || host.all { it.code < 128 }) host
+            else try { IDN.toASCII(host) } catch (e: Exception) { host }
+        // 路径里的中文等非 ASCII 字符百分号编码(hawk 的 .hjs 地址带中文文件名)
+        val encodedRest = buildString {
+            for (c in rest) {
+                if (c.code < 128) append(c)
+                else for (b in c.toString().toByteArray(Charsets.UTF_8))
+                    append(String.format("%%%02X", b.toInt() and 0xFF))
+            }
+        }
+        return scheme + userInfo + asciiHost + port + encodedRest
     }
 
     /** 相对地址按基准解析,基准和目标都先做 IDN 转码。 */
@@ -173,13 +182,50 @@ object SpiderManager {
      * JSON 藏在图片数据后面——先提取平衡的 {...} 子串,
      * 再试图片尾巴追加的 Base64 段解码后解析。
      */
-    fun parseConfig(bytes: ByteArray): JSONObject =
-        parseJsonText(String(bytes, Charsets.UTF_8), 0)
+    fun parseConfig(bytes: ByteArray): JSONObject {
+        val cfg = parseJsonText(String(bytes, Charsets.UTF_8), 0)
             ?: throw Exception("配置不是有效 JSON(可能是网页或已失效)")
+        return normalizeConfig(cfg)
+    }
+
+    /**
+     * hawk/Hamo 订阅格式兼容:顶层没有 sites/lives/spider,
+     * 是 {name, author, id, schemaVersion, modules:[{id,name,type,url,version,icon}]}。
+     * 把 modules 转成 sites(key=id, api=url),其余字段原样保留。
+     * 注意模块 url 多为 .hjs(AES-256-GCM 加密 JS),解密在 JsSpider 里处理/报错。
+     */
+    private fun normalizeConfig(cfg: JSONObject): JSONObject {
+        val modules = cfg.optJSONArray("modules") ?: return cfg
+        if (cfg.optJSONArray("sites")?.length()?.let { it > 0 } == true) return cfg
+        val sites = JSONArray()
+        for (i in 0 until modules.length()) {
+            val m = modules.optJSONObject(i) ?: continue
+            val url = m.optString("url", "")
+            if (url.isEmpty()) continue
+            val type = m.optString("type", "source")
+            if (type.isNotEmpty() && type != "source") continue
+            sites.put(JSONObject()
+                .put("key", m.optString("id", "hawk$i"))
+                .put("name", m.optString("name", "站点$i"))
+                .put("type", 3)
+                .put("api", url)
+                .put("searchable", 1)
+                .put("quickSearch", 1)
+                .put("filterable", 1)
+                .put("ext", JSONObject()
+                    .put("id", m.optString("id", ""))
+                    .put("version", m.optString("version", ""))
+                    .put("icon", m.optString("icon", ""))
+                    .toString()))
+        }
+        if (sites.length() > 0) cfg.put("sites", sites)
+        return cfg
+    }
 
     /** 像不像 TVBox 配置(防提取时误取内层站点对象)。 */
     private fun isConfig(o: JSONObject): Boolean =
-        o.has("sites") || o.has("lives") || o.has("urls") || o.has("spider")
+        o.has("sites") || o.has("lives") || o.has("urls") || o.has("spider") ||
+        o.has("modules")
 
     private fun parseJsonText(text: String, depth: Int): JSONObject? {
         val t = text.trim().trimStart('﻿')
