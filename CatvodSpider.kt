@@ -1,6 +1,7 @@
 package com.github.catvod.crawler
 
 import android.content.Context
+import com.zaier.shell.ShellProxy
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.util.HashMap
@@ -82,11 +83,14 @@ open class Spider {
         @JvmField
         var appContext: Context? = null
 
-        private val sharedClient: OkHttpClient by lazy {
+        @Volatile private var sharedClient: OkHttpClient? = null
+        @Volatile private var clientProxyFp: String? = null
+
+        private fun buildClient(): OkHttpClient {
             // 与 net.OkHttp 同待遇:放行证书/主机名、跟重定向、缺 UA 补 Chrome UA。
             // guard 载荷拿 Spider.client() 直连上游时,旧版默认校验+okhttp UA
             // 常被源站拒(upstream unavailable)。
-            com.github.catvod.net.OkHttp.getBuilder()
+            return com.github.catvod.net.OkHttp.getBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
                     val req = chain.request()
@@ -103,7 +107,17 @@ open class Spider {
         fun safeDns(): Dns = Dns.SYSTEM
 
         @JvmStatic
-        fun client(): OkHttpClient = sharedClient
+        fun client(): OkHttpClient {
+            // 按代理指纹缓存:设置改了代理就重建(getBuilder 已带壳子代理)
+            val fp = ShellProxy.fingerprint()
+            sharedClient?.let { if (clientProxyFp == fp) return it }
+            synchronized(this) {
+                sharedClient?.let { if (clientProxyFp == fp) return it }
+                val c = buildClient()
+                sharedClient = c; clientProxyFp = fp
+                return c
+            }
+        }
     }
 }
 
