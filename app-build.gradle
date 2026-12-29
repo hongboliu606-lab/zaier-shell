@@ -15,7 +15,20 @@ android {
         versionName "1.0.${runNum}"
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
-    buildTypes { release { minifyEnabled false } }
+    // 固定签名:每次编译同签名,可直接覆盖更新(不用删旧版)
+    signingConfigs {
+        zaier {
+            storeFile file("$rootDir/zaier.keystore")
+            storePassword 'zaier123'
+            keyAlias 'zaier'
+            keyPassword 'zaier123'
+            storeType 'PKCS12'
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.zaier }
+        release { minifyEnabled false; signingConfig signingConfigs.zaier }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = '17' }
 }
