@@ -85,6 +85,9 @@ class PlayerActivity : Activity() {
     private lateinit var danmakuLayer: FrameLayout
     private var castingDevice: Dlna.Device? = null
     private var longPressing = false
+    private var exoListener: Player.Listener? = null
+    private var analyticsListener: AnalyticsListener? = null
+    private var lastHeaderJson: String? = null
     private var videoDecoder = ""
     private var audioDecoder = ""
 
@@ -201,8 +204,13 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_orientation", true))
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_orientation", true)) {
+            val vw0 = intent.getIntExtra("vw", 0); val vh0 = intent.getIntExtra("vh", 0)
+            landscape = !(vw0 > 0 && vh0 > vw0)
+            requestedOrientation = if (landscape)
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
         curUrl = intent.getStringExtra("url") ?: ""
         curHeader = intent.getStringExtra("header") ?: "{}"
         curFormat = intent.getStringExtra("format") ?: ""
@@ -1051,6 +1059,56 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun attachExoListeners(exo: ExoPlayer) {
+        analyticsListener?.let { exo.removeAnalyticsListener(it) }
+        exoListener?.let { exo.removeListener(it) }
+        videoDecoder = ""; audioDecoder = ""
+        val al = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long) {
+                videoDecoder = decoderName
+            }
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime, decoderName: String,
+                initializedTimestampMs: Long, initializationDurationMs: Long) {
+                audioDecoder = decoderName
+            }
+        }
+        analyticsListener = al; exo.addAnalyticsListener(al)
+        val l = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                Toast.makeText(this@PlayerActivity,
+                    "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
+                        if (ProxyServer.lastSnippet.isNotEmpty())
+                            "\n代理响应: ${ProxyServer.lastSnippet}" else "",
+                    Toast.LENGTH_LONG).show()
+            }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (manualOrientation) return
+                if (!getSharedPreferences("zaier", MODE_PRIVATE)
+                        .getBoolean("auto_orientation", true)) return
+                var w = videoSize.width; var h = videoSize.height
+                if (videoSize.unappliedRotationDegrees == 90 ||
+                    videoSize.unappliedRotationDegrees == 270) { val t = w; w = h; h = t }
+                if (w <= 0 || h <= 0) return
+                landscape = w >= h
+                requestedOrientation = if (landscape)
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                rotateBtn.text = if (landscape) "竖屏" else "横屏"
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                refreshPlayBtn()
+                if (isPlaying && controlsShown) poke()
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) onEnded()
+            }
+        }
+        exoListener = l; exo.addListener(l)
+    }
+
     private fun startPlay(url: String, headerJson: String, pos: Long) {
         endedHandled = false
         if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
@@ -1066,22 +1124,51 @@ class PlayerActivity : Activity() {
             while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
         } catch (e: Exception) { }
         ShellProxy.apply(this) // EXO 走 HttpURLConnection,全局 ProxySelector 即代理
+        // 详情页交接的播放器:同地址同 header 直接接管,缓冲不断,秒出画面
+        val handed = Ui.handedPlayer
+        if (handed != null && Ui.handedUrl == url && Ui.handedHeader == headerJson) {
+            Ui.handedPlayer = null; Ui.handedUrl = ""; Ui.handedHeader = ""
+            player?.let { if (it !== handed) it.release() }
+            player = handed; lastHeaderJson = headerJson
+            playerView.player = handed
+            attachExoListeners(handed)
+            handed.setPlaybackSpeed(speed)
+            if (pos > 0 && kotlin.math.abs(handed.currentPosition - pos) > 2000)
+                handed.seekTo(pos)
+            handed.play()
+            applyRatio(); refreshPlayBtn()
+            return
+        }
+        if (handed != null) { handed.release(); Ui.handedPlayer = null; Ui.handedUrl = ""; Ui.handedHeader = "" }
+        // 同 header 切集/刷新:复用现实例换 MediaItem,不重建
+        val existing = player
+        if (existing != null && lastHeaderJson == headerJson) {
+            playerView.player = existing
+            existing.setPlaybackSpeed(speed)
+            existing.setMediaItem(Ui.mediaItem(url, curFormat))
+            if (pos > 0) existing.seekTo(pos)
+            existing.prepare(); existing.play()
+            applyRatio(); refreshPlayBtn()
+            return
+        }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(8000).setReadTimeoutMs(30000)
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
         player?.release()
+        lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
             .setLoadControl(Ui.loadControl())
             .setRenderersFactory(DefaultRenderersFactory(this)
                 .setMediaCodecSelector(codecSelector())
                 .setEnableDecoderFallback(true))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                Ui.cachedFactory(this, httpFactory)))
             .build()
             .also { exo ->
                 playerView.player = exo
-                videoDecoder = ""; audioDecoder = ""
-                exo.addAnalyticsListener(object : AnalyticsListener {
+                attachExoListeners(exo)
+                if (false) exo.addAnalyticsListener(object : AnalyticsListener {
                     override fun onVideoDecoderInitialized(
                         eventTime: AnalyticsListener.EventTime, decoderName: String,
                         initializedTimestampMs: Long, initializationDurationMs: Long) {
@@ -1687,6 +1774,14 @@ class PlayerActivity : Activity() {
 
     override fun finish() {
         saveProgress()
+        // EXO 实例交回详情页复用,回小屏缓冲不断
+        if (kernel == "exo" && player != null) {
+            exoListener?.let { player?.removeListener(it) }
+            analyticsListener?.let { player?.removeAnalyticsListener(it) }
+            Ui.handedPlayer = player; Ui.handedUrl = curUrl; Ui.handedHeader = curHeader
+            playerView.player = null
+            player = null
+        }
         // 把当前集/进度/倍速带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
             putExtra("epIndex", epIndex)
@@ -1695,6 +1790,7 @@ class PlayerActivity : Activity() {
             putExtra("speed", speed)
         })
         super.finish()
+        @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
 
     override fun onDestroy() {
