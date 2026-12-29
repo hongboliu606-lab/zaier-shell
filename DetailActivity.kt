@@ -282,7 +282,7 @@ class DetailActivity : Activity() {
         val pos = player?.currentPosition ?: 0L
         player?.pause()
         val epsJson = JSONArray().apply {
-            episodes.getOrElse(curLine) { emptyList() }.forEach { ep ->
+            (episodes.getOrNull(curLine) ?: emptyList()).forEach { ep ->
                 put(JSONArray().put(ep.first).put(ep.second))
             }
         }
