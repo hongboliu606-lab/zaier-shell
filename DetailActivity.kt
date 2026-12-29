@@ -61,6 +61,8 @@ class DetailActivity : Activity() {
     private val detailHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val detailHideTop = Runnable { setDetailTop(false) }
     private var castingDevice: Dlna.Device? = null
+    private var exoListener: Player.Listener? = null
+    private var lastHeaderJson: String? = null
     private var inPip = false
     private var pendingFullscreen = false
     private var vodId = ""
@@ -426,6 +428,27 @@ class DetailActivity : Activity() {
         }
     }
 
+    private fun attachDetailListener(exo: ExoPlayer) {
+        exoListener?.let { exo.removeListener(it) }
+        val l = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                loadingView?.visibility = View.GONE
+                status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""} " +
+                    if (ProxyServer.lastSnippet.isNotEmpty())
+                        "\n代理响应: ${ProxyServer.lastSnippet}" else ""
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                loadingView?.visibility =
+                    if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                if (state == Player.STATE_BUFFERING)
+                    status.text = "缓冲中… ${exo.bufferedPercentage}%"
+                if (state == Player.STATE_ENDED) onEnded()
+            }
+        }
+        exoListener = l
+        exo.addListener(l)
+    }
+
     private fun startInline(url: String, headerJson: String, pos: Long = 0L) {
         val headers = mutableMapOf<String, String>()
         try {
@@ -438,14 +461,52 @@ class DetailActivity : Activity() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(8000).setReadTimeoutMs(30000)
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
-        // 每集重建播放器以带上新 header 并挂监听(播完自动下一集靠它)
+        // 复用播放器实例:全屏交回的 / 同 header 的现实例直接换 MediaItem,不重建不重缓冲
+        val handed = Ui.handedPlayer
+        if (handed != null && Ui.handedHeader == headerJson) {
+            val handedUrl = Ui.handedUrl
+            Ui.handedPlayer = null; Ui.handedUrl = ""; Ui.handedHeader = ""
+            player?.let { if (it !== handed) it.release() }
+            player = handed; lastHeaderJson = headerJson
+            playerView.player = handed
+            attachDetailListener(handed)
+            loadingView?.visibility = View.VISIBLE
+            handed.apply {
+                setPlaybackSpeed(speed)
+                if (handedUrl == url || handed.currentMediaItem?.localConfiguration?.uri?.toString() == url) {
+                    if (pos > 0 && kotlin.math.abs(handed.currentPosition - pos) > 2000) seekTo(pos)
+                } else {
+                    setMediaItem(Ui.mediaItem(url, curFormat))
+                    if (pos > 0) seekTo(pos)
+                    prepare()
+                }
+                play()
+            }
+            return
+        }
+        if (handed != null) { handed.release(); Ui.handedPlayer = null; Ui.handedUrl = ""; Ui.handedHeader = "" }
+        val existing = player
+        if (existing != null && lastHeaderJson == headerJson) {
+            playerView.player = existing
+            loadingView?.visibility = View.VISIBLE
+            existing.apply {
+                setPlaybackSpeed(speed)
+                setMediaItem(Ui.mediaItem(url, curFormat))
+                if (pos > 0) seekTo(pos)
+                prepare(); play()
+            }
+            return
+        }
         player?.release()
+        lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
             .setLoadControl(Ui.loadControl())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                Ui.cachedFactory(this, httpFactory))).build()
             .also { exo ->
                 playerView.player = exo
-                exo.addListener(object : Player.Listener {
+                attachDetailListener(exo)
+                if (false) exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         loadingView?.visibility = View.GONE
                         status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
@@ -478,7 +539,13 @@ class DetailActivity : Activity() {
         saveProgress()
         wasPlaying = player?.isPlaying == true
         val pos = player?.currentPosition ?: 0L
-        player?.pause()
+        // 把播放器实例交接给全屏页复用(缓冲不断);详情页不再持有,避免 onStop 暂停/释放
+        val vw = player?.videoFormat?.width ?: 0
+        val vh = player?.videoFormat?.height ?: 0
+        exoListener?.let { l -> player?.removeListener(l) }
+        Ui.handedPlayer = player; Ui.handedUrl = curUrl; Ui.handedHeader = curHeader
+        playerView.player = null
+        player = null
         val epsJson = JSONArray().apply {
             (episodes.getOrNull(curLine) ?: emptyList()).forEach { ep ->
                 put(JSONArray().put(ep.first).put(ep.second))
@@ -512,7 +579,9 @@ class DetailActivity : Activity() {
             putExtra("curLine", curLine)
             putExtra("epIndex", curEp)
             putExtra("vodId", vodId)
+            putExtra("vw", vw); putExtra("vh", vh)
         }, 1)
+        @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
 
     private var pendingPos = 0L
@@ -528,6 +597,9 @@ class DetailActivity : Activity() {
         if ((ep != curEp || line != curLine) && ep >= 0) {
             pendingPos = pos
             playEp(line, ep)
+        } else if (Ui.handedPlayer != null) {
+            // 全屏交回同一集播放器:直接接回小屏,缓冲不断
+            startInline(curUrl, curHeader, pos)
         } else if (pos > 0) {
             player?.seekTo(pos)
         }
