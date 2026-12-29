@@ -212,15 +212,14 @@ class LiveActivity : Activity() {
             if (manual.isNotEmpty()) subs.add("我的订阅" to manual)
             if (configUrl.isNotEmpty()) {
                 try {
-                    val cfg = JSONObject(String(
-                        SpiderManager.httpGetBytes(configUrl, 15000), Charsets.UTF_8))
+                    val cfg = SpiderManager.parseConfig(
+                        SpiderManager.httpGetBytes(configUrl, 15000))
                     val lives = cfg.optJSONArray("lives")
                     if (lives != null) for (i in 0 until lives.length()) {
                         val l = lives.optJSONObject(i) ?: continue
                         val u = l.optString("url")
                         if (u.isEmpty()) continue
-                        val abs = try { URL(URL(configUrl), u).toString() }
-                                  catch (e: Exception) { u }
+                        val abs = SpiderManager.resolveUrl(configUrl, u)
                         subs.add(l.optString("name", "直播") to abs)
                     }
                 } catch (e: Exception) { /* 配置拉不到就只用手动订阅 */ }
