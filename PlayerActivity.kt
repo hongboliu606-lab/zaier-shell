@@ -861,6 +861,7 @@ class PlayerActivity : Activity() {
             val it = obj.keys()
             while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
         } catch (e: Exception) { }
+        ShellProxy.apply(this) // EXO 走 HttpURLConnection,全局 ProxySelector 即代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
@@ -945,6 +946,9 @@ class PlayerActivity : Activity() {
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
+            ShellProxy.apply(this)
+            ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "http_proxy", it) }
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0L)
             if (ijkSurface.holder.surface?.isValid == true)
