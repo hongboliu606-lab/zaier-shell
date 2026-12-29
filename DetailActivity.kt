@@ -52,6 +52,7 @@ class DetailActivity : Activity() {
     private var speed = 1f
     private var loadingView: ProgressBar? = null
     private lateinit var playerBox: FrameLayout
+    private var detailBar: PlayerBar? = null
     private lateinit var detailRoot: LinearLayout
     private lateinit var danmakuLayer: FrameLayout
     private lateinit var detailTopBar: LinearLayout
@@ -175,7 +176,9 @@ class DetailActivity : Activity() {
                 else -> false
             }
         }
-        playerBox.addView(PlayerBar(this, { player?.let { ExoCtl(it) } }, speed) { speed = it },
+        val bar = PlayerBar(this, { player?.let { ExoCtl(it) } }, speed) { speed = it }
+        detailBar = bar
+        playerBox.addView(bar,
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         // 弹幕层(开关在 ⋮ 菜单,当前源无弹幕数据时只飘系统提示)
         danmakuLayer = FrameLayout(this).apply {
@@ -650,6 +653,12 @@ class DetailActivity : Activity() {
             override fun onPip(): Boolean = enterPip()
             override fun onSettings() {
                 startActivity(Intent(this@DetailActivity, SettingsActivity::class.java))
+            }
+            override fun speed(): Float = this@DetailActivity.speed
+            override fun onSpeed(s: Float) {
+                speed = s
+                player?.setPlaybackSpeed(s)
+                detailBar?.syncSpeed(s)
             }
         })
     }
