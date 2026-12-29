@@ -65,6 +65,8 @@ class DetailActivity : Activity() {
     private var lastHeaderJson: String? = null
     private var inPip = false
     private var pendingFullscreen = false
+    private var sniffCancel: (() -> Unit)? = null
+    private var sniffToken = 0
     private var vodId = ""
     private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val saveRunnable = object : Runnable {
@@ -361,6 +363,7 @@ class DetailActivity : Activity() {
 
     private fun playEp(line: Int, epIdx: Int) {
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
+        sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         if (line != curLine || epIdx != curEp) saveProgress()
         curLine = line; curEp = epIdx
         showLine(line)
@@ -390,28 +393,57 @@ class DetailActivity : Activity() {
                 return@call
             }
             val url = result.optString("url")
+            val headerJson = result.optJSONObject("header")?.toString() ?: "{}"
             if (result.optInt("parse", 0) == 1 || url.isEmpty()) {
-                pendingFullscreen = false
-                status.text = "这个源需要嗅探(parse=1),简易版暂不支持,换一集或换个站试试"
+                // parse=1:WebView 打开播放页嗅探 m3u8/mp4 直链
+                val pageUrl = url.ifEmpty { ep.second }
+                if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) {
+                    pendingFullscreen = false
+                    status.text = "解析失败: 源没给播放地址,换一集或换个站试试"
+                    return@call
+                }
+                status.text = "正在嗅探 ${ep.first} …"
+                loadingView?.visibility = View.VISIBLE
+                sniffCancel?.invoke()
+                val token = ++sniffToken
+                sniffCancel = Sniffer.sniff(this, pageUrl, headerJson) { sniffed, headers, sniffErr ->
+                    if (isFinishing || isDestroyed || token != sniffToken) return@sniff
+                    sniffCancel = null
+                    if (sniffed.isNullOrEmpty()) {
+                        pendingFullscreen = false
+                        loadingView?.visibility = View.GONE
+                        status.text = sniffErr ?: "嗅探失败,换一集或换个站试试"
+                        return@sniff
+                    }
+                    playResolved(line, epIdx, ep.first, sniffed, headers,
+                        if (sniffed.contains(".m3u8", true)) "hls" else "")
+                }
                 return@call
             }
-            curUrl = url
-            curHeader = result.optJSONObject("header")?.toString() ?: "{}"
-            curFormat = result.optString("format")
-            status.text = "正在播放 ${ep.first}"
-            Store.addRecent(this, Store.item(key,
-                intent.getStringExtra("vodId") ?: "", titleView.text.toString(),
-                intent.getStringExtra("pic") ?: "",
-                intent.getStringExtra("siteName") ?: "",
-                intent.getStringExtra("apiUrl") ?: "",
-                intent.getStringExtra("ext") ?: ""))
-            val resumePos = if (pendingPos > 0) pendingPos
-                else Store.loadProgress(this, curProgressId())
-            pendingPos = 0L
-            startInline(url, curHeader, resumePos)
-            if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
-            prefetchNext(line, epIdx)
+            playResolved(line, epIdx, ep.first, url, headerJson,
+                result.optString("format"))
         }
+    }
+
+    /** 拿到直链后统一播放(普通解析/嗅探共用)。 */
+    private fun playResolved(line: Int, epIdx: Int, epName: String,
+                             url: String, headerJson: String, format: String) {
+        curUrl = url
+        curHeader = headerJson
+        curFormat = format
+        status.text = "正在播放 $epName"
+        Store.addRecent(this, Store.item(key,
+            intent.getStringExtra("vodId") ?: "", titleView.text.toString(),
+            intent.getStringExtra("pic") ?: "",
+            intent.getStringExtra("siteName") ?: "",
+            intent.getStringExtra("apiUrl") ?: "",
+            intent.getStringExtra("ext") ?: ""))
+        val resumePos = if (pendingPos > 0) pendingPos
+            else Store.loadProgress(this, curProgressId())
+        pendingPos = 0L
+        startInline(url, curHeader, resumePos)
+        if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
+        prefetchNext(line, epIdx)
     }
 
     /** 后台预解析下一集,自动下一集/手动切集秒播。 */
@@ -993,6 +1025,7 @@ class DetailActivity : Activity() {
     }
 
     override fun onDestroy() {
+        sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         saveProgress()
         saveHandler.removeCallbacks(saveRunnable)
         player?.release(); player = null
