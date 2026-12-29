@@ -1,6 +1,7 @@
 package com.zaier.shell
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -34,10 +35,19 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16),
                 Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16))
         }
-        val header = Ui.label(this, "崽儿壳子", 28f, true).apply {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, Ui.dp(this@MainActivity, 12))
         }
-        root.addView(header)
+        val header = Ui.label(this, "崽儿壳子", 28f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        val settingsBtn = Ui.chip(this, "⚙ 设置").apply {
+            setOnClickListener { showSettings() }
+        }
+        headerRow.addView(header); headerRow.addView(settingsBtn)
+        root.addView(headerRow)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         urlEdit = EditText(this).apply {
             setText(configUrl); hint = "配置地址"; setSingleLine(true)
@@ -56,6 +66,7 @@ class MainActivity : Activity() {
             setPadding(0, Ui.dp(this@MainActivity, 12), 0, Ui.dp(this@MainActivity, 8))
         }
         listView = ListView(this).apply { divider = null; dividerHeight = Ui.dp(this@MainActivity, 10) }
+        row.visibility = View.GONE
         root.addView(row); root.addView(status); root.addView(listView)
         setContentView(root)
 
@@ -66,6 +77,37 @@ class MainActivity : Activity() {
         }
         listView.setOnItemClickListener { _, _, pos, _ -> openSite(pos) }
         loadConfig()
+    }
+
+    private fun showSettings() {
+        val prefs = getSharedPreferences("zaier", MODE_PRIVATE)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 20), 0)
+        }
+        box.addView(TextView(this).apply { text = "配置源地址 (tvbox.json)" })
+        val edit = EditText(this).apply {
+            setText(configUrl); setSingleLine(false)
+        }
+        box.addView(edit)
+        AlertDialog.Builder(this)
+            .setTitle("设置")
+            .setView(box)
+            .setPositiveButton("保存并加载") { _, _ ->
+                configUrl = edit.text.toString().trim()
+                urlEdit.setText(configUrl)
+                prefs.edit().putString("config_url", configUrl).apply()
+                loadConfig()
+            }
+            .setNeutralButton("恢复默认") { _, _ ->
+                configUrl = defaultConfig
+                urlEdit.setText(configUrl)
+                prefs.edit().putString("config_url", configUrl).apply()
+                loadConfig()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun loadConfig() {
