@@ -82,7 +82,7 @@ class SettingsActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(10))
+            setPadding(dp(16), dp(3), dp(16), dp(6))
         }
         bottom.addView(navBtn("🎬", "影视", false) { finish() })
         bottom.addView(navBtn("📺", "直播", false) {
@@ -115,14 +115,14 @@ class SettingsActivity : Activity() {
     private fun navBtn(sym: String, label: String, selected: Boolean,
                        act: () -> Unit) = TextView(this).apply {
         text = android.text.SpannableString("$sym\n$label").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(18, true), 0, sym.length, 0)
-                    setSpan(android.text.style.AbsoluteSizeSpan(12, true), sym.length + 1, length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(11, true), sym.length + 1, length, 0)
                 }
                 gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
         setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
-        if (selected) background = Ui.round(Color.WHITE, 18, this@SettingsActivity)
-        setPadding(0, dp(4), 0, dp(4))
-        layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(dp(14), 0, dp(14), 0) }
+        if (selected) background = Ui.round(Color.WHITE, 16, this@SettingsActivity)
+        setPadding(0, dp(3), 0, dp(3))
+        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
         setOnClickListener { act() }
     }
 
@@ -421,6 +421,16 @@ class SettingsActivity : Activity() {
             rowT?.addView(cell)
         }
         body.addView(cardT)
+        val cardP = card()
+        cardP.addView(hintLabel("海报图片大小(首页网格列数)"))
+        val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium", "大 · 2列" to "large")
+        val curSize = sizeMap.entries.firstOrNull {
+            it.value == prefs().getString("poster_size", "medium") }?.key ?: "中 · 3列"
+        cardP.addView(choiceRow(sizeMap.keys.toList(), curSize) { pick ->
+            prefs().edit().putString("poster_size", sizeMap[pick]).apply()
+            Toast.makeText(this, "海报大小:$pick", Toast.LENGTH_SHORT).show()
+        })
+        body.addView(cardP)
         val wpBtn = Ui.chip(this, "🖼 壁纸图片", true).apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(0, dp(16), 0, 0) }
