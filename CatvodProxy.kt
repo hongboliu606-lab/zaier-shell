@@ -26,6 +26,13 @@ class Proxy {
         @JvmStatic
         fun getPort(): Int = 9978
 
+        @JvmStatic
+        fun getUrl(local: Boolean): String = getUrl()
+
+        /** FongMi Proxy.init():壳子代理端口固定 9978,无需探测。 */
+        @JvmStatic
+        fun init() {}
+
         /** 壳子代理端点转调:路由到当前 jar 站的 proxyLocal/Init.proxyInvoke。 */
         @JvmStatic
         fun proxy(params: Map<String, String>): Array<Any?> {
