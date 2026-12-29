@@ -188,6 +188,8 @@ class PlayerActivity : Activity() {
     private var curHeader = "{}"
     private var curFormat = ""
     private var resolving = false
+    private var sniffCancel: (() -> Unit)? = null
+    private var sniffToken = 0
     private var vodId = ""
     private var endedHandled = false
     private val saveRunnable = object : Runnable {
@@ -1039,6 +1041,7 @@ class PlayerActivity : Activity() {
 
     private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false) {
         val ep = episodes.getOrNull(idx) ?: return
+        sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         val pos = if (posIn > 0 || idx == epIndex || key.isEmpty() || vodId.isEmpty()) posIn
             else Store.loadProgress(this, Store.progressId(key, vodId, ep.second))
         resolving = true
@@ -1069,7 +1072,7 @@ class PlayerActivity : Activity() {
         SpiderManager.call(key, "playerContent", args) { result, err ->
             if (isFinishing || isDestroyed) return@call
             val url = result?.optString("url") ?: ""
-            if (result == null || url.isEmpty()) {
+            if (result == null || (url.isEmpty() && result.optInt("parse", 0) != 1)) {
                 // 源可能没加载(如进程重启):加载一次再重试
                 if (!retried && apiUrl.isNotEmpty()) {
                     SpiderManager.loadSpider(this, key, apiUrl, ext) { loadErr ->
@@ -1088,9 +1091,37 @@ class PlayerActivity : Activity() {
                 return@call
             }
             if (result.optInt("parse", 0) == 1) {
-                resolving = false
-                hideHint()
-                Toast.makeText(this, "这个源需要嗅探(parse=1),暂不支持", Toast.LENGTH_LONG).show()
+                // parse=1:WebView 打开播放页嗅探 m3u8/mp4 直链
+                val pageUrl = url.ifEmpty { ep.second }
+                if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) {
+                    resolving = false
+                    hideHint()
+                    Toast.makeText(this, "解析失败: 源没给播放地址", Toast.LENGTH_LONG).show()
+                    return@call
+                }
+                showHint("正在嗅探 ${ep.first} …")
+                sniffCancel?.invoke()
+                val token = ++sniffToken
+                val headerJson = result.optJSONObject("header")?.toString() ?: "{}"
+                sniffCancel = Sniffer.sniff(this, pageUrl, headerJson) { sniffed, headers, sniffErr ->
+                    if (isFinishing || isDestroyed || token != sniffToken) return@sniff
+                    sniffCancel = null
+                    resolving = false
+                    hideHint()
+                    if (sniffed.isNullOrEmpty()) {
+                        Toast.makeText(this,
+                            sniffErr ?: "嗅探失败,换一集或换个站试试",
+                            Toast.LENGTH_LONG).show()
+                        return@sniff
+                    }
+                    epIndex = idx
+                    curUrl = sniffed
+                    curHeader = headers
+                    curFormat = if (sniffed.contains(".m3u8", true)) "hls" else ""
+                    updateTitle(); refreshEpBtns()
+                    startPlay(curUrl, curHeader, pos)
+                    prefetchNext(idx)
+                }
                 return@call
             }
             resolving = false
@@ -1862,6 +1893,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         saveProgress()
         handler.removeCallbacks(saveRunnable)
         handler.removeCallbacks(hideRunnable)
