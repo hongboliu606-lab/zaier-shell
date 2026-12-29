@@ -463,6 +463,41 @@ class SettingsActivity : Activity() {
             listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3"),
             prefs().getString("player_ratio", "裁剪") ?: "裁剪"
         ) { v -> prefs().edit().putString("player_ratio", v).apply() })
+        val histRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        val histLabel = TextView(this).apply {
+            text = "🕐 历史记录(最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条)"
+            textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        histRow.addView(histLabel)
+        histRow.addView(Switch(this).apply {
+            isChecked = prefs().getBoolean("history_enabled", true)
+            setOnCheckedChangeListener { _, on ->
+                prefs().edit().putBoolean("history_enabled", on).apply()
+                Toast.makeText(this@SettingsActivity,
+                    if (on) "历史记录已开启" else "历史记录已关闭,不再记录观看历史",
+                    Toast.LENGTH_SHORT).show()
+            }
+        })
+        card2.addView(histRow)
+        val clearRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        clearRow.addView(Ui.chip(this, "清空观看历史").apply {
+            setOnClickListener {
+                Store.clearRecent(this@SettingsActivity)
+                histLabel.text = "🕐 历史记录(最多30条,当前 0 条)"
+                Toast.makeText(this@SettingsActivity, "观看历史已清空",
+                    Toast.LENGTH_SHORT).show()
+            }
+        })
+        card2.addView(clearRow)
         // 开关区整块折叠
         val switchHead = foldHead("播放开关")
         card2.addView(switchHead.first)
@@ -474,38 +509,6 @@ class SettingsActivity : Activity() {
         switchBox.addView(switchRow("全屏按视频比例自动横竖屏", "auto_orientation"))
         switchBox.addView(switchRow("播完自动播放下一集", "auto_next"))
         switchBox.addView(switchRow("记忆播放进度(下次续播)", "resume_play"))
-        val histRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(16), 0, 0)
-        }
-        val histLabel = TextView(this).apply {
-            text = "记录观看历史(最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条)"
-            textSize = 15f
-            setTextColor(Color.parseColor("#222222"))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        histRow.addView(histLabel)
-        histRow.addView(Switch(this).apply {
-            isChecked = prefs().getBoolean("history_enabled", true)
-            setOnCheckedChangeListener { _, on ->
-                prefs().edit().putBoolean("history_enabled", on).apply()
-            }
-        })
-        switchBox.addView(histRow)
-        val clearRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
-        }
-        clearRow.addView(Ui.chip(this, "清空观看历史").apply {
-            setOnClickListener {
-                Store.clearRecent(this@SettingsActivity)
-                histLabel.text = "记录观看历史(最多30条,当前 0 条)"
-                Toast.makeText(this@SettingsActivity, "观看历史已清空",
-                    Toast.LENGTH_SHORT).show()
-            }
-        })
-        switchBox.addView(clearRow)
         card2.addView(switchBox)
         body.addView(card2)
 
