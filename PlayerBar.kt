@@ -8,10 +8,27 @@ import android.view.Gravity
 import android.widget.*
 import androidx.media3.exoplayer.ExoPlayer
 
+/** 控制条统一接口:EXO/IJK 双内核都接得上。 */
+interface PlayCtl {
+    val isPlaying: Boolean
+    val duration: Long
+    val currentPosition: Long
+    fun play(); fun pause(); fun seekTo(pos: Long); fun setPlaybackSpeed(s: Float)
+}
+class ExoCtl(private val p: ExoPlayer) : PlayCtl {
+    override val isPlaying get() = p.isPlaying
+    override val duration get() = p.duration
+    override val currentPosition get() = p.currentPosition
+    override fun play() = p.play()
+    override fun pause() = p.pause()
+    override fun seekTo(pos: Long) = p.seekTo(pos)
+    override fun setPlaybackSpeed(s: Float) = p.setPlaybackSpeed(s)
+}
+
 /** 播放控制条:快退10s/播放暂停/快进10s/当前时间/可拖进度条/总时长/倍速(最高5x)。 */
 class PlayerBar(
     ctx: Context,
-    private val player: () -> ExoPlayer?,
+    private val player: () -> PlayCtl?,
     initialSpeed: Float = 1f,
     showSpeed: Boolean = true,
     private val onSpeed: (Float) -> Unit = {}
