@@ -257,6 +257,15 @@ class PlayerActivity : Activity() {
             }
         }
         topBar.addView(titleView)
+        fun topIcon(kind: Int, click: () -> Unit): ImageView = ImageView(this).apply {
+            setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 22, false))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(d(7), d(6), d(7), d(6))
+            layoutParams = LinearLayout.LayoutParams(d(36), d(34))
+            setOnClickListener { click(); poke() }
+        }
+        topBar.addView(topIcon(PlayIcons.CAST) { doCast() })
+        topBar.addView(topIcon(PlayIcons.INFO) { showVideoInfo() })
         rotateBtn = menuText("竖屏", 14f).apply { setPadding(d(6), d(4), d(6), d(4)) }.apply {
             setOnClickListener {
                 manualOrientation = true
@@ -1118,6 +1127,67 @@ class PlayerActivity : Activity() {
                 startActivity(Intent(this@PlayerActivity, SettingsActivity::class.java))
             }
         })
+    }
+
+    private fun doCast() {
+        if (curUrl.isEmpty()) {
+            Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
+        }
+        if (curUrl.contains("127.0.0.1") || curUrl.contains("://localhost")) {
+            Toast.makeText(this, "当前是本地代理地址,电视够不着;可试系统投屏(镜像)",
+                Toast.LENGTH_LONG).show()
+        }
+        Dlna.showCastDialog(this, curUrl, titleView.text.toString(), curFormat,
+            ctl()?.currentPosition ?: 0L, castingDevice) { dev -> castingDevice = dev }
+    }
+
+    /** ⓘ 视频数据:剧名/UA/Referer/播放地址,可复制。 */
+    private fun showVideoInfo() {
+        val hdr = try { JSONObject(curHeader) } catch (e: Exception) { JSONObject() }
+        fun h(vararg keys: String): String {
+            for (k in keys) {
+                val it = hdr.keys()
+                while (it.hasNext()) { val kk = it.next()
+                    if (kk.equals(k, true) && hdr.optString(kk).isNotEmpty())
+                        return hdr.optString(kk) }
+            }
+            return "(无)"
+        }
+        val epName = episodes.getOrNull(epIndex)?.first ?: ""
+        val vf = player?.videoFormat
+        val res = when {
+            kernel == "ijk" && ijkVideoW > 0 -> "${ijkVideoW} x $ijkVideoH"
+            vf != null && vf.width > 0 -> "${vf.width} x ${vf.height}"
+            else -> "(未知)"
+        }
+        val info = buildString {
+            append("剧名: $vodName")
+            if (epName.isNotEmpty()) append("\n集数: $epName")
+            append("\n分辨率: $res")
+            append("\n内核: ${kernel.uppercase()} · $decodeMode")
+            if (curFormat.isNotEmpty()) append("\n格式: $curFormat")
+            append("\nUser-Agent: ${h("User-Agent", "UA")}")
+            append("\nReferer: ${h("Referer", "Referrer")}")
+            append("\n播放地址: ${curUrl.ifEmpty { "(无)" }}")
+        }
+        val tv = TextView(this).apply {
+            text = info; textSize = 13f; setTextIsSelectable(true)
+            setPadding(Ui.dp(this@PlayerActivity, 20), Ui.dp(this@PlayerActivity, 14),
+                Ui.dp(this@PlayerActivity, 20), Ui.dp(this@PlayerActivity, 6))
+        }
+        fun copy(label: String, text: String) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+            Toast.makeText(this, "已复制$label", Toast.LENGTH_SHORT).show()
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("视频数据")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("复制地址") { _, _ -> copy("播放地址", curUrl) }
+            .setNeutralButton("复制全部") { _, _ -> copy("视频数据", info) }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** 清晰度行右值:线路名 + 当前分辨率。 */
