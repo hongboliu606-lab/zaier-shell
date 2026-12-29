@@ -64,8 +64,25 @@ object Downloader {
     fun tasks(): List<Task> = taskMap.values.sortedByDescending { it.at }
     fun downloadingCount(): Int = taskMap.values.count { it.state == "downloading" }
 
+    // 下载方式:"1dm"=外部 1DM,"local"=壳子内置;记住上次选择,弹窗/设置里可改
+    fun mode(ctx: Context): String =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("download_mode", "local") ?: "local"
+
+    fun setMode(ctx: Context, m: String) {
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE).edit()
+            .putString("download_mode", m).apply()
+    }
+
+    fun hasExternal(act: Activity): Boolean =
+        listOf("idm.internet.download.manager.plus",
+            "idm.internet.download.manager").any {
+            try { act.packageManager.getPackageInfo(it, 0); true }
+            catch (e: Exception) { false }
+        }
+
     /**
-     * 优先交给外部下载器 1DM+/1DM(用户装的 base APK 实测:
+     * 交给外部下载器 1DM+/1DM(用户装的 base APK 实测:
      * 包名 idm.internet.download.manager.plus,Downloader 活动导出,
      * 收 VIEW http/https/magnet、SEND/SENDTO)。带上播放 header
      * (HTTP_HEADERS Bundle + headers 数组,防盗链尽力而为)。
@@ -109,10 +126,72 @@ object Downloader {
         }
     }
 
+    /**
+     * 下载入口(顶栏下载图标/⋮菜单/详情小屏共用):先弹选择,
+     * 1DM 下载 / 本地下载(壳子内置),上次选择打勾记住,每次可改。
+     */
     fun start(act: Activity, url: String, headerJson: String,
               title: String, format: String) {
-        // 装了 1DM 就优先交给它下,不行再走下面壳子内置下载
-        if (tryExternal(act, url, headerJson, title)) return
+        if (url.isEmpty()) { toast(act, "还没开始播放"); return }
+        if (!url.startsWith("http://") && !url.startsWith("https://") &&
+            !url.startsWith("magnet:")) {
+            toast(act, "这个地址不能下载"); return
+        }
+        if (act.isFinishing || act.isDestroyed) return
+        val last = mode(act)
+        val isProxy = url.contains("127.0.0.1") || url.contains("://localhost")
+        val idmLabel = "1DM 下载" + when {
+            isProxy -> "(本地代理地址用不了)"
+            !hasExternal(act) -> "(未安装)"
+            last == "1dm" -> "(上次选择)"
+            else -> ""
+        }
+        val localLabel = "本地下载(壳子内置)" + when {
+            url.startsWith("magnet:") -> "(磁力用不了)"
+            isProxy -> "(本地代理地址用不了)"
+            last == "local" -> "(上次选择)"
+            else -> ""
+        }
+        val items = arrayOf(idmLabel, localLabel)
+        AlertDialog.Builder(act)
+            .setTitle("下载方式")
+            .setMessage(title)
+            .setSingleChoiceItems(items, if (last == "1dm") 0 else 1) { dlg, which ->
+                dlg.dismiss()
+                if (which == 0) {
+                    when {
+                        isProxy -> {
+                            toast(act, "本地代理地址 1DM 够不着,选本地下载试试", true)
+                            start(act, url, headerJson, title, format)
+                        }
+                        !hasExternal(act) -> {
+                            toast(act, "还没装 1DM,选本地下载吧", true)
+                            start(act, url, headerJson, title, format)
+                        }
+                        tryExternal(act, url, headerJson, title) ->
+                            setMode(act, "1dm")
+                        else -> {
+                            toast(act, "1DM 没打开,选本地下载试试", true)
+                            start(act, url, headerJson, title, format)
+                        }
+                    }
+                } else {
+                    if (url.startsWith("magnet:")) {
+                        toast(act, "本地下载不支持磁力,选 1DM 下载", true)
+                        start(act, url, headerJson, title, format)
+                    } else {
+                        setMode(act, "local")
+                        startLocal(act, url, headerJson, title, format)
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 本地下载(壳子内置):带 header、走壳子代理、m3u8 分片合并。 */
+    private fun startLocal(act: Activity, url: String, headerJson: String,
+                           title: String, format: String) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             toast(act, "这个地址不能下载"); return
         }
