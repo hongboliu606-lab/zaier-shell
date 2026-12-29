@@ -1,7 +1,30 @@
 # 崽儿壳子:CatVod base.spider 桩。源里实际用到的基类方法:fetch/log/getProxyUrl。
 # getProxyUrl 必须带 siteKey,壳子靠它把海报代理请求转回对应源(key 与配置登记一致)。
+class _Net(object):
+    """FongMi 基类自带的 net 工具:net.req(url, options)->dict, net.sleep(ms)。"""
+    def req(self, url, options=None):
+        options = options or {}
+        try:
+            import requests
+            method = str(options.get("method") or "GET").upper()
+            timeout = float(options.get("timeout") or 10000) / 1000.0
+            r = requests.request(method, url, headers=options.get("headers") or {},
+                                 data=options.get("data"), timeout=timeout)
+            return {"code": r.status_code, "content": r.content,
+                    "headers": dict(r.headers), "url": r.url}
+        except Exception as e:
+            return {"error": str(e), "code": 0, "content": b"", "headers": {}}
+
+    def sleep(self, ms):
+        import time
+        time.sleep(float(ms) / 1000.0)
+
+
 class Spider(object):
     _site_key = ""
+
+    def __init__(self):
+        self.net = _Net()
 
     def getProxyUrl(self):
         url = "http://127.0.0.1:9978/proxy?do=py"
