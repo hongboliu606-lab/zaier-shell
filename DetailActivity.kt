@@ -38,6 +38,8 @@ class DetailActivity : Activity() {
     private var wasPlaying = false
     private var speed = 1f
     private var loadingView: ProgressBar? = null
+    private lateinit var playerBox: FrameLayout
+    private var pendingFullscreen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,7 +58,7 @@ class DetailActivity : Activity() {
                     android.graphics.Color.parseColor("#1E6B57")))
         }
         // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
-        val playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             useController = false
@@ -76,7 +78,50 @@ class DetailActivity : Activity() {
         playerBox.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         loadingView = loading
         playerBox.addView(fullBtn, FrameLayout.LayoutParams(-2, -2,
-            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, d(14), d(52)) })
+            Gravity.TOP or Gravity.START))
+        // 恢复上次拖到的位置;没拖过则默认右下角(避开控制条)
+        playerBox.post {
+            val prefs = getSharedPreferences("zaier", MODE_PRIVATE)
+            val lp = fullBtn.layoutParams as FrameLayout.LayoutParams
+            lp.leftMargin = prefs.getInt("full_btn_x",
+                playerBox.width - fullBtn.width - d(14)).coerceIn(0, maxOf(0, playerBox.width - fullBtn.width))
+            lp.topMargin = prefs.getInt("full_btn_y",
+                playerBox.height - fullBtn.height - d(52)).coerceIn(0, maxOf(0, playerBox.height - fullBtn.height))
+            fullBtn.layoutParams = lp
+        }
+        var downRawX = 0f; var downRawY = 0f
+        var startLeft = 0; var startTop = 0; var dragging = false
+        fullBtn.setOnTouchListener { v, ev ->
+            val lp = v.layoutParams as FrameLayout.LayoutParams
+            when (ev.action) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX; downRawY = ev.rawY
+                    startLeft = lp.leftMargin; startTop = lp.topMargin
+                    dragging = false; true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX; val dy = ev.rawY - downRawY
+                    if (!dragging && kotlin.math.hypot(dx, dy) > d(10)) dragging = true
+                    if (dragging) {
+                        lp.leftMargin = (startLeft + dx.toInt())
+                            .coerceIn(0, maxOf(0, playerBox.width - v.width))
+                        lp.topMargin = (startTop + dy.toInt())
+                            .coerceIn(0, maxOf(0, playerBox.height - v.height))
+                        v.layoutParams = lp
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                            .putInt("full_btn_x", lp.leftMargin)
+                            .putInt("full_btn_y", lp.topMargin).apply()
+                    } else v.performClick()
+                    true
+                }
+                else -> false
+            }
+        }
         playerBox.addView(PlayerBar(this, { player }, 1f) { speed = it },
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         root.addView(playerBox)
@@ -192,7 +237,10 @@ class DetailActivity : Activity() {
             btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(0, 0, Ui.dp(this@DetailActivity, 10), 0)
             }
-            btn.setOnClickListener { playEp(i, idx) }
+            btn.setOnClickListener {
+                if (i == curLine && idx == curEp && curUrl.isNotEmpty()) goFullscreen()
+                else { pendingFullscreen = true; playEp(i, idx) }
+            }
             epRow.addView(btn)
         }
     }
@@ -207,11 +255,13 @@ class DetailActivity : Activity() {
         SpiderManager.call(key, "playerContent", args) { result, err ->
             if (isFinishing || isDestroyed) return@call
             if (result == null) {
+                pendingFullscreen = false
                 status.text = "解析失败: $err"
                 return@call
             }
             val url = result.optString("url")
             if (result.optInt("parse", 0) == 1 || url.isEmpty()) {
+                pendingFullscreen = false
                 status.text = "这个源需要嗅探(parse=1),简易版暂不支持,换一集或换个站试试"
                 return@call
             }
@@ -225,6 +275,7 @@ class DetailActivity : Activity() {
                 intent.getStringExtra("apiUrl") ?: "",
                 intent.getStringExtra("ext") ?: ""))
             startInline(url, curHeader)
+            if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
         }
     }
 
