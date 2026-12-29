@@ -389,18 +389,43 @@ class SettingsActivity : Activity() {
         body.addView(cardC)
         refreshCacheInfo(cacheTv)
 
-        // ---- 关于 ----
-        body.addView(section("关于"))
+        // ---- 关于(小字折叠,默认收起,点标题展开;检查更新常显) ----
+        val aboutHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(16), dp(4), dp(8))
+        }
+        aboutHead.addView(TextView(this).apply {
+            text = "关于"; textSize = 17f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val aboutArrow = TextView(this).apply {
+            text = "›"; textSize = 22f; setTextColor(Color.WHITE)
+            setPadding(dp(10), 0, dp(2), 0)
+        }
+        aboutHead.addView(aboutArrow)
+        body.addView(aboutHead)
         val card3 = card()
         val ver = try {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
         } catch (e: Exception) { "1.0" }
-        card3.addView(TextView(this).apply {
+        val aboutDetail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
+        aboutDetail.addView(TextView(this).apply {
             text = "崽儿壳子 v$ver"; textSize = 16f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
         })
+        aboutHead.setOnClickListener {
+            val show = aboutDetail.visibility != android.view.View.VISIBLE
+            aboutDetail.visibility = if (show) android.view.View.VISIBLE
+                                     else android.view.View.GONE
+            aboutArrow.text = if (show) "⌄" else "›"
+        }
         val updRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -422,12 +447,13 @@ class SettingsActivity : Activity() {
             }
         })
         card3.addView(updRow)
-        card3.addView(TextView(this).apply {
+        aboutDetail.addView(TextView(this).apply {
             text = "纯壳,不内置接口。手动填 tvbox.json 配置地址后加载 py 源;" +
                 "播放器双内核 ExoPlayer(Media3)/IJK,支持滑动快进、长按倍速、选集、屏显比例、收藏与最近观看。"
             textSize = 13f; setTextColor(Color.parseColor("#666666"))
             setPadding(0, dp(8), 0, 0)
         })
+        card3.addView(aboutDetail)
         body.addView(card3)
 
         Ui.applyBarInsets(root)
