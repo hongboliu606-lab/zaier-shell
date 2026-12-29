@@ -366,12 +366,12 @@ class MainActivity : Activity() {
             if (jar.isNotEmpty()) {
                 val u = jar.substringBefore(";")
                 val rest = jar.substringAfter(";", "")
-                val abs = try { URL(URL(configUrl), u).toString() } catch (e: Exception) { u }
+                val abs = SpiderManager.resolveUrl(configUrl, u)
                 jar = if (rest.isEmpty()) abs else "$abs;$rest"
             }
             return "jar://$jar#$api"
         }
-        return try { URL(URL(configUrl), api).toString() } catch (e: Exception) { api }
+        return SpiderManager.resolveUrl(configUrl, api)
     }
     private fun extOf(site: JSONObject): String {
         val ext = site.opt("ext")?.toString() ?: ""
@@ -383,8 +383,8 @@ class MainActivity : Activity() {
         status.text = "正在加载配置…"
         thread {
             try {
-                val text = String(SpiderManager.httpGetBytes(configUrl, 15000), Charsets.UTF_8)
-                val cfg = JSONObject(text)
+                val cfg = SpiderManager.parseConfig(
+                    SpiderManager.httpGetBytes(configUrl, 15000))
                 spiderJar = cfg.optString("spider", "")
                 val arr = cfg.optJSONArray("sites") ?: JSONArray()
                 runOnUiThread {
