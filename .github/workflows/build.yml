@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,6 +18,7 @@ jobs:
           mv spider.py app/src/main/python/base/ 2>/dev/null || true
           mv __init__.py app/src/main/python/base/ 2>/dev/null || true
           mv app-build.gradle app/build.gradle 2>/dev/null || true
+          mkdir -p app/src/main/res/xml; mv file_paths.xml app/src/main/res/xml/ 2>/dev/null || true
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do mkdir -p app/src/main/res/mipmap-$d; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher.png 2>/dev/null || true; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher_round.png 2>/dev/null || true; done
           printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\nkotlin.code.style=official\n' > gradle.properties
           find . -type f | sort
@@ -37,6 +40,15 @@ jobs:
           tail -n 80 build.log
           grep -E "FAILURE|What went wrong|error:|e: file" -A 3 build.log | head -n 60 | while IFS= read -r line; do echo "::error::$line"; done
           exit $code
+      - name: 发布到 Release(在线更新用)
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/*.apk zaier-shell.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "崽儿壳子 build ${{ github.run_number }}" --notes "在线更新通道"
+          gh release upload latest zaier-shell.apk --clobber
+          gh release edit latest --title "崽儿壳子 build ${{ github.run_number }}" --notes "在线更新通道 build ${{ github.run_number }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
