@@ -22,7 +22,7 @@ object ImageLoader {
 
     fun load(iv: ImageView, url: String?) {
         iv.setImageBitmap(null)
-        iv.setBackgroundColor(Color.parseColor("#256F5C"))
+        iv.setBackgroundColor(Color.TRANSPARENT)
         if (url.isNullOrEmpty()) { iv.tag = null; return }
         var u = url.trim()
         if (u.startsWith("//")) u = "https:$u"
