@@ -29,6 +29,7 @@ object SpiderManager {
     /** 记录 app Context 供 DoH 读设置;各页 onCreate 调一次。 */
     fun initCtx(ctx: Context) {
         appCtx = ctx.applicationContext
+        JarSpider.ensureTvDatabase(ctx) // guard 载荷开 databases/tv 前预建
         ProxyServer.start() // jar/py 播放代理地址靠 9978,进任何页都确保在跑
     }
 
