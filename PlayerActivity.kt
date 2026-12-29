@@ -68,9 +68,10 @@ class PlayerActivity : Activity() {
     private lateinit var centerRow: LinearLayout
     private lateinit var bottomBox: LinearLayout
     private lateinit var titleView: TextView
-    private lateinit var playBtn: TextView
-    private lateinit var prevBtn: TextView
-    private lateinit var nextBtn: TextView
+    private lateinit var playBtn: ImageView
+    private lateinit var prevBtn: ImageView
+    private lateinit var nextBtn: ImageView
+    private lateinit var centerIcon: ImageView
     private lateinit var rotateBtn: TextView
     private lateinit var speedMenuBtn: TextView
     private lateinit var ratioMenuBtn: TextView
@@ -279,17 +280,17 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        prevBtn = circleBtn("⏮", 52).apply {
+        prevBtn = circleBtn(PlayIcons.PREV, 52).apply {
             setOnClickListener { switchEp(epIndex - 1) }
         }
-        playBtn = circleBtn("⏸", 68).apply {
+        playBtn = circleBtn(PlayIcons.PAUSE, 68).apply {
             setOnClickListener {
                 val p = ctl() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
                 refreshPlayBtn(); poke()
             }
         }
-        nextBtn = circleBtn("⏭", 52).apply {
+        nextBtn = circleBtn(PlayIcons.NEXT, 52).apply {
             setOnClickListener { switchEp(epIndex + 1) }
         }
         centerRow.addView(prevBtn)
@@ -360,6 +361,8 @@ class PlayerActivity : Activity() {
             visibility = View.GONE
         }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        centerIcon = ImageView(this).apply { visibility = View.GONE }
+        root.addView(centerIcon, FrameLayout.LayoutParams(d(76), d(76), Gravity.CENTER))
         setContentView(root)
 
         // 点屏幕呼出/隐藏控制层;左右滑动快进/快退
@@ -395,22 +398,15 @@ class PlayerActivity : Activity() {
                 // 双击暂停,再双击播放;中央大图标提示,不动控制层显隐
                 if (longPressing || gestureMode.isNotEmpty()) return true
                 val c = ctl() ?: return true
-                if (c.isPlaying) {
-                    c.pause()
-                    hint.text = "⏸"
-                } else {
-                    c.play()
-                    hint.text = "▶"
-                    if (controlsShown) poke()
-                }
-                hint.textSize = 44f
-                hint.visibility = View.VISIBLE
+                val kind = if (c.isPlaying) { c.pause(); PlayIcons.PAUSE }
+                    else { c.play(); if (controlsShown) poke(); PlayIcons.PLAY }
+                centerIcon.setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 76, true))
+                centerIcon.visibility = View.VISIBLE
+                refreshPlayBtn()
                 doubleTapHintUntil = System.currentTimeMillis() + 700
-                hint.postDelayed({
-                    if (System.currentTimeMillis() >= doubleTapHintUntil) {
-                        hint.visibility = View.GONE
-                        hint.textSize = 20f
-                    }
+                centerIcon.postDelayed({
+                    if (System.currentTimeMillis() >= doubleTapHintUntil)
+                        centerIcon.visibility = View.GONE
                 }, 700)
                 return true
             }
@@ -525,14 +521,11 @@ class PlayerActivity : Activity() {
             Ui.dp(this@PlayerActivity, 12), Ui.dp(this@PlayerActivity, 6))
     }
 
-    private fun circleBtn(text: String, sizeDp: Int): TextView {
+    private fun circleBtn(kind: Int, sizeDp: Int): ImageView {
         val s = Ui.dp(this, sizeDp)
-        return TextView(this).apply {
-            this.text = text; textSize = sizeDp * 0.42f
-            setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(0x66000000)
-            }
+        return ImageView(this).apply {
+            setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, sizeDp, true))
+            scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(s, s)
         }
     }
@@ -547,7 +540,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun refreshPlayBtn() {
-        playBtn.text = if (ctl()?.isPlaying == true) "⏸" else "▶"
+        playBtn.setImageDrawable(PlayIcons.drawable(this, if (ctl()?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 68, true))
     }
 
     private fun refreshEpBtns() {
