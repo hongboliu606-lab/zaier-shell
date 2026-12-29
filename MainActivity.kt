@@ -70,6 +70,32 @@ class MainActivity : Activity() {
         "small" -> 4; "large" -> 2; else -> 3 }
     private fun dp(v: Int) = Ui.dp(this, v)
 
+    /** 顶栏 ⋮ 功能菜单(与全屏播放共用 PlayerMenu);首页没在播放,
+     *  清晰度/下载/投屏/小窗置灰,弹幕/画幅改默认设置,设置入口保留。 */
+    private fun showTopMenu() {
+        PlayerMenu.show(this, object : PlayerMenu.Host {
+            override val playing = false
+            override fun qualityLabel(): String = ""
+            override fun onQuality(): Boolean = false
+            override fun danmakuOn(): Boolean = prefs().getBoolean("danmaku_on", false)
+            override fun onDanmaku(on: Boolean) {
+                prefs().edit().putBoolean("danmaku_on", on).apply()
+                Toast.makeText(this@MainActivity,
+                    if (on) "弹幕已开启(当前源无弹幕数据时不显示)" else "弹幕已关闭",
+                    Toast.LENGTH_SHORT).show()
+            }
+            override fun onDownload(): Boolean = false
+            override fun ratioLabel(): String =
+                prefs().getString("player_ratio", "裁剪") ?: "裁剪"
+            override fun onRatio() = PlayerMenu.showDefaultRatio(this@MainActivity)
+            override fun onCast(): Boolean = false
+            override fun onPip(): Boolean = false
+            override fun onSettings() {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
@@ -113,7 +139,7 @@ class MainActivity : Activity() {
         topBar.addView(iconBtn("☆") { Store.showList(this, "收藏", "favs") })
         topBar.addView(iconBtn("☰") { showSitePicker() })
         topBar.addView(iconBtn("🕐") { Store.showList(this, "最近观看", "recents") })
-        topBar.addView(iconBtn("⋮") { startActivity(Intent(this, SettingsActivity::class.java)) })
+        topBar.addView(iconBtn("⋮") { showTopMenu() }) // ⋮ 开功能菜单,设置入口在菜单里
         root.addView(topBar)
 
         // 搜索行(默认隐藏)
