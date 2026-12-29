@@ -887,7 +887,10 @@ class PlayerActivity : Activity() {
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         Toast.makeText(this@PlayerActivity,
-                            "播放失败: ${error.errorCodeName} ${error.message ?: ""}", Toast.LENGTH_LONG).show()
+                            "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
+                                if (ProxyServer.lastSnippet.isNotEmpty())
+                                    "\n代理响应: ${ProxyServer.lastSnippet}" else "",
+                            Toast.LENGTH_LONG).show()
                     }
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (manualOrientation) return
