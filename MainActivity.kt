@@ -100,6 +100,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
         SpiderManager.initCtx(this)
+        ImageLoader.init(this)
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
@@ -485,30 +486,46 @@ class MainActivity : Activity() {
         return if (ext == "null") "" else ext
     }
 
+    private fun applyConfig(cfg: JSONObject, switch: Boolean) {
+        spiderJar = cfg.optString("spider", "")
+        val arr = cfg.optJSONArray("sites") ?: JSONArray()
+        sites = arr
+        if (!switch) return // 后台刷新只更新站列表,不打断正在看的站
+        val lastKey = prefs().getString("lastSiteKey", "") ?: ""
+        var pick: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val s = arr.optJSONObject(i) ?: continue
+            val api0 = s.optString("api").substringBefore("?"); if (!api0.endsWith(".py") && !api0.endsWith(".js") && !api0.endsWith(".hjs") && !api0.startsWith("csp_")) continue
+            if (pick == null) pick = s
+            if (s.optString("key") == lastKey) { pick = s; break }
+        }
+        if (pick != null) switchSite(pick)
+        else status.text = "配置里没有可用的 py/js/jar 源"
+    }
+
     private fun loadConfig() {
         if (configUrl.isEmpty()) { showSetup(); return }
-        status.text = "正在加载配置…"
+        val url = configUrl
+        // 缓存秒开:先用本地配置进站,后台拉新配置更新站列表
+        val cached = SpiderManager.readConfigCache(this, url)
+        var usedCache = false
+        if (cached != null) {
+            try {
+                applyConfig(SpiderManager.parseConfig(cached), true)
+                usedCache = true
+            } catch (e: Exception) { }
+        }
+        if (!usedCache) status.text = "正在加载配置…"
         thread {
             try {
-                val cfg = SpiderManager.parseConfig(
-                    SpiderManager.httpGetBytes(configUrl, 15000))
-                spiderJar = cfg.optString("spider", "")
-                val arr = cfg.optJSONArray("sites") ?: JSONArray()
-                runOnUiThread {
-                    sites = arr
-                    val lastKey = prefs().getString("lastSiteKey", "") ?: ""
-                    var pick: JSONObject? = null
-                    for (i in 0 until arr.length()) {
-                        val s = arr.optJSONObject(i) ?: continue
-                        val api0 = s.optString("api").substringBefore("?"); if (!api0.endsWith(".py") && !api0.endsWith(".js") && !api0.endsWith(".hjs") && !api0.startsWith("csp_")) continue
-                        if (pick == null) pick = s
-                        if (s.optString("key") == lastKey) { pick = s; break }
-                    }
-                    if (pick != null) switchSite(pick)
-                    else status.text = "配置里没有可用的 py/js/jar 源"
-                }
+                val bytes = SpiderManager.httpGetBytes(url, 15000)
+                val cfg = SpiderManager.parseConfig(bytes)
+                SpiderManager.writeConfigCache(this, url, bytes)
+                if (url != configUrl) return@thread
+                runOnUiThread { applyConfig(cfg, !usedCache) }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "配置加载失败: ${SpiderManager.describeError(e)}(点⚙换地址)" }
+                if (!usedCache) runOnUiThread {
+                    status.text = "配置加载失败: ${SpiderManager.describeError(e)}(点⚙换地址)" }
             }
         }
     }
@@ -1240,8 +1257,11 @@ class MainActivity : Activity() {
 
     private fun showList(list: JSONArray, append: Boolean) {
         if (!append) items.clear()
-        for (i in 0 until list.length()) list.optJSONObject(i)?.let { items.add(it) }
+        val pics = mutableListOf<String>()
+        for (i in 0 until list.length()) list.optJSONObject(i)?.let {
+            items.add(it); pics.add(it.optString("vod_pic")) }
         adapter.notifyDataSetChanged()
+        ImageLoader.prefetch(pics) // 前几屏海报提前拉进缓存
     }
 
     inner class VodAdapter : BaseAdapter() {
