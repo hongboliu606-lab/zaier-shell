@@ -688,8 +688,8 @@ class SettingsActivity : Activity() {
         thread {
             var py = 0; var js = 0; var jar = 0; var other = 0; var err: String? = null
             try {
-                val cfg = JSONObject(String(
-                    SpiderManager.httpGetBytes(url, 15000), Charsets.UTF_8))
+                val cfg = SpiderManager.parseConfig(
+                    SpiderManager.httpGetBytes(url, 15000))
                 val sites = cfg.optJSONArray("sites") ?: JSONArray()
                 for (i in 0 until sites.length()) {
                     val api = sites.optJSONObject(i)?.optString("api") ?: continue
