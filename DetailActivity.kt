@@ -105,7 +105,19 @@ class DetailActivity : Activity() {
             setPadding(pad, d(4), pad, d(16)); maxLines = 4
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        root.addView(titleView); root.addView(metaView); root.addView(status)
+        val favBtn = Ui.chip(this, if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏")
+        favBtn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+            setMargins(pad, d(6), 0, d(2)) }
+        favBtn.setOnClickListener {
+            Store.addFav(this, Store.item(key, vodId, titleView.text.toString(),
+                intent.getStringExtra("pic") ?: "", siteName,
+                intent.getStringExtra("apiUrl") ?: "",
+                intent.getStringExtra("ext") ?: ""))
+            favBtn.text = "★ 已收藏"
+            Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
+        }
+        root.addView(titleView); root.addView(metaView); root.addView(favBtn)
+        root.addView(status)
         root.addView(lineLabel); root.addView(lineScroll)
         root.addView(epLabel); root.addView(epScroll)
         root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
@@ -198,6 +210,12 @@ class DetailActivity : Activity() {
             curUrl = url
             curHeader = result.optJSONObject("header")?.toString() ?: "{}"
             status.text = "正在播放 ${ep.first}"
+            Store.addRecent(this, Store.item(key,
+                intent.getStringExtra("vodId") ?: "", titleView.text.toString(),
+                intent.getStringExtra("pic") ?: "",
+                intent.getStringExtra("siteName") ?: "",
+                intent.getStringExtra("apiUrl") ?: "",
+                intent.getStringExtra("ext") ?: ""))
             startInline(url, curHeader)
         }
     }
