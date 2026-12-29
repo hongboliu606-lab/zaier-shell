@@ -111,6 +111,41 @@ class SettingsActivity : Activity() {
         body.addView(card1)
         renderHist()
 
+        // ---- 直播 ----
+        body.addView(section("直播"))
+        val cardLive = card()
+        cardLive.addView(hintLabel("直播订阅地址 (m3u/txt),留空则用接口 lives 字段"))
+        val liveEdit = EditText(this).apply {
+            setText(prefs().getString("live_url", "") ?: "")
+            hint = "https://…/live.m3u"; textSize = 14f
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
+            background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@SettingsActivity)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minHeight = 0; minimumHeight = 0
+        }
+        cardLive.addView(liveEdit)
+        val liveBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        liveBtnRow.addView(Ui.chip(this, "保存直播订阅", true).apply {
+            setOnClickListener {
+                prefs().edit().putString("live_url", liveEdit.text.toString().trim()).apply()
+                Toast.makeText(this@SettingsActivity, "已保存,去直播页看", Toast.LENGTH_SHORT).show()
+            }
+        })
+        liveBtnRow.addView(Ui.chip(this, "清空").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(10), 0, 0, 0) }
+            setOnClickListener {
+                prefs().edit().remove("live_url").apply()
+                liveEdit.setText("")
+                Toast.makeText(this@SettingsActivity, "直播订阅已清空", Toast.LENGTH_SHORT).show()
+            }
+        })
+        cardLive.addView(liveBtnRow)
+        body.addView(cardLive)
+
         // ---- 主题 ----
         body.addView(section("主题"))
         val cardT = card()
