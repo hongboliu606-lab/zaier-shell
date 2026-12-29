@@ -15,6 +15,102 @@ import kotlin.concurrent.thread
 object ProxyServer {
     @Volatile private var running = false
 
+    /** 最近一次代理响应片段(状态/类型/前几行):播放解析失败时拼进报错定位。 */
+    @Volatile var lastSnippet: String = ""
+        private set
+
+    private fun recordSnippet(status: Int, ctype: String, body: ByteArray) {
+        try {
+            val head = body.copyOfRange(0, minOf(body.size, 600))
+                .toString(Charsets.UTF_8)
+                .replace(Regex("[^\\x20-\\x7E\\u4e00-\\u9fff\\r\\n]"), ".")
+                .lines().filter { it.isNotBlank() }.take(4).joinToString(" / ")
+            lastSnippet = "HTTP $status $ctype ${body.size}B: " + head.take(300)
+        } catch (e: Throwable) { }
+    }
+
+    /**
+     * jar 代理返回的 m3u8 修正:相对分片/密钥地址补全、Content-Type 修正。
+     * guard 拼的播放列表常带相对地址(相对上游)或 ctype 写成 text/plain,
+     * EXO 直接报 PARSING_MANIFEST_MALFORMED。params 带 url 时分片继续走
+     * 本地代理(换 url 参数,保留其余参数如 siteKey/do);没有 url 参数时
+     * 补成上游绝对地址直连。返回 HTML 时不改内容,只记片段供报错。
+     */
+    private fun fixM3u8(params: JSONObject, ctype: String, body: ByteArray):
+            Pair<String, ByteArray> {
+        val textHead = try {
+            body.copyOfRange(0, minOf(body.size, 2048)).toString(Charsets.UTF_8)
+        } catch (e: Throwable) { "" }
+        val trimmed = textHead.trimStart('\uFEFF', ' ', '\r', '\n', '\t')
+        val looksM3u8 = trimmed.startsWith("#EXTM3U") || trimmed.contains("#EXT-X-")
+        val hintM3u8 = ctype.contains("mpegurl", true) ||
+            params.optString("type").contains("m3u8", true) ||
+            params.optString("format").contains("hls", true) ||
+            params.optString("url").contains(".m3u8", true)
+        if (!looksM3u8) {
+            // 期望 m3u8 却返回 HTML/JSON:不伪造,片段已记录,播放报错能看到
+            return ctype to body
+        }
+        if (!hintM3u8 && !trimmed.startsWith("#EXTM3U")) return ctype to body
+        val baseUrl = params.optString("url").takeIf { it.startsWith("http") }
+        val siteKey = params.optString("siteKey")
+        fun wrap(absolute: String): String {
+            if (absolute.contains("127.0.0.1") && absolute.contains("/proxy")) {
+                return if (siteKey.isNotEmpty() && !absolute.contains("siteKey="))
+                    absolute + (if (absolute.contains("?")) "&" else "?") +
+                        "siteKey=" + java.net.URLEncoder.encode(siteKey, "UTF-8")
+                else absolute
+            }
+            if (baseUrl == null) return absolute
+            val sb = StringBuilder("http://127.0.0.1:9978/proxy?")
+            val keys = ArrayList<String>()
+            params.keys().forEach { keys.add(it) }
+            var first = true
+            for (k in keys) {
+                if (k == "__range") continue
+                if (!first) sb.append('&')
+                first = false
+                val v = if (k == "url") absolute else params.optString(k)
+                sb.append(java.net.URLEncoder.encode(k, "UTF-8")).append('=')
+                    .append(java.net.URLEncoder.encode(v, "UTF-8"))
+            }
+            if (!keys.contains("url")) {
+                if (!first) sb.append('&')
+                sb.append("url=").append(java.net.URLEncoder.encode(absolute, "UTF-8"))
+            }
+            return sb.toString()
+        }
+        fun resolve(uri: String): String {
+            val u = uri.trim()
+            if (u.isEmpty() || u.startsWith("data:")) return u
+            val absolute = when {
+                u.startsWith("http://") || u.startsWith("https://") -> u
+                u.startsWith("//") -> "https:" + u
+                baseUrl != null -> try {
+                    java.net.URL(java.net.URL(baseUrl), u).toString()
+                } catch (e: Throwable) { u }
+                else -> u
+            }
+            return wrap(absolute)
+        }
+        val rawText = body.toString(Charsets.UTF_8).trimStart('\uFEFF')
+        val lines = rawText.lines().toMutableList()
+        if (lines.isEmpty() || !lines[0].trim().startsWith("#EXTM3U"))
+            lines.add(0, "#EXTM3U")
+        val uriAttr = Regex("URI=\"([^\"]+)\"")
+        val fixed = lines.map { line ->
+            val t = line.trim()
+            when {
+                t.isEmpty() -> line
+                t.startsWith("#") -> uriAttr.replace(line) { m ->
+                    "URI=\"" + resolve(m.groupValues[1]) + "\""
+                }
+                else -> resolve(t)
+            }
+        }.joinToString("\n")
+        return "application/vnd.apple.mpegurl" to fixed.toByteArray(Charsets.UTF_8)
+    }
+
     fun start() {
         if (running) return
         running = true
@@ -74,7 +170,9 @@ object ProxyServer {
             reqHeaders["range"]?.let { params.put("__range", it) }
             val resp = SpiderManager.proxyRoute(params)
             var status = resp.status
-            var body = resp.body
+            val (fixedCtype, fixedBody) = fixM3u8(params, resp.ctype, resp.body)
+            var body = fixedBody
+            recordSnippet(status, fixedCtype, body)
             val extra = StringBuilder()
             for ((k, v) in resp.headers) {
                 if (k.equals("Content-Length", true) ||
@@ -109,7 +207,7 @@ object ProxyServer {
                 502 -> "Bad Gateway"; else -> "OK"
             }
             val out = socket.getOutputStream()
-            val head = "HTTP/1.1 $status $reason\r\nContent-Type: ${resp.ctype}\r\n" +
+            val head = "HTTP/1.1 $status $reason\r\nContent-Type: $fixedCtype\r\n" +
                 "Content-Length: ${body.size}\r\nAccept-Ranges: bytes\r\n" +
                 extra.toString() + "Connection: close\r\n\r\n"
             out.write(head.toByteArray())
