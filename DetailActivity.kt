@@ -431,6 +431,19 @@ class DetailActivity : Activity() {
         }
     }
 
+    /** 同步缓冲转圈/状态字与真实播放状态:已 READY 就藏转圈清「缓冲中」,
+     *  防全屏交回同一播放器时无状态事件、转圈和缓冲中0%残留。 */
+    private fun syncPlaybackUi(exo: ExoPlayer) {
+        val buffering = exo.playbackState == Player.STATE_BUFFERING
+        loadingView?.visibility = if (buffering) View.VISIBLE else View.GONE
+        if (buffering) {
+            status.text = "缓冲中… ${exo.bufferedPercentage}%"
+        } else if (status.text.toString().startsWith("缓冲中")) {
+            val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+            status.text = if (ep.isNotEmpty()) "正在播放 $ep" else "正在播放"
+        }
+    }
+
     private fun attachDetailListener(exo: ExoPlayer) {
         exoListener?.let { exo.removeListener(it) }
         val l = object : Player.Listener {
@@ -441,10 +454,7 @@ class DetailActivity : Activity() {
                         "\n代理响应: ${ProxyServer.lastSnippet}" else ""
             }
             override fun onPlaybackStateChanged(state: Int) {
-                loadingView?.visibility =
-                    if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                if (state == Player.STATE_BUFFERING)
-                    status.text = "缓冲中… ${exo.bufferedPercentage}%"
+                syncPlaybackUi(exo)
                 if (state == Player.STATE_ENDED) onEnded()
             }
         }
@@ -452,7 +462,8 @@ class DetailActivity : Activity() {
         exo.addListener(l)
     }
 
-    private fun startInline(url: String, headerJson: String, pos: Long = 0L) {
+    private fun startInline(url: String, headerJson: String, pos: Long = 0L,
+                            autoPlay: Boolean = true) {
         val headers = mutableMapOf<String, String>()
         try {
             val obj = JSONObject(headerJson)
@@ -473,7 +484,6 @@ class DetailActivity : Activity() {
             player = handed; lastHeaderJson = headerJson
             playerView.player = handed
             attachDetailListener(handed)
-            loadingView?.visibility = View.VISIBLE
             handed.apply {
                 setPlaybackSpeed(speed)
                 if (handedUrl == url || handed.currentMediaItem?.localConfiguration?.uri?.toString() == url) {
@@ -483,21 +493,26 @@ class DetailActivity : Activity() {
                     if (pos > 0) seekTo(pos)
                     prepare()
                 }
-                play()
+                if (autoPlay) play() else pause()
             }
+            // 同一集交回已 READY 时不会有状态事件,主动同步藏转圈
+            syncPlaybackUi(handed)
+            playerView.post { if (player === handed) syncPlaybackUi(handed) }
             return
         }
         if (handed != null) { handed.release(); Ui.handedPlayer = null; Ui.handedUrl = ""; Ui.handedHeader = "" }
         val existing = player
         if (existing != null && lastHeaderJson == headerJson) {
             playerView.player = existing
+            attachDetailListener(existing)
             loadingView?.visibility = View.VISIBLE
             existing.apply {
                 setPlaybackSpeed(speed)
                 setMediaItem(Ui.mediaItem(url, curFormat))
                 if (pos > 0) seekTo(pos)
-                prepare(); play()
+                prepare(); if (autoPlay) play() else pause()
             }
+            playerView.post { if (player === existing) syncPlaybackUi(existing) }
             return
         }
         player?.release()
@@ -530,8 +545,10 @@ class DetailActivity : Activity() {
             setPlaybackSpeed(speed)
             setMediaItem(Ui.mediaItem(url, curFormat))
             if (pos > 0) seekTo(pos)
-            prepare(); play()
+            prepare(); if (autoPlay) play() else pause()
         }
+        player?.let { exo ->
+            playerView.post { if (player === exo) syncPlaybackUi(exo) } }
     }
 
     private fun goFullscreen() {
@@ -597,14 +614,18 @@ class DetailActivity : Activity() {
         val ep = data.getIntExtra("epIndex", curEp)
         val line = data.getIntExtra("curLine", curLine)
         val pos = data.getLongExtra("pos", 0L)
+        val playing = data.getBooleanExtra("playing", true)
+        wasPlaying = playing
         if ((ep != curEp || line != curLine) && ep >= 0) {
             pendingPos = pos
             playEp(line, ep)
         } else if (Ui.handedPlayer != null) {
-            // 全屏交回同一集播放器:直接接回小屏,缓冲不断
-            startInline(curUrl, curHeader, pos)
-        } else if (pos > 0) {
-            player?.seekTo(pos)
+            // 全屏交回同一集播放器:直接接回小屏,缓冲不断,同步进度/播放状态
+            startInline(curUrl, curHeader, pos, autoPlay = playing)
+        } else {
+            if (pos > 0) player?.seekTo(pos)
+            if (playing) player?.play() else player?.pause()
+            player?.let { syncPlaybackUi(it) }
         }
     }
 
@@ -928,6 +949,7 @@ class DetailActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (wasPlaying) player?.play()
+        player?.let { syncPlaybackUi(it) } // 回小屏藏残留转圈/缓冲中
         saveHandler.removeCallbacks(saveRunnable)
         saveHandler.postDelayed(saveRunnable, 5000)
     }
