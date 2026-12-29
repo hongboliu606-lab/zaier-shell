@@ -269,12 +269,6 @@ class PlayerActivity : Activity() {
         root.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyRatio()
-            // 剧名跑马灯拉短:占屏宽约三成(110~210dp),横竖屏切换自动调整
-            if (::titleView.isInitialized && root.width > 0) {
-                val w = (root.width * 0.30f).toInt().coerceIn(d(110), d(210))
-                val lp = titleView.layoutParams as LinearLayout.LayoutParams
-                if (lp.width != w) { lp.width = w; titleView.layoutParams = lp }
-            }
         }
 
         // 顶部:返回 + 片名集名 + 横竖屏
@@ -295,25 +289,25 @@ class PlayerActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
             marqueeRepeatLimit = -1
             isFocusable = true; isFocusableInTouchMode = true
-            layoutParams = LinearLayout.LayoutParams(d(160), -2).apply {
+            maxWidth = d(210)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(d(6), 0, d(6), 0)
             }
         }
         topBar.addView(titleView)
-        // 弹性空位把右侧图标推到顶栏右边,剧名不再拉满
-        topBar.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        })
-        fun topIcon(kind: Int, click: () -> Unit): ImageView = ImageView(this).apply {
-            setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 22, false))
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(d(7), d(6), d(7), d(6))
-            layoutParams = LinearLayout.LayoutParams(d(36), d(34))
-            setOnClickListener { click(); poke() }
-        }
-        topBar.addView(topIcon(PlayIcons.CAST) { doCast() })
-        topBar.addView(topIcon(PlayIcons.DOWNLOAD) { doDownload() })
-        topBar.addView(topIcon(PlayIcons.INFO) { showVideoInfo() })
+        fun topIcon(kind: Int, desc: String, click: () -> Unit): ImageView =
+            ImageView(this).apply {
+                setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 24, false))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = desc
+                setPadding(d(10), d(10), d(10), d(10))
+                layoutParams = LinearLayout.LayoutParams(d(44), d(44))
+                setOnClickListener { click(); poke() }
+            }
+        // 顺序:投屏 -> 下载 -> 视频数据 -> 横竖屏 -> ⋮
+        topBar.addView(topIcon(PlayIcons.CAST, "投屏") { doCast() })
+        topBar.addView(topIcon(PlayIcons.DOWNLOAD, "下载") { doDownload() })
+        topBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showVideoInfo() })
         rotateBtn = menuText("竖屏", 14f).apply { setPadding(d(6), d(4), d(6), d(4)) }.apply {
             setOnClickListener {
                 manualOrientation = true
