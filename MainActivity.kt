@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var siteNameTv: TextView
     private lateinit var searchRow: LinearLayout
     private lateinit var searchEdit: EditText
+    private var setupEdit: EditText? = null
     private val items = mutableListOf<JSONObject>()
     private lateinit var adapter: VodAdapter
     private var sites = JSONArray()
@@ -70,6 +71,37 @@ class MainActivity : Activity() {
     private fun posterColumns() = when (prefs().getString("poster_size", "medium")) {
         "small" -> 4; "large" -> 2; else -> 3 }
     private fun dp(v: Int) = Ui.dp(this, v)
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int,
+                                  data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 44 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        Toast.makeText(this, "导入中…", Toast.LENGTH_SHORT).show()
+        thread {
+            try {
+                val addr = SpiderManager.importLocalFile(this, uri, "vod")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    setupEdit?.setText(addr)
+                    configUrl = addr
+                    prefs().edit().putString("config_url", addr).apply()
+                    addHistory(addr)
+                    Toast.makeText(this, "接口文件已导入,正在加载",
+                        Toast.LENGTH_LONG).show()
+                    hideSetup()
+                    loadConfig()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed)
+                        Toast.makeText(this, "导入失败:${e.message}",
+                            Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     /** 顶栏 ⋮ 功能菜单(与全屏播放共用 PlayerMenu);首页没在播放,
      *  清晰度/下载/投屏/小窗置灰,弹幕/画幅改默认设置,设置入口保留。 */
@@ -463,10 +495,36 @@ class MainActivity : Activity() {
             background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@MainActivity)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             minHeight = 0; minimumHeight = 0
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        setupEdit = edit
+        card.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(0, dp(14), 0, 0) }
-        }
-        card.addView(edit)
+            addView(edit)
+            addView(TextView(this@MainActivity).apply {
+                text = "📂"; textSize = 22f; gravity = Gravity.CENTER
+                setPadding(dp(10), dp(4), dp(2), dp(4))
+                contentDescription = "导入接口文件"
+                setOnClickListener {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                            "application/json", "text/plain", "text/*",
+                            "application/octet-stream"))
+                    }
+                    try { startActivityForResult(intent, 44) }
+                    catch (e: Exception) {
+                        Toast.makeText(this@MainActivity,
+                            "打不开文件选择器:${e.message}",
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+        })
         card.addView(Ui.chip(this, "确定并加载", true).apply {
             textSize = 16f
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
