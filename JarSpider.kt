@@ -111,8 +111,10 @@ object JarSpider {
         entries[key] = Entry(obj, clazz)
     }
 
-    private fun initErrorSuffix(jarFile: File): String =
-        initErrors[jarFile.absolutePath]?.let { " [Init.init 失败: $it]" } ?: ""
+    private fun initErrorSuffix(jarFile: File): String {
+        val e = initErrors[jarFile.absolutePath]
+        return if (e.isNullOrEmpty()) "" else " [Init.init 失败: $e]"
+    }
 
     /** 反射调 jar 的 com.github.catvod.spider.Init.init(Context),每 loader 一次。 */
     private fun initJar(ctx: Context, jarFile: File, loader: DexClassLoader) {
@@ -180,7 +182,8 @@ object JarSpider {
                             extend: String, jarFile: File): Any {
         val app = ctx.applicationContext
         val variants: List<Array<Any?>> = listOf(
-            emptyArray(), arrayOf(app), arrayOf(app, extend), arrayOf(extend))
+            emptyArray<Any?>(), arrayOf<Any?>(app),
+            arrayOf<Any?>(app, extend), arrayOf<Any?>(extend))
         var lastErr: Throwable? = null
         for (params in variants) {
             val ctor = clazz.declaredConstructors.firstOrNull {
