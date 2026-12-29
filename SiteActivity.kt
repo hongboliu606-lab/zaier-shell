@@ -69,6 +69,31 @@ class SiteActivity : Activity() {
         adapter = VodAdapter()
         grid.adapter = adapter
         moreBtn = Ui.chip(this, "加载下一页").apply { visibility = View.GONE }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(android.graphics.Color.parseColor("#7FC8BC"),
+                    android.graphics.Color.parseColor("#2E8B74")))
+            setPadding(Ui.dp(this@SiteActivity, 12), Ui.dp(this@SiteActivity, 8),
+                Ui.dp(this@SiteActivity, 12), Ui.dp(this@SiteActivity, 8))
+        }
+        val siteLabel = Ui.label(this, "● " + title, 17f, true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f); maxLines = 1
+        }
+        topBar.addView(siteLabel)
+        listOf("☰" to { finish() },
+               "☆" to { Store.showList(this@SiteActivity, "收藏", "favs") },
+               "🕐" to { Store.showList(this@SiteActivity, "最近观看", "recents") }
+        ).forEach { (label, act) ->
+            topBar.addView(Ui.chip(this, label).apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    setMargins(Ui.dp(this@SiteActivity, 6), 0, 0, 0) }
+                setOnClickListener { act() }
+            })
+        }
+        root.addView(topBar)
         root.addView(searchRow); root.addView(catScroll); root.addView(status)
         root.addView(grid); root.addView(moreBtn)
         setContentView(root)
@@ -85,6 +110,9 @@ class SiteActivity : Activity() {
                 putExtra("vodId", vod.optString("vod_id"))
                 putExtra("vodName", vod.optString("vod_name"))
                 putExtra("siteName", title.toString())
+                putExtra("apiUrl", intent.getStringExtra("apiUrl") ?: "")
+                putExtra("ext", intent.getStringExtra("ext") ?: "")
+                putExtra("pic", vod.optString("vod_pic"))
             })
         }
 
