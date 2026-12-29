@@ -4,6 +4,12 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Typeface
+import android.content.Context
+import android.media.AudioManager
+import android.provider.Settings
+import android.view.GestureDetector
+import android.view.MotionEvent
+import kotlin.math.abs
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -45,6 +51,10 @@ class LiveActivity : Activity() {
     private lateinit var adapter: ChannelAdapter
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { setPanel(false) }
+    private var gestureMode = "" // brightness/volume/channel
+    private var startVolFrac = 0f
+    private var startBrightness = 0.5f
+    private var channelSwitched = false
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -67,7 +77,7 @@ class LiveActivity : Activity() {
         status = TextView(this).apply {
             text = "正在加载直播源…"; textSize = 16f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = Ui.round(0x88000000, 14, this@LiveActivity)
+            background = Ui.round(0x88000000.toInt(), 14, this@LiveActivity)
             setPadding(dp(20), dp(12), dp(20), dp(12))
             layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
         }
@@ -152,7 +162,7 @@ class LiveActivity : Activity() {
         // 底部小提示
         hint = TextView(this).apply {
             text = "点一下屏幕选台"; textSize = 13f; setTextColor(0xCCFFFFFF.toInt())
-            background = Ui.round(0x66000000, 12, this@LiveActivity)
+            background = Ui.round(0x66000000.toInt(), 12, this@LiveActivity)
             setPadding(dp(14), dp(6), dp(14), dp(6))
             layoutParams = FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
@@ -162,9 +172,81 @@ class LiveActivity : Activity() {
         root.addView(hint)
         setContentView(root)
 
-        // 点屏幕切换选台面板
-        root.setOnClickListener { setPanel(!panelShown) }
-        playerView.setOnClickListener { setPanel(!panelShown) }
+        // 手势:点屏切换选台面板;左1/3上下滑亮度,右1/3上下滑音量,
+        // 中间1/3上滑下一台/下滑上一台
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean {
+                gestureMode = ""; channelSwitched = false
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                startVolFrac = if (maxVol > 0)
+                    am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol else 0f
+                val cur = window.attributes.screenBrightness
+                startBrightness = if (cur >= 0f) cur else try {
+                    Settings.System.getInt(contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS) / 255f
+                } catch (ex: Exception) { 0.5f }
+                return true
+            }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                setPanel(!panelShown); return true
+            }
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
+                                  distanceX: Float, distanceY: Float): Boolean {
+                if (e1 == null || panelShown) return false
+                val dx = e2.x - e1.x; val dy = e2.y - e1.y
+                if (gestureMode.isEmpty()) {
+                    if (abs(dy) < abs(dx) * 1.5f) return false
+                    val w = resources.displayMetrics.widthPixels.toFloat()
+                    gestureMode = when {
+                        e1.rawX < w / 3f -> "brightness"
+                        e1.rawX > w * 2f / 3f -> "volume"
+                        else -> "channel"
+                    }
+                }
+                val fracDelta = if (root.height > 0) -dy / root.height else 0f
+                when (gestureMode) {
+                    "volume" -> {
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        if (maxVol <= 0) return false
+                        val frac = (startVolFrac + fracDelta).coerceIn(0f, 1f)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                            Math.round(frac * maxVol), 0)
+                        hint.text = "🔊 音量 ${(frac * 100).toInt()}%"
+                        hint.visibility = View.VISIBLE
+                    }
+                    "brightness" -> {
+                        val v = (startBrightness + fracDelta).coerceIn(0.01f, 1f)
+                        val lp = window.attributes; lp.screenBrightness = v
+                        window.attributes = lp
+                        hint.text = "☀️ 亮度 ${(v * 100).toInt()}%"
+                        hint.visibility = View.VISIBLE
+                    }
+                    "channel" -> {
+                        if (!channelSwitched && abs(dy) > dp(60)) {
+                            channelSwitched = true
+                            step(if (dy < 0) 1 else -1)
+                            hint.text = if (dy < 0) "⏭ 下一台" else "⏮ 上一台"
+                            hint.visibility = View.VISIBLE
+                        }
+                    }
+                }
+                return true
+            }
+        })
+        val touch = View.OnTouchListener { _, ev ->
+            gesture.onTouchEvent(ev)
+            if (ev.action == MotionEvent.ACTION_UP ||
+                ev.action == MotionEvent.ACTION_CANCEL) {
+                if (gestureMode.isNotEmpty())
+                    hint.postDelayed({ hint.visibility = View.GONE }, 600)
+                gestureMode = ""
+            }
+            true
+        }
+        root.setOnTouchListener(touch)
+        playerView.setOnTouchListener(touch)
         listView.setOnItemClickListener { _, _, pos, _ ->
             val ch = shown.getOrNull(pos) ?: return@setOnItemClickListener
             playChannel(channels.indexOf(ch))
