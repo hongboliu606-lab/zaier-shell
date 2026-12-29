@@ -83,13 +83,15 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_orientation", true))
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         curUrl = intent.getStringExtra("url") ?: ""
         curHeader = intent.getStringExtra("header") ?: "{}"
         curFormat = intent.getStringExtra("format") ?: ""
         vodName = intent.getStringExtra("title") ?: "播放"
         title = vodName
-        speed = intent.getFloatExtra("speed", 1f)
+        speed = if (intent.hasExtra("speed")) intent.getFloatExtra("speed", 1f)
+            else getSharedPreferences("zaier", MODE_PRIVATE).getFloat("default_speed", 1f)
         key = intent.getStringExtra("key") ?: ""
         apiUrl = intent.getStringExtra("apiUrl") ?: ""
         ext = intent.getStringExtra("ext") ?: ""
@@ -230,7 +232,8 @@ class PlayerActivity : Activity() {
                 // 长按倍速快进,松手恢复;触发后不再走单击
                 val exo = player ?: return
                 longPressing = true
-                val fast = maxOf(3f, speed)
+                val lp = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("longpress_speed", 3f)
+                val fast = maxOf(lp, speed)
                 exo.setPlaybackSpeed(fast)
                 hint.text = "${speedLabel(fast)} 快进中"
                 hint.visibility = View.VISIBLE
@@ -570,6 +573,8 @@ class PlayerActivity : Activity() {
                     }
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (manualOrientation) return
+                        if (!getSharedPreferences("zaier", MODE_PRIVATE)
+                                .getBoolean("auto_orientation", true)) return
                         var w = videoSize.width; var h = videoSize.height
                         if (videoSize.unappliedRotationDegrees == 90 ||
                             videoSize.unappliedRotationDegrees == 270) { val t = w; w = h; h = t }
