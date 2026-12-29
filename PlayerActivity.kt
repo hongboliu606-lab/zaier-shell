@@ -68,6 +68,7 @@ class PlayerActivity : Activity() {
     private var epIndex = -1
     private var curUrl = ""
     private var curHeader = "{}"
+    private var curFormat = ""
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable {
@@ -80,6 +81,7 @@ class PlayerActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         curUrl = intent.getStringExtra("url") ?: ""
         curHeader = intent.getStringExtra("header") ?: "{}"
+        curFormat = intent.getStringExtra("format") ?: ""
         vodName = intent.getStringExtra("title") ?: "播放"
         title = vodName
         speed = intent.getFloatExtra("speed", 1f)
@@ -444,6 +446,7 @@ class PlayerActivity : Activity() {
             epIndex = idx
             curUrl = url
             curHeader = result.optJSONObject("header")?.toString() ?: "{}"
+            curFormat = result.optString("format")
             updateTitle(); refreshEpBtns()
             startPlay(curUrl, curHeader, pos)
         }
@@ -489,7 +492,7 @@ class PlayerActivity : Activity() {
                     }
                 })
                 exo.setPlaybackSpeed(speed)
-                exo.setMediaItem(MediaItem.fromUri(url))
+                exo.setMediaItem(Ui.mediaItem(url, curFormat))
                 if (pos > 0) exo.seekTo(pos)
                 exo.prepare()
                 exo.play()
