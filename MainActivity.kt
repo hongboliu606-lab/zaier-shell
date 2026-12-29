@@ -65,6 +65,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
+        SpiderManager.initCtx(this)
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
