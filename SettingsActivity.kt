@@ -179,10 +179,37 @@ class SettingsActivity : Activity() {
         return valTv
     }
 
-    private fun dohName(): String = when (prefs().getString("doh", "off")) {
-        "tencent" -> "腾讯DNS"
-        "ali" -> "阿里DNS"
-        else -> "关闭"
+    private val dohOptions = listOf(
+        "off" to "关闭",
+        "ali" to "悠哉阿里DNS",
+        "tencent" to "悠哉v4v6腾讯DNS",
+        "tencent_link" to "悠哉链接腾讯DNS",
+        "dns114" to "悠哉v4一一四DNS",
+        "lndl" to "LNDL移动v4v6DNS",
+        "dns360" to "悠哉360DNS",
+        "google" to "悠哉谷歌DNS")
+
+    private fun dohName(): String =
+        dohOptions.firstOrNull { it.first == prefs().getString("doh", "off") }
+            ?.second ?: "关闭"
+
+    /** DoH 单选弹窗(参考图样式:圆角白卡+单选圈+取消)。 */
+    private fun showDohDialog() {
+        val cur = prefs().getString("doh", "off") ?: "off"
+        val names = dohOptions.map { it.second }.toTypedArray()
+        val sel = dohOptions.indexOfFirst { it.first == cur }.coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("DoH")
+            .setSingleChoiceItems(names, sel) { dlg, which ->
+                val (key, name) = dohOptions[which]
+                prefs().edit().putString("doh", key).apply()
+                SpiderManager.clearDohCache()
+                Toast.makeText(this, "DoH 已设为:$name", Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+                if (!inPanel) showMain()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun versionName(): String = try {
@@ -218,7 +245,7 @@ class SettingsActivity : Activity() {
         menuRow("个性设置", "${Ui.theme.emoji} ${Ui.theme.name}") {
             showPanel("个性设置") { panelTheme(it) } }
         menuRow("备份恢复", "") { showPanel("备份恢复") { panelBackup(it) } }
-        menuRow("DoH", dohName()) { showPanel("DoH") { panelDoh(it) } }
+        menuRow("DoH", dohName()) { showDohDialog() }
         cacheRowVal = menuRow("缓存", "计算中…") {
             showPanel("缓存") { panelCache(it) } }
         refreshCacheRow()
@@ -633,25 +660,7 @@ class SettingsActivity : Activity() {
         }
     }
 
-    // ---------- DoH ----------
-    private fun panelDoh(body: LinearLayout) {
-        val c = card()
-        c.addView(hintLabel("DNS over HTTPS:接口/源地址解析走加密 DNS," +
-            "防运营商劫持污染。应用在配置与源文件下载请求(http 直连解析 IP," +
-            "https 因证书校验仍走系统解析)。"))
-        val cur = when (prefs().getString("doh", "off")) {
-            "tencent" -> "腾讯DNS"; "ali" -> "阿里DNS"; else -> "关闭"
-        }
-        c.addView(choiceRow(listOf("关闭", "腾讯DNS", "阿里DNS"), cur) { v ->
-            val key = when (v) {
-                "腾讯DNS" -> "tencent"; "阿里DNS" -> "ali"; else -> "off"
-            }
-            prefs().edit().putString("doh", key).apply()
-            SpiderManager.clearDohCache()
-            Toast.makeText(this, "DoH 已设为:$v", Toast.LENGTH_SHORT).show()
-        })
-        body.addView(c)
-    }
+    // ---------- DoH:见 showDohDialog 单选弹窗 ----------
 
     // ---------- 缓存 ----------
     private fun panelCache(body: LinearLayout) {
