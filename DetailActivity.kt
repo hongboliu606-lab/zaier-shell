@@ -124,7 +124,7 @@ class DetailActivity : Activity() {
                 else -> false
             }
         }
-        playerBox.addView(PlayerBar(this, { player }, speed) { speed = it },
+        playerBox.addView(PlayerBar(this, { player?.let { ExoCtl(it) } }, speed) { speed = it },
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         root.addView(playerBox)
 
