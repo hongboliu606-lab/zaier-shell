@@ -41,6 +41,11 @@ class DetailActivity : Activity() {
     private var curLine = 0
     private var curEp = -1
     private var curUrl = ""
+    private var prefetchKey = ""
+    private var prefetchUrl = ""
+    private var prefetchHeader = "{}"
+    private var prefetchFormat = ""
+    private var prefetchAt = 0L
     private var curHeader = "{}"
     private var curFormat = ""
     private var wasPlaying = false
@@ -311,6 +316,20 @@ class DetailActivity : Activity() {
         if (line != curLine || epIdx != curEp) saveProgress()
         curLine = line; curEp = epIdx
         showLine(line)
+        // 预解析命中直接播
+        if (prefetchKey == "$line|$epIdx" && prefetchUrl.isNotEmpty() &&
+            System.currentTimeMillis() - prefetchAt < 10 * 60 * 1000) {
+            curUrl = prefetchUrl; curHeader = prefetchHeader
+            curFormat = prefetchFormat; prefetchKey = ""; prefetchUrl = ""
+            status.text = "正在播放 ${ep.first}"
+            val resumePos = if (pendingPos > 0) pendingPos
+                else Store.loadProgress(this, curProgressId())
+            pendingPos = 0L
+            startInline(curUrl, curHeader, resumePos)
+            if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
+            prefetchNext(line, epIdx)
+            return
+        }
         status.text = "正在解析 ${ep.first} …"
         val flag = flags.getOrNull(line) ?: ""
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
@@ -342,6 +361,24 @@ class DetailActivity : Activity() {
             pendingPos = 0L
             startInline(url, curHeader, resumePos)
             if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
+            prefetchNext(line, epIdx)
+        }
+    }
+
+    /** 后台预解析下一集,自动下一集/手动切集秒播。 */
+    private fun prefetchNext(line: Int, epIdx: Int) {
+        val next = episodes.getOrNull(line)?.getOrNull(epIdx + 1) ?: return
+        val flag = flags.getOrNull(line) ?: ""
+        val args = JSONArray().put(flag).put(next.second).put(JSONArray())
+        SpiderManager.call(key, "playerContent", args) { result, _ ->
+            val url = result?.optString("url") ?: ""
+            if (url.isNotEmpty() && result?.optInt("parse", 0) != 1 &&
+                curLine == line && curEp == epIdx) {
+                prefetchKey = "$line|${epIdx + 1}"; prefetchUrl = url
+                prefetchHeader = result.optJSONObject("header")?.toString() ?: "{}"
+                prefetchFormat = result.optString("format")
+                prefetchAt = System.currentTimeMillis()
+            }
         }
     }
 
@@ -355,11 +392,12 @@ class DetailActivity : Activity() {
         ShellProxy.apply(this) // 小屏 EXO 同样走壳子代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
+            .setConnectTimeoutMs(8000).setReadTimeoutMs(30000)
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
         // 每集重建播放器以带上新 header 并挂监听(播完自动下一集靠它)
         player?.release()
         player = ExoPlayer.Builder(this)
+            .setLoadControl(Ui.loadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
             .also { exo ->
                 playerView.player = exo
