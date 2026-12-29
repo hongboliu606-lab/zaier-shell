@@ -14,6 +14,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.database.StandaloneDatabaseProvider
+import java.io.File
 
 /** 全局配色与圆角控件:主题可切换(设置页「主题」栏),背景代码渐变,无外部图片。 */
 object Ui {
@@ -193,6 +200,28 @@ object Ui {
         .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(30000, true)
         .build()
+
+    // 详情小屏 <-> 全屏共用同一个 EXO 实例交接:缓冲不断,切换秒出画面
+    var handedPlayer: ExoPlayer? = null
+    var handedUrl: String = ""
+    var handedHeader: String = ""
+
+    private var exoCache: SimpleCache? = null
+
+    /** 共享磁盘缓存(300MB):小屏已缓冲的分片,全屏/重播直接命中,不再重新下载。 */
+    @Synchronized
+    fun cachedFactory(ctx: Context, upstream: DataSource.Factory): DataSource.Factory {
+        val cache = exoCache ?: try {
+            SimpleCache(File(ctx.cacheDir, "exo_cache"),
+                LeastRecentlyUsedCacheEvictor(300L * 1024 * 1024),
+                StandaloneDatabaseProvider(ctx)).also { exoCache = it }
+        } catch (e: Exception) { null }
+        if (cache == null) return upstream
+        return CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
 
     fun mediaItem(url: String, format: String = ""): MediaItem {
         val f = format.lowercase()
