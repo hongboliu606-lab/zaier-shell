@@ -40,12 +40,15 @@ class SiteActivity : Activity() {
         val searchEdit = EditText(this).apply {
             hint = "搜索"; setSingleLine(true)
             setTextColor(Color.WHITE); setHintTextColor(0xFF9FC4B8.toInt())
-            background = Ui.round(Ui.CARD, 10, this@SiteActivity)
-            setPadding(Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 10),
-                Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 10))
+            background = Ui.round(Ui.CARD, 16, this@SiteActivity)
+            textSize = 14f; minHeight = 0; minimumHeight = 0
+            setPadding(Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 5),
+                Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 5))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val searchBtn = Ui.chip(this, "搜", true).apply {
+            textSize = 14f
+            setPadding(Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 5), Ui.dp(this@SiteActivity, 14), Ui.dp(this@SiteActivity, 5))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(Ui.dp(this@SiteActivity, 10), 0, 0, 0) }
         }
