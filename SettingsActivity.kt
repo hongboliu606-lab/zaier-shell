@@ -300,6 +300,27 @@ class SettingsActivity : Activity() {
             }
         })
         card2.addView(autoRow)
+        fun switchRow(label: String, prefKey: String): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(16), 0, 0)
+            }
+            row.addView(TextView(this).apply {
+                text = label; textSize = 15f
+                setTextColor(Color.parseColor("#222222"))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            row.addView(Switch(this).apply {
+                isChecked = prefs().getBoolean(prefKey, true)
+                setOnCheckedChangeListener { _, on ->
+                    prefs().edit().putBoolean(prefKey, on).apply()
+                }
+            })
+            return row
+        }
+        card2.addView(switchRow("播完自动播放下一集", "auto_next"))
+        card2.addView(switchRow("记忆播放进度(下次续播)", "resume_play"))
         val histRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
