@@ -88,7 +88,6 @@ class SettingsActivity : Activity() {
         // ---- 接口 ----
         body.addView(section("接口"))
         val card1 = card()
-        card1.addView(hintLabel("配置源地址 (tvbox.json),手动输入,壳子不内置接口"))
         urlEdit = EditText(this).apply {
             setText(prefs().getString("config_url", "") ?: "")
             hint = "https://…/tvbox.json"; textSize = 12.5f
@@ -153,7 +152,6 @@ class SettingsActivity : Activity() {
         // ---- 直播 ----
         body.addView(section("直播"))
         val cardLive = card()
-        cardLive.addView(hintLabel("直播订阅地址 (m3u/txt),留空则用接口 lives 字段"))
         val liveEdit = EditText(this).apply {
             setText(prefs().getString("live_url", "") ?: "")
             hint = "https://…/live.m3u"; textSize = 14f
