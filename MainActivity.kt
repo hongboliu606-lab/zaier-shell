@@ -45,15 +45,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.loadTheme(this)
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
 
         val root = LinearLayout(this).apply { rootLayout = this
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#A8D8D0"), Color.parseColor("#3FA97C"),
-                    Color.parseColor("#2E8B74")))
+            background = Ui.bgGradient()
         }
         // 顶部栏:圆形图标 + 源名 | 搜索 收藏 源列表 最近
         val topBar = LinearLayout(this).apply {
@@ -152,7 +151,7 @@ class MainActivity : Activity() {
         fun navBtn(sym: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
                 text = sym; textSize = 24f; gravity = Gravity.CENTER
-                setTextColor(if (selected) Color.parseColor("#1B4D3E") else Color.WHITE)
+                setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
                 if (selected) background = Ui.round(Color.WHITE, 22, this@MainActivity)
                 setPadding(dp(26), dp(5), dp(26), dp(5))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -187,6 +186,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val themeKey = prefs().getString("theme", "teal")
+        if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
         val saved = prefs().getString("config_url", "") ?: ""
         if (saved != configUrl) {
             configUrl = saved
@@ -216,7 +217,7 @@ class MainActivity : Activity() {
         }
         box.addView(TextView(this).apply {
             text = "填接口地址"; textSize = 20f
-            setTextColor(Color.parseColor("#1B4D3E"))
+            setTextColor(Ui.BG_DARK)
             setTypeface(typeface, Typeface.BOLD)
         })
         box.addView(TextView(this).apply {
@@ -551,7 +552,7 @@ class MainActivity : Activity() {
                             b.setTextColor(Color.WHITE)
                         }
                         background = Ui.round(Color.WHITE, 20, this@MainActivity)
-                        setTextColor(Color.parseColor("#1B4D3E"))
+                        setTextColor(Ui.BG_DARK)
                         loadCategory(tid, 1, false)
                     }
                 }
