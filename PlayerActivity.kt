@@ -100,7 +100,7 @@ class PlayerActivity : Activity() {
     private var centerHideRunnable: Runnable? = null
 
     /** 中央提示互斥:文字提示(音量/亮度/快进)与双击播放图标同时只出一个,旧延时任务先取消防残影。 */
-    private fun showHint(text: String) {
+    private fun showHint(text: String, top: Boolean = false) {
         centerHideRunnable?.let { handler.removeCallbacks(it) }
         if (::centerIcon.isInitialized) {
             centerIcon.animate().cancel(); centerIcon.alpha = 1f
@@ -109,6 +109,11 @@ class PlayerActivity : Activity() {
         doubleTapHintUntil = 0L
         hintHideRunnable?.let { handler.removeCallbacks(it) }
         hint.textSize = 20f; hint.text = text
+        // 长按倍速提示固定顶部居中(横竖屏一致),其余提示居中
+        hint.layoutParams = FrameLayout.LayoutParams(-2, -2,
+            if (top) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER).apply {
+            if (top) topMargin = Ui.dp(this@PlayerActivity, 56)
+        }
         hint.animate().cancel(); hint.alpha = 1f
         hint.visibility = View.VISIBLE
     }
@@ -516,7 +521,7 @@ class PlayerActivity : Activity() {
                 val lp = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("longpress_speed", 3f)
                 val fast = maxOf(lp, speed)
                 exo.setPlaybackSpeed(fast)
-                showHint("${speedLabel(fast)} 快进中")
+                showHint("${speedLabel(fast)} 快进中", top = true)
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
