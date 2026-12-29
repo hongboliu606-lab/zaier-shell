@@ -326,6 +326,48 @@ class SettingsActivity : Activity() {
         body.addView(cardP)
         loadPluginStats(pySub, jsSub, jarSub)
 
+        // ---- 存储 / 缓存 ----
+        body.addView(section("存储"))
+        val cardC = card()
+        val cacheTv = TextView(this).apply {
+            text = "缓存占用计算中…"; textSize = 14f
+            setTextColor(Color.parseColor("#333333"))
+            setLineSpacing(dp(4).toFloat(), 1f)
+        }
+        cardC.addView(cacheTv)
+        cardC.addView(hintLabel("清除不影响收藏、观看历史、接口配置和主题设置").apply {
+            setPadding(0, dp(8), 0, 0)
+        })
+        val cacheBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        cacheBtnRow.addView(Ui.chip(this, "🧹 清除缓存", true).apply {
+            setOnClickListener {
+                android.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle("清除缓存")
+                    .setMessage("清掉海报图片、py/js 源、jar 和更新包缓存?\n" +
+                        "收藏、历史、接口配置、主题不会删,下次进源重新下载。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清除") { _, _ ->
+                        thread {
+                            val freed = clearAllCache()
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed) return@runOnUiThread
+                                Toast.makeText(this@SettingsActivity,
+                                    "已清除缓存 ${fmtSize(freed)}", Toast.LENGTH_SHORT).show()
+                                refreshCacheInfo(cacheTv)
+                                loadPluginStats(pySub, jsSub, jarSub)
+                            }
+                        }
+                    }
+                    .show()
+            }
+        })
+        cardC.addView(cacheBtnRow)
+        body.addView(cardC)
+        refreshCacheInfo(cacheTv)
+
         // ---- 关于 ----
         body.addView(section("关于"))
         val card3 = card()
@@ -369,6 +411,56 @@ class SettingsActivity : Activity() {
 
         Ui.applyBarInsets(root)
         setContentView(root)
+    }
+
+    private fun dirSize(f: File?): Long {
+        if (f == null || !f.exists()) return 0
+        if (f.isFile) return f.length()
+        return f.listFiles()?.sumOf { dirSize(it) } ?: 0
+    }
+
+    private fun fmtSize(bytes: Long): String = when {
+        bytes >= 1024L * 1024 -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
+        bytes >= 1024 -> String.format("%.0f KB", bytes / 1024.0)
+        else -> "$bytes B"
+    }
+
+    /** 各类缓存占用:海报(内存+系统缓存)/源/jar/更新包。 */
+    private fun cacheBreakdown(): List<Pair<String, Long>> {
+        val update = dirSize(File(cacheDir, "update"))
+        val sysCache = (dirSize(cacheDir) - update).coerceAtLeast(0) +
+            dirSize(externalCacheDir)
+        return listOf(
+            "🖼 海报图片缓存" to (ImageLoader.memoryCacheBytes() + sysCache),
+            "🐍🟨 py/js 源缓存" to dirSize(File(filesDir, "spiders")),
+            "☕ jar 缓存" to (dirSize(File(filesDir, "jars")) +
+                dirSize(File(codeCacheDir, "jar_opt"))),
+            "⬆️ 更新包缓存" to update
+        )
+    }
+
+    private fun refreshCacheInfo(tv: TextView) {
+        thread {
+            val parts = cacheBreakdown()
+            val total = parts.sumOf { it.second }
+            val text = parts.joinToString("\n") { "${it.first}:${fmtSize(it.second)}" } +
+                "\n合计:${fmtSize(total)}"
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) tv.text = text
+            }
+        }
+    }
+
+    /** 一键清缓存,返回释放字节数。不碰收藏/历史/配置/主题/壁纸。 */
+    private fun clearAllCache(): Long {
+        val before = cacheBreakdown().sumOf { it.second }
+        ImageLoader.clearMemoryCache()
+        listOf(cacheDir, externalCacheDir,
+            File(filesDir, "spiders"), File(filesDir, "jars"),
+            File(codeCacheDir, "jar_opt")).forEach { d ->
+            d?.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        return (before - cacheBreakdown().sumOf { it.second }).coerceAtLeast(0)
     }
 
     /** 插件行:标题+状态副标题,点开展开/收起说明。返回副标题 TextView 供异步更新。 */
