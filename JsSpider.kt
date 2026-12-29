@@ -166,6 +166,16 @@ object JsSpider {
                     if (!file.exists()) throw e
                 }
                 code = file.readText(Charsets.UTF_8)
+                // hawk/Hamo 的 .hjs 是 AES-256-GCM 加密信封 {ver,alg,iv,cipher},
+                // 解密密钥在 Hamo/映匣 App 内、订阅里不下发,壳子暂时解不开。
+                val trimmed = code.trim()
+                if (trimmed.startsWith("{")) {
+                    val env = try { JSONObject(trimmed) } catch (e: Exception) { null }
+                    if (env != null && env.has("cipher") && env.has("iv")) {
+                        throw Exception("hawk 加密源(.hjs " + env.optString("alg", "AES") +
+                            ")密钥在原 App 内,壳子暂无法解密;配置和站列表已能加载")
+                    }
+                }
             } catch (e: Exception) {
                 err = e.message ?: e.toString()
             }
