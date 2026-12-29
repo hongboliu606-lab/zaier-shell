@@ -128,7 +128,7 @@ class SiteActivity : Activity() {
         status.text = "正在加载分类…"
         SpiderManager.call(key, "homeContent", JSONArray().put(false)) { result, err ->
             if (err != null || result == null) {
-                status.text = "分类加载失败: $err"
+                status.text = "分类加载失败: " + SpiderManager.resultError(result, err, "分类返回为空")
                 loadHomeVideo()
                 return@call
             }
@@ -182,7 +182,7 @@ class SiteActivity : Activity() {
         SpiderManager.call(key, "categoryContent", args) { result, err ->
             val list = result?.optJSONArray("list")
             if (list == null) {
-                status.text = "列表加载失败: $err"
+                status.text = "列表加载失败: " + SpiderManager.resultError(result, err, "列表返回为空")
                 return@call
             }
             showList(list, append)
@@ -198,7 +198,7 @@ class SiteActivity : Activity() {
         SpiderManager.call(key, "searchContent", args) { result, err ->
             val list = result?.optJSONArray("list")
             if (list == null) {
-                status.text = "搜索失败: $err"
+                status.text = "搜索失败: " + SpiderManager.resultError(result, err, "搜索返回为空")
                 return@call
             }
             showList(list, false)
