@@ -76,3 +76,37 @@ open class Spider {
         }
     }
 }
+
+/**
+ * CatVod 壳子兼容日志桩:jar 源(尤其加密载荷解密出的真实代码)大量调
+ * SpiderDebug.log(String)/log(Throwable)/log(Exception),壳子不提供就
+ * NoClassDefFoundError(如 playerContent @ProxyOrigin.getan)。
+ * 三种签名都给,dex 按精确签名解析,少一个就 NoSuchMethodError。
+ */
+class SpiderDebug {
+    companion object {
+        @JvmStatic
+        fun log(msg: String?) {
+            try { android.util.Log.d("SpiderDebug", msg ?: "null") } catch (e: Throwable) { }
+        }
+
+        @JvmStatic
+        fun log(e: Throwable?) {
+            try { android.util.Log.d("SpiderDebug", "error", e) } catch (t: Throwable) { }
+        }
+
+        @JvmStatic
+        fun log(e: Exception?) {
+            try { android.util.Log.d("SpiderDebug", "error", e) } catch (t: Throwable) { }
+        }
+
+        @JvmStatic
+        fun log(obj: Any?) {
+            try { android.util.Log.d("SpiderDebug", obj?.toString() ?: "null") }
+            catch (e: Throwable) { }
+        }
+    }
+}
+
+/** CatVod 空源桩:部分 jar/壳子约定用 SpiderNull 占位。 */
+class SpiderNull : Spider()
