@@ -98,6 +98,18 @@ class PlayerActivity : Activity() {
     private var doubleTapHintUntil = 0L // 双击提示显示到此时刻,抬手时别立刻藏掉
     private var hintHideRunnable: Runnable? = null
     private var centerHideRunnable: Runnable? = null
+    private var centerHintActive = false // 中央提示显示中:中央三按钮让位,防重叠残影
+
+    /** 中央提示与中央三按钮互斥:提示时三按钮不可见,结束按控制层状态恢复。 */
+    private fun setCenterRowForHint(hintShowing: Boolean) {
+        centerHintActive = hintShowing
+        if (!::centerRow.isInitialized) return
+        centerRow.visibility = when {
+            hintShowing -> View.INVISIBLE
+            controlsShown -> View.VISIBLE
+            else -> View.GONE
+        }
+    }
 
     /** 中央提示互斥:文字提示(音量/亮度/快进)与双击播放图标同时只出一个,旧延时任务先取消防残影。 */
     private fun showHint(text: String, top: Boolean = false) {
@@ -116,14 +128,19 @@ class PlayerActivity : Activity() {
         }
         hint.animate().cancel(); hint.alpha = 1f
         hint.visibility = View.VISIBLE
+        setCenterRowForHint(!top) // 居中文字提示时中央三按钮让位;顶部提示不重叠
     }
     private fun hideHint(delayMs: Long = 0L) {
         hintHideRunnable?.let { handler.removeCallbacks(it) }
         if (!::hint.isInitialized) return
-        if (delayMs <= 0L) { hint.animate().cancel(); hint.alpha = 1f; hint.visibility = View.GONE; return }
+        if (delayMs <= 0L) {
+            hint.animate().cancel(); hint.alpha = 1f; hint.visibility = View.GONE
+            setCenterRowForHint(false); return
+        }
         val r = Runnable {
             hint.animate().alpha(0f).setDuration(150).withEndAction {
                 hint.visibility = View.GONE; hint.alpha = 1f
+                setCenterRowForHint(false)
             }.start()
         }
         hintHideRunnable = r; handler.postDelayed(r, delayMs)
@@ -134,10 +151,12 @@ class PlayerActivity : Activity() {
         centerIcon.animate().cancel(); centerIcon.alpha = 1f
         centerIcon.setImageDrawable(PlayIcons.drawable(this, kind, 76, true))
         centerIcon.visibility = View.VISIBLE
+        setCenterRowForHint(true) // 双击提示时隐藏中央三按钮,不重叠
         doubleTapHintUntil = System.currentTimeMillis() + 700
         val r = Runnable {
             centerIcon.animate().alpha(0f).setDuration(150).withEndAction {
                 centerIcon.visibility = View.GONE; centerIcon.alpha = 1f
+                setCenterRowForHint(false)
             }.start()
         }
         centerHideRunnable = r; handler.postDelayed(r, 700)
@@ -654,7 +673,13 @@ class PlayerActivity : Activity() {
     private fun setControls(show: Boolean) {
         controlsShown = show
         val v = if (show) View.VISIBLE else View.GONE
-        topBar.visibility = v; centerRow.visibility = v; bottomBox.visibility = v
+        topBar.visibility = v; bottomBox.visibility = v
+        // 中央提示显示中时三按钮保持让位,提示结束自动恢复
+        centerRow.visibility = when {
+            !show -> View.GONE
+            centerHintActive -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
         if (!show) { panel.visibility = View.GONE; panelKind = "" }
         if (show) refreshPlayBtn()
         setSystemBars(show) // 系统栏与壳子控制层一起显隐(沉浸式)
