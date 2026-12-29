@@ -334,7 +334,7 @@ class OkHttp {
         @JvmStatic
         fun stringNoRedirect(url: String, header: Map<String, String>?,
                              respHeader: MutableMap<String, List<String>>?) {
-            OkRequest(GET, url, null as Map<String, String>?, header, respHeader).execute(noRedirectClient)
+            OkRequest(GET, url, null as Map<String, String>?, header, respHeader).execute(noRedirect(false))
         }
 
         @JvmStatic
@@ -383,7 +383,7 @@ class OkHttp {
                 if (!k.isNullOrBlank() && !v.isNullOrBlank())
                     try { b.header(k.trim(), v.trim()) } catch (e: Throwable) { }
             }
-            return noRedirectClient.newCall(b.build()).execute().use {
+            return noRedirect(false).newCall(b.build()).execute().use {
                 getLocation(it.headers().toMultimap())
             }
         }
