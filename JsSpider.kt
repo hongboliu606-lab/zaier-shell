@@ -100,7 +100,7 @@ object JsSpider {
         }
     }
 
-    private val bridge = Bridge()
+    val bridge = Bridge()
 
     private fun bootstrap(key: String): String = """
         window.__siteKey = ${JSONObject.quote(key)};
@@ -153,6 +153,23 @@ object JsSpider {
     @SuppressLint("SetJavaScriptEnabled")
     fun load(ctx: Context, key: String, apiUrl: String, extend: String, cb: (String?) -> Unit) {
         appCtx = ctx.applicationContext
+        // JS 引擎可选:设置 js_engine=quickjs 时先试 QuickJS,失败自动回退 WebView
+        val engine = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("js_engine", "webview") ?: "webview"
+        if (engine == "quickjs") {
+            QuickJsSpider.load(ctx, key, apiUrl, extend) { err ->
+                if (err == null) cb(null)
+                else {
+                    Log.i("JsSpider", "QuickJS 加载失败回退 WebView: $err")
+                    loadWebView(ctx, key, apiUrl, extend, cb)
+                }
+            }
+            return
+        }
+        loadWebView(ctx, key, apiUrl, extend, cb)
+    }
+
+    private fun loadWebView(ctx: Context, key: String, apiUrl: String, extend: String, cb: (String?) -> Unit) {
         Thread {
             var err: String? = null
             var code: String? = null
@@ -225,6 +242,7 @@ object JsSpider {
     )
 
     fun call(key: String, method: String, args: JSONArray, cb: (JSONObject?, String?) -> Unit) {
+        if (QuickJsSpider.has(key)) { QuickJsSpider.call(key, method, args, cb); return }
         val jsMethod = methodMap[method] ?: method
         // detail: py 传 [ids数组],JS 传单个 id
         val jsArgs = if (method == "detailContent") {
@@ -237,7 +255,7 @@ object JsSpider {
         }
     }
 
-    private fun normalizePlay(r: JSONObject) {
+    fun normalizePlay(r: JSONObject) {
         // header 可能是字符串或对象,统一成对象;url 可能是数组
         val h = r.opt("header")
         if (h is String && h.isNotBlank()) {
@@ -291,6 +309,7 @@ object JsSpider {
 
     /** 本地代理:同步等待 JS proxy(params),返回 (status, ctype, body)。 */
     fun proxyCall(key: String, params: JSONObject): Triple<Int, String, ByteArray> {
+        if (QuickJsSpider.has(key)) return QuickJsSpider.proxyCall(key, params)
         val latch = CountDownLatch(1)
         var out = Triple(502, "text/plain", "js proxy error".toByteArray())
         callInternal(key, "proxy", JSONArray().put(params).toString()) { result, err ->
