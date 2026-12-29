@@ -203,8 +203,9 @@ class SiteActivity : Activity() {
                         Ui.dp(this@SiteActivity, 6), Ui.dp(this@SiteActivity, 8))
                 }
                 iv = ImageView(this@SiteActivity).apply {
+                    val colW = resources.displayMetrics.widthPixels / 3
                     layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, 320)
+                        ViewGroup.LayoutParams.MATCH_PARENT, colW * 3 / 2)
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     background = Ui.round(Ui.BG_DARK, 10, this@SiteActivity)
                     clipToOutline = true
