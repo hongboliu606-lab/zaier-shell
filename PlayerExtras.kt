@@ -152,11 +152,25 @@ object Downloader {
             last == "local" -> "(上次选择)"
             else -> ""
         }
-        val items = arrayOf(idmLabel, localLabel)
-        AlertDialog.Builder(act)
-            .setTitle("下载方式")
-            .setMessage(title)
-            .setSingleChoiceItems(items, if (last == "1dm") 0 else 1) { dlg, which ->
+        // 注意:setMessage 与 setSingleChoiceItems 同时用时安卓只显示消息、藏掉选项,
+        // 故自绘弹窗:标题+片名+两行白字选项(●=上次选择),点哪行用哪种。
+        val d = { v: Int -> Ui.dp(act, v) }
+        val box = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xF21A1A1A.toInt())
+            setPadding(d(6), d(12), d(6), d(8))
+        }
+        box.addView(TextView(act).apply {
+            text = "下载方式"; textSize = 19f; setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(d(14), d(2), d(14), d(4))
+        })
+        if (title.isNotEmpty()) box.addView(TextView(act).apply {
+            text = title; textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            setPadding(d(14), d(0), d(14), d(8))
+        })
+        lateinit var dlg: AlertDialog
+        fun choose(which: Int) {
                 dlg.dismiss()
                 if (which == 0) {
                     when {
@@ -184,9 +198,23 @@ object Downloader {
                         startLocal(act, url, headerJson, title, format)
                     }
                 }
-            }
+        }
+        fun optionRow(label: String, selected: Boolean, which: Int) {
+            box.addView(TextView(act).apply {
+                text = (if (selected) "● " else "○ ") + label
+                textSize = 17f; setTextColor(Color.WHITE)
+                setPadding(d(14), d(13), d(14), d(13))
+                isClickable = true
+                setOnClickListener { choose(which) }
+            })
+        }
+        optionRow(idmLabel, last == "1dm", 0)
+        optionRow(localLabel, last != "1dm", 1)
+        dlg = AlertDialog.Builder(act)
+            .setView(box)
             .setNegativeButton("取消", null)
-            .show()
+            .create()
+        dlg.show()
     }
 
     /** 本地下载(壳子内置):带 header、走壳子代理、m3u8 分片合并。 */
