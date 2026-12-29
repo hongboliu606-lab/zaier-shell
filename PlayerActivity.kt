@@ -202,15 +202,20 @@ class PlayerActivity : Activity() {
         setContentView(root)
 
         // 点屏幕呼出/隐藏控制层;左右滑动快进/快退
+        // 注意:onDown 和 OnTouchListener 必须返回 true 消费事件,
+        // 否则 ACTION_DOWN 不被消费后,后续 MOVE/UP 不再发给本 View,
+        // 单击(onSingleTapUp)永远触发不了,控制层点不出来。
         val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
                 seekStartPos = player?.currentPosition ?: 0L
                 seekTarget = -1L
-                return false
+                return true
             }
             override fun onSingleTapUp(e: MotionEvent): Boolean {
+                // 点一下出现,再点一下消失
                 setControls(!controlsShown)
                 if (controlsShown) poke()
+                else handler.removeCallbacks(hideRunnable)
                 return true
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
@@ -230,19 +235,26 @@ class PlayerActivity : Activity() {
                 return true
             }
         })
-        playerView.setOnTouchListener { _, ev ->
+        val touchListener = View.OnTouchListener { _, ev ->
             gesture.onTouchEvent(ev)
             if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) {
                 if (seekTarget >= 0) {
                     player?.seekTo(seekTarget)
                     seekTarget = -1L
                     hint.postDelayed({ hint.visibility = View.GONE }, 600)
-                    return@setOnTouchListener true
+                } else {
+                    hint.visibility = View.GONE
                 }
-                hint.visibility = View.GONE
             }
-            false
+            true // 必须消费,否则抬起事件到不了,单击失效
         }
+        playerView.setOnTouchListener(touchListener)
+        // 9:16 等模式下播放区外的黑边也要能点出控制层
+        root.setOnTouchListener(touchListener)
+        // 控制层本身挡住触摸,点按钮/面板时不误触发显隐切换
+        topBar.isClickable = true
+        bottomBox.isClickable = true
+        panel.isClickable = true
 
         updateTitle()
         refreshEpBtns()
