@@ -181,7 +181,7 @@ class DetailActivity : Activity() {
             btn.setOnClickListener { showLine(idx) }
             lineRow.addView(btn)
         }
-        val eps = episodes.getOrElse(i) { emptyList() }
+        val eps = episodes.getOrNull(i) ?: emptyList()
         epRow.removeAllViews()
         eps.forEachIndexed { idx, ep ->
             val btn = Ui.chip(this, ep.first)
@@ -202,7 +202,7 @@ class DetailActivity : Activity() {
         curLine = line; curEp = epIdx
         showLine(line)
         status.text = "正在解析 ${ep.first} …"
-        val flag = flags.getOrElse(line) { "" }
+        val flag = flags.getOrNull(line) ?: ""
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, err ->
             if (isFinishing || isDestroyed) return@call
@@ -296,7 +296,7 @@ class DetailActivity : Activity() {
             putExtra("key", key)
             putExtra("apiUrl", intent.getStringExtra("apiUrl") ?: "")
             putExtra("ext", intent.getStringExtra("ext") ?: "")
-            putExtra("flag", flags.getOrElse(curLine) { "" })
+            putExtra("flag", flags.getOrNull(curLine) ?: "")
             putExtra("episodes", epsJson.toString())
             putExtra("epIndex", curEp)
         }, 1)
