@@ -109,6 +109,12 @@ class PlayerActivity : Activity() {
     private var episodes = listOf<Pair<String, String>>()
     private var epIndex = -1
     private var curUrl = ""
+    // 下一集预解析:播当前集时后台解析下一集,切集/自动下一集秒播
+    private var prefetchIdx = -1
+    private var prefetchUrl = ""
+    private var prefetchHeader = "{}"
+    private var prefetchFormat = ""
+    private var prefetchAt = 0L
     private var curHeader = "{}"
     private var curFormat = ""
     private var resolving = false
@@ -900,6 +906,18 @@ class PlayerActivity : Activity() {
             startPlay(curUrl, curHeader, pos)
             return
         }
+        // 预解析命中(10分钟内):直接播,不等源解析
+        if (idx == prefetchIdx && prefetchUrl.isNotEmpty() &&
+            System.currentTimeMillis() - prefetchAt < 10 * 60 * 1000) {
+            resolving = false
+            epIndex = idx; curUrl = prefetchUrl
+            curHeader = prefetchHeader; curFormat = prefetchFormat
+            prefetchIdx = -1; prefetchUrl = ""
+            updateTitle(); refreshEpBtns()
+            startPlay(curUrl, curHeader, pos)
+            prefetchNext(idx)
+            return
+        }
         hint.text = "正在解析 ${ep.first} …"
         hint.visibility = View.VISIBLE
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
@@ -938,6 +956,25 @@ class PlayerActivity : Activity() {
             curFormat = result.optString("format")
             updateTitle(); refreshEpBtns()
             startPlay(curUrl, curHeader, pos)
+            prefetchNext(idx)
+        }
+    }
+
+    /** 后台预解析下一集播放地址(不打扰当前播放)。 */
+    private fun prefetchNext(idx: Int) {
+        val next = episodes.getOrNull(idx + 1) ?: return
+        if (key.isEmpty()) return
+        val target = idx + 1
+        val args = JSONArray().put(flag).put(next.second).put(JSONArray())
+        SpiderManager.call(key, "playerContent", args) { result, _ ->
+            val url = result?.optString("url") ?: ""
+            if (url.isNotEmpty() && result?.optInt("parse", 0) != 1 &&
+                epIndex == idx) {
+                prefetchIdx = target; prefetchUrl = url
+                prefetchHeader = result.optJSONObject("header")?.toString() ?: "{}"
+                prefetchFormat = result.optString("format")
+                prefetchAt = System.currentTimeMillis()
+            }
         }
     }
 
@@ -956,10 +993,11 @@ class PlayerActivity : Activity() {
         ShellProxy.apply(this) // EXO 走 HttpURLConnection,全局 ProxySelector 即代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
+            .setConnectTimeoutMs(8000).setReadTimeoutMs(30000)
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
         player?.release()
         player = ExoPlayer.Builder(this)
+            .setLoadControl(Ui.loadControl())
             .setRenderersFactory(DefaultRenderersFactory(this)
                 .setMediaCodecSelector(codecSelector())
                 .setEnableDecoderFallback(true))
