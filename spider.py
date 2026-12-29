@@ -32,6 +32,15 @@ class Spider(object):
             url += "&siteKey=" + self._site_key
         return url
 
+    # 部分源用 self.proxyUrl(params) 方法(FongMi 基类同名):
+    # 把参数拼到本地代理地址后,壳子收到后回调源的 proxy(params)/localProxy(params)
+    def proxyUrl(self, params=None):
+        url = self.getProxyUrl()
+        if params:
+            import urllib.parse
+            url += "&" + urllib.parse.urlencode(params)
+        return url
+
     def fetch(self, url, headers=None, **kw):
         # 返回带 .text/.content/.status_code/.url 的对象,兼容 requests 风格调用
         try:
@@ -98,4 +107,8 @@ class Spider(object):
         return {"parse": 0, "url": id}
 
     def localProxy(self, param):
+        # 部分源只写 proxy(params) 不写 localProxy,转过去
+        fn = getattr(self, "proxy", None)
+        if callable(fn):
+            return fn(param)
         return [502, "text/plain", "no proxy"]
