@@ -25,7 +25,7 @@ class DetailActivity : Activity() {
     private lateinit var metaView: TextView
     private lateinit var introView: TextView
     private lateinit var lineRow: LinearLayout
-    private lateinit var epGrid: GridView
+    private lateinit var epRow: LinearLayout
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
     private var flags = listOf<String>()
@@ -35,6 +35,7 @@ class DetailActivity : Activity() {
     private var curUrl = ""
     private var curHeader = "{}"
     private var wasPlaying = false
+    private var loadingView: ProgressBar? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +48,10 @@ class DetailActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Ui.BG)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(android.graphics.Color.parseColor("#35A184"),
+                    android.graphics.Color.parseColor("#1E6B57")))
         }
         // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
         val playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -63,6 +67,9 @@ class DetailActivity : Activity() {
             setPadding(d(18), d(6), d(18), d(6)); minHeight = 0; minimumHeight = 0
             setOnClickListener { goFullscreen() }
         }
+        val loading = ProgressBar(this).apply { visibility = View.VISIBLE }
+        playerBox.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        loadingView = loading
         playerBox.addView(fullBtn, FrameLayout.LayoutParams(-2, -2,
             Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, d(14), d(12)) })
         root.addView(playerBox)
@@ -88,23 +95,24 @@ class DetailActivity : Activity() {
         val epLabel = Ui.label(this, "选集", 20f, true).apply {
             setPadding(pad, d(14), pad, d(8))
         }
-        epGrid = GridView(this).apply {
-            numColumns = 3
-            horizontalSpacing = d(10); verticalSpacing = d(10)
-            setPadding(pad, 0, pad, d(10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        val epScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(pad, 0, pad, d(6))
         }
+        epRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        epScroll.addView(epRow)
         introView = Ui.label(this, "", 15f).apply {
             setPadding(pad, d(4), pad, d(16)); maxLines = 4
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         root.addView(titleView); root.addView(metaView); root.addView(status)
         root.addView(lineLabel); root.addView(lineScroll)
-        root.addView(epLabel); root.addView(epGrid); root.addView(introView)
+        root.addView(epLabel); root.addView(epScroll)
+        root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
+        root.addView(introView)
         setContentView(root)
 
-        epGrid.setOnItemClickListener { _, _, pos, _ -> playEp(curLine, pos) }
+        
 
         val args = JSONArray().put(JSONArray().put(vodId))
         SpiderManager.call(key, "detailContent", args) { result, err ->
@@ -142,7 +150,11 @@ class DetailActivity : Activity() {
         curLine = i
         lineRow.removeAllViews()
         flags.forEachIndexed { idx, flag ->
-            val btn = Ui.chip(this, flag.ifEmpty { "线路${idx + 1}" }, idx == i)
+            val btn = Ui.chip(this, flag.ifEmpty { "线路${idx + 1}" })
+            if (idx == i) {
+                btn.background = Ui.round(android.graphics.Color.parseColor("#14473A"), 10, this)
+                btn.setTextColor(Ui.ACCENT)
+            }
             btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(0, 0, Ui.dp(this@DetailActivity, 10), 0)
             }
@@ -150,16 +162,18 @@ class DetailActivity : Activity() {
             lineRow.addView(btn)
         }
         val eps = episodes.getOrElse(i) { emptyList() }
-        epGrid.adapter = object : BaseAdapter() {
-            override fun getCount() = eps.size
-            override fun getItem(p: Int) = eps[p]
-            override fun getItemId(p: Int) = p.toLong()
-            override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
-                val b = Ui.chip(this@DetailActivity, eps[p].first,
-                    i == curLine && p == curEp)
-                b.isClickable = false; b.isFocusable = false
-                return b
+        epRow.removeAllViews()
+        eps.forEachIndexed { idx, ep ->
+            val btn = Ui.chip(this, ep.first)
+            if (i == curLine && idx == curEp) {
+                btn.background = Ui.round(android.graphics.Color.parseColor("#14473A"), 10, this)
+                btn.setTextColor(Ui.ACCENT)
             }
+            btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, Ui.dp(this@DetailActivity, 10), 0)
+            }
+            btn.setOnClickListener { playEp(i, idx) }
+            epRow.addView(btn)
         }
     }
 
@@ -206,7 +220,14 @@ class DetailActivity : Activity() {
                     playerView.player = exo
                     exo.addListener(object : Player.Listener {
                         override fun onPlayerError(error: PlaybackException) {
+                            loadingView?.visibility = View.GONE
                             status.text = "播放失败: ${error.message}"
+                        }
+                        override fun onPlaybackStateChanged(state: Int) {
+                            loadingView?.visibility =
+                                if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                            if (state == Player.STATE_BUFFERING)
+                                status.text = "缓冲中… ${exo.bufferedPercentage}%"
                         }
                     })
                 }
@@ -217,6 +238,7 @@ class DetailActivity : Activity() {
                 .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
                 .also { playerView.player = it }
         }
+        loadingView?.visibility = View.VISIBLE
         player?.apply {
             setMediaItem(MediaItem.fromUri(url)); prepare(); play()
         }
