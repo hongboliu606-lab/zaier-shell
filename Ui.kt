@@ -7,6 +7,9 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.os.Build
 
 /** 全局配色与圆角控件:深青绿底 + 浅蓝灰按钮,仿参考详情页。 */
 object Ui {
@@ -60,6 +63,36 @@ object Ui {
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
             })
         }
+    }
+
+    /** 让出状态栏和系统导航区:根布局上下加系统栏高度的 padding。 */
+    fun applyBarInsets(root: View) {
+        val origTop = root.paddingTop
+        val origBottom = root.paddingBottom
+        val origLeft = root.paddingLeft
+        val origRight = root.paddingRight
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val top: Int
+            val bottom: Int
+            val left: Int
+            val right: Int
+            if (Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                top = bars.top; bottom = bars.bottom; left = bars.left; right = bars.right
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+                @Suppress("DEPRECATION")
+                left = insets.systemWindowInsetLeft
+                @Suppress("DEPRECATION")
+                right = insets.systemWindowInsetRight
+            }
+            v.setPadding(origLeft + left, origTop + top, origRight + right, origBottom + bottom)
+            insets
+        }
+        root.requestApplyInsets()
     }
 
     fun label(ctx: Context, text: String, size: Float, bold: Boolean = false): TextView =
