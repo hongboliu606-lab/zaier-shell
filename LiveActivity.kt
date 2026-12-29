@@ -59,6 +59,8 @@ class LiveActivity : Activity() {
     private lateinit var playerViewRef: PlayerView
     private var formatRetried = false
     private var failStreak = 0
+    private var uaRetry = 0
+    private val triedUrls = mutableSetOf<String>()
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -525,10 +527,13 @@ class LiveActivity : Activity() {
         }
     }
 
-    private fun playChannel(idx: Int) {
+    private fun playChannel(idx: Int, keepTried: Boolean = false) {
         val ch = channels.getOrNull(idx) ?: return
         curIndex = idx
         formatRetried = false
+        uaRetry = 0
+        if (!keepTried) triedUrls.clear()
+        triedUrls.add(ch.url)
         nowTv.text = "▶ ${ch.name}(${ch.group})"
         status.text = "正在加载: ${ch.name}"
         status.visibility = View.VISIBLE
@@ -538,11 +543,13 @@ class LiveActivity : Activity() {
     }
 
     /** 按频道 ua/headers 重建播放器(lives 的 ua 必须传到播放器,不然源站拒)。 */
-    private fun startLive(ch: Channel, format: String) {
+    private fun startLive(ch: Channel, format: String, uaOverride: String = "") {
         val headers = HashMap<String, String>()
-        headers["User-Agent"] = ch.ua.ifEmpty {
-            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" }
+        headers["User-Agent"] = uaOverride.ifEmpty { ch.ua.ifEmpty {
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } }
+        headers["Accept"] = "*/*"
         headers.putAll(ch.headers)
+        if (uaOverride.isNotEmpty()) headers["User-Agent"] = uaOverride
         ShellProxy.apply(this) // 直播 EXO 同样走壳子代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -558,14 +565,48 @@ class LiveActivity : Activity() {
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         if (isFinishing || isDestroyed) return
-                        // 格式猜错先换一种再试(无扩展名可能是渐进流,反之亦然)
-                        if (!formatRetried) {
+                        // 取真实 HTTP 状态码(BAD_HTTP_STATUS 时看是 403/404/5xx)
+                        var httpCode = 0
+                        var cause: Throwable? = error.cause
+                        while (cause != null) {
+                            if (cause is androidx.media3.datasource
+                                    .HttpDataSource.InvalidResponseCodeException) {
+                                httpCode = cause.responseCode; break
+                            }
+                            cause = cause.cause
+                        }
+                        val codeText = if (httpCode > 0) " HTTP $httpCode" else ""
+                        // 1) 格式猜错先换一种再试
+                        if (!formatRetried && httpCode == 0) {
                             formatRetried = true
                             startLive(ch, if (format == "hls") "" else "hls")
                             return
                         }
+                        // 2) 换 UA 再试(有些 IPTV 服务按 UA 放行:bingcha/okhttp)
+                        val altUas = listOf("bingcha", "okhttp/4.12.0")
+                        if (uaRetry < altUas.size &&
+                            altUas[uaRetry] != ch.ua) {
+                            val ua = altUas[uaRetry++]
+                            status.text = "播放失败$codeText,换 UA 重试: ${ch.name}"
+                            status.visibility = View.VISIBLE
+                            startLive(ch, liveFormat(ch.url), ua)
+                            return
+                        }
+                        // 3) 同名频道换其它地址/源组(多线路)
+                        val altIdx = channels.indexOfFirst {
+                            it.name == ch.name && it.url !in triedUrls }
+                        if (altIdx >= 0) {
+                            status.text = "播放失败$codeText,换线路: ${ch.name}" +
+                                "(${channels[altIdx].group})"
+                            status.visibility = View.VISIBLE
+                            handler.postDelayed({
+                                if (!isFinishing && !isDestroyed)
+                                    playChannel(altIdx, keepTried = true)
+                            }, 800)
+                            return
+                        }
                         failStreak++
-                        status.text = "播放失败(${error.errorCodeName}): ${ch.name}" +
+                        status.text = "播放失败(${error.errorCodeName}$codeText): ${ch.name}" +
                             if (failStreak < 10) ",自动换下一台…" else ",点屏幕换个台试试"
                         status.visibility = View.VISIBLE
                         if (failStreak < 10 && channels.size > 1)
