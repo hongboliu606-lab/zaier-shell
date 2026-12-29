@@ -1,11 +1,15 @@
 package com.zaier.shell
 
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.util.Rational
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.provider.Settings
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -24,6 +28,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.MediaLibraryInfo
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -39,7 +45,8 @@ import kotlin.math.abs
 
 /**
  * 全屏播放页:点屏幕呼出/隐藏控制层(顶部标题+返回、中间上/下集+播放暂停、
- * 底部进度条+菜单行 选集/倍速/屏显/刷新),几秒无操作自动隐藏。
+ * 底部进度条+菜单行 选集/倍速/画幅/刷新),几秒无操作自动隐藏。
+ * 顶栏 ⋮ 开功能菜单(清晰度/弹幕/下载/画幅/投屏/小窗/设置,与首页共用 PlayerMenu)。
  * 保留左右滑动快进、横竖屏、进度拖动、快进快退10s(PlayerBar)。
  */
 class PlayerActivity : Activity() {
@@ -65,7 +72,12 @@ class PlayerActivity : Activity() {
     private lateinit var speedMenuBtn: TextView
     private lateinit var ratioMenuBtn: TextView
     private lateinit var panel: FrameLayout
-    private var panelKind = ""   // ep / exo / speed / ratio / ""
+    private var panelKind = ""   // ep / exo / speed / ratio / quality / ""
+    private var lines = listOf<Pair<String, List<Pair<String, String>>>>() // 全部线路(详情页传入)
+    private var curLine = 0
+    private var danmakuOn = false
+    private lateinit var danmakuLayer: FrameLayout
+    private var castingDevice: Dlna.Device? = null
     private var longPressing = false
     private var videoDecoder = ""
     private var audioDecoder = ""
@@ -173,6 +185,21 @@ class PlayerActivity : Activity() {
             }
         } catch (e: Exception) { }
         if (epIndex !in episodes.indices && episodes.isNotEmpty()) epIndex = 0
+        curLine = intent.getIntExtra("curLine", 0)
+        try {
+            val arr = JSONArray(intent.getStringExtra("lines") ?: "[]")
+            lines = (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val epsArr = o.optJSONArray("eps") ?: JSONArray()
+                o.optString("flag") to (0 until epsArr.length()).map { j ->
+                    val e = epsArr.getJSONArray(j); e.optString(0) to e.optString(1)
+                }
+            }
+        } catch (e: Exception) { }
+        if (lines.isEmpty() && episodes.isNotEmpty()) lines = listOf(flag to episodes)
+        if (curLine !in lines.indices) curLine = 0
+        danmakuOn = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getBoolean("danmaku_on", false)
         ratio = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("player_ratio", "裁剪") ?: "裁剪"
         kernel = getSharedPreferences("zaier", MODE_PRIVATE)
@@ -193,6 +220,11 @@ class PlayerActivity : Activity() {
                 try { ijk?.setSurface(null) } catch (e: Exception) { }
             }
         })
+        danmakuLayer = FrameLayout(this).apply {
+            visibility = if (danmakuOn) View.VISIBLE else View.GONE
+            isClickable = false
+        }
+        root.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyRatio() }
 
         // 顶部:返回 + 片名集名 + 横竖屏
@@ -225,6 +257,9 @@ class PlayerActivity : Activity() {
             }
         }
         topBar.addView(rotateBtn)
+        topBar.addView(menuText("⋮", 20f).apply {
+            setOnClickListener { showMenu(); poke() }
+        })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // 中间:上一集 / 播放暂停 / 下一集 大圆按钮
@@ -275,13 +310,13 @@ class PlayerActivity : Activity() {
         menuRow.addView(infoMenuBtn)
         speedMenuBtn = menu("倍速${speedLabel(speed)}") { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
-        ratioMenuBtn = menu("屏显$ratio") { togglePanel("ratio") }
+        ratioMenuBtn = menu("画幅$ratio") { togglePanel("ratio") }
         menuRow.addView(ratioMenuBtn)
         menuRow.addView(menu("刷新") { refreshCurrent() })
         bottomBox.addView(menuRow)
         root.addView(bottomBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
-        // 选集/倍速/屏显面板(底部上方弹出)
+        // 选集/倍速/画幅/清晰度面板(底部上方弹出)
         panel = FrameLayout(this).apply {
             setBackgroundColor(0xCC111111.toInt())
             visibility = View.GONE
@@ -570,12 +605,12 @@ class PlayerActivity : Activity() {
                     panel.visibility = View.GONE; panelKind = ""
                 }
             }
-            "ratio" -> listOf("9:16", "原屏", "裁剪", "铺满").forEach { r ->
+            "ratio" -> PlayerMenu.RATIOS.forEach { r ->
                 addChip(r, r == ratio) {
                     ratio = r
                     getSharedPreferences("zaier", MODE_PRIVATE).edit()
                         .putString("player_ratio", r).apply()
-                    ratioMenuBtn.text = "屏显$r"
+                    ratioMenuBtn.text = "画幅$r"
                     applyRatio()
                     panel.visibility = View.GONE; panelKind = ""
                 }
@@ -583,6 +618,8 @@ class PlayerActivity : Activity() {
         }
         if (kind == "exo") {
             panel.addView(if (kernel == "ijk") ijkInfoView() else exoInfoView())
+        } else if (kind == "quality") {
+            panel.addView(qualityView())
         } else {
             scroll.addView(row)
             panel.addView(scroll)
@@ -648,7 +685,10 @@ class PlayerActivity : Activity() {
         return box
     }
 
-    /** 屏显比例:9:16 居中定框 / 原屏 FIT / 裁剪 ZOOM / 铺满 FILL。 */
+    /** 画幅:16:9/9:16/4:3 居中定框 / 原屏 FIT / 裁剪 ZOOM / 铺满 FILL。 */
+    private fun fixedFrame(): Pair<Int, Int>? = when (ratio) {
+        "16:9" -> 16 to 9; "9:16" -> 9 to 16; "4:3" -> 4 to 3; else -> null
+    }
     private fun applyRatio() {
         if (!::playerView.isInitialized) return
         layoutIjk()
@@ -661,12 +701,13 @@ class PlayerActivity : Activity() {
                 playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
                 playerView.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
             }
-            "9:16" -> {
+            "16:9", "9:16", "4:3" -> {
                 playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 val rw = root.width; val rh = root.height
-                if (rw > 0 && rh > 0) {
-                    var w = rh * 9 / 16; var h = rh
-                    if (w > rw) { w = rw; h = rw * 16 / 9 }
+                val f = fixedFrame()
+                if (rw > 0 && rh > 0 && f != null) {
+                    var w = rw; var h = rw * f.second / f.first
+                    if (h > rh) { h = rh; w = rh * f.first / f.second }
                     val cur = playerView.layoutParams
                     if (cur.width != w || cur.height != h)
                         playerView.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
@@ -679,7 +720,7 @@ class PlayerActivity : Activity() {
         }
     }
 
-    /** IJK Surface 按屏显比例定框:9:16/原屏 FIT、裁剪 ZOOM、铺满 FILL。 */
+    /** IJK Surface 按画幅定框:定框比例/原屏 FIT、裁剪 ZOOM、铺满 FILL。 */
     private fun layoutIjk() {
         if (!::ijkSurface.isInitialized || kernel != "ijk") return
         val rw = root.width; val rh = root.height
@@ -688,7 +729,11 @@ class PlayerActivity : Activity() {
         val vw = ijkVideoW; val vh = ijkVideoH
         when (ratio) {
             "铺满" -> { }
-            "9:16" -> { w = rh * 9 / 16; h = rh; if (w > rw) { w = rw; h = rw * 16 / 9 } }
+            "16:9", "9:16", "4:3" -> {
+                val f = fixedFrame()!!
+                w = rw; h = rw * f.second / f.first
+                if (h > rh) { h = rh; w = rh * f.first / f.second }
+            }
             else -> if (vw > 0 && vh > 0) {
                 val zoom = ratio == "裁剪"
                 val scale = if (zoom) maxOf(rw.toFloat() / vw, rh.toFloat() / vh)
@@ -983,10 +1028,270 @@ class PlayerActivity : Activity() {
         applyRatio(); refreshPlayBtn()
     }
 
+    // ---------- ⋮ 功能菜单(与首页共用 PlayerMenu) ----------
+
+    private fun showMenu() {
+        PlayerMenu.show(this, object : PlayerMenu.Host {
+            override val playing = true
+            override fun qualityLabel(): String = this@PlayerActivity.qualityLabel()
+            override fun onQuality(): Boolean {
+                setControls(true); togglePanel("quality"); poke(); return true
+            }
+            override fun danmakuOn(): Boolean = this@PlayerActivity.danmakuOn
+            override fun onDanmaku(on: Boolean) = setDanmaku(on)
+            override fun onDownload(): Boolean {
+                if (curUrl.isEmpty()) {
+                    Toast.makeText(this@PlayerActivity, "还没开始播放",
+                        Toast.LENGTH_SHORT).show()
+                    return false
+                }
+                Downloader.start(this@PlayerActivity, curUrl, curHeader,
+                    titleView.text.toString(), curFormat)
+                return true
+            }
+            override fun ratioLabel(): String = ratio
+            override fun onRatio() {
+                setControls(true); togglePanel("ratio"); poke()
+            }
+            override fun onCast(): Boolean {
+                if (curUrl.isEmpty()) {
+                    Toast.makeText(this@PlayerActivity, "还没开始播放",
+                        Toast.LENGTH_SHORT).show()
+                    return false
+                }
+                if (curUrl.contains("127.0.0.1") || curUrl.contains("://localhost")) {
+                    Toast.makeText(this@PlayerActivity,
+                        "当前是本地代理地址,电视够不着;可试系统投屏(镜像)",
+                        Toast.LENGTH_LONG).show()
+                }
+                Dlna.showCastDialog(this@PlayerActivity, curUrl,
+                    titleView.text.toString(), curFormat,
+                    ctl()?.currentPosition ?: 0L, castingDevice) { dev ->
+                    castingDevice = dev
+                }
+                return true
+            }
+            override fun onPip(): Boolean = enterPip()
+            override fun onSettings() {
+                startActivity(Intent(this@PlayerActivity, SettingsActivity::class.java))
+            }
+        })
+    }
+
+    /** 清晰度行右值:线路名 + 当前分辨率。 */
+    private fun qualityLabel(): String {
+        val lineName = lines.getOrNull(curLine)?.first?.ifEmpty { "线路${curLine + 1}" }
+            ?: flag.ifEmpty { "" }
+        val vf = player?.videoFormat
+        val res = when {
+            kernel == "ijk" && ijkVideoH > 0 -> "${ijkVideoH}p"
+            vf != null && vf.height > 0 -> "${vf.height}p"
+            else -> ""
+        }
+        return listOf(lineName, res).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
+
+    /** 清晰度面板:线路切换(多线路时)+ EXO 画质轨选择(自适应流多档时)。 */
+    private fun qualityView(): View {
+        val d = { v: Int -> Ui.dp(this, v) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(12), d(16), d(12))
+        }
+        fun head(text: String) = TextView(this).apply {
+            this.text = text; textSize = 15f; setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, d(6), 0, d(8))
+        }
+        fun chipRow(): Pair<HorizontalScrollView, LinearLayout> {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            }
+            return scroll to row
+        }
+        fun addChip(row: LinearLayout, label: String, selected: Boolean, click: () -> Unit) {
+            val btn = Ui.chip(this, label, selected)
+            btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, d(10), 0)
+            }
+            btn.setOnClickListener { click(); poke() }
+            row.addView(btn)
+        }
+        // 线路
+        box.addView(head("线路"))
+        if (lines.size <= 1) {
+            box.addView(TextView(this).apply {
+                text = "只有一条线路" +
+                    (lines.firstOrNull()?.first?.let { ":$it" } ?: "")
+                textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            })
+        } else {
+            val (scroll, row) = chipRow()
+            lines.forEachIndexed { idx, line ->
+                addChip(row, line.first.ifEmpty { "线路${idx + 1}" }, idx == curLine) {
+                    panel.visibility = View.GONE; panelKind = ""
+                    switchLine(idx)
+                }
+            }
+            box.addView(scroll)
+        }
+        // 画质轨(EXO 自适应流)
+        box.addView(head("画质"))
+        val exo = player
+        val groups = if (kernel == "exo" && exo != null)
+            exo.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        else emptyList()
+        val trackCount = groups.sumOf { it.length }
+        if (kernel == "ijk") {
+            box.addView(TextView(this).apply {
+                text = "IJK 内核不支持手动选画质,当前 ${ijkVideoW}×${ijkVideoH}"
+                textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            })
+        } else if (exo == null || trackCount <= 1) {
+            val vf = exo?.videoFormat
+            box.addView(TextView(this).apply {
+                text = if (vf != null && vf.height > 0)
+                    "当前 ${vf.width}×${vf.height},这个流只有一档画质"
+                else "这个流只有一档画质"
+                textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            })
+        } else {
+            val (scroll, row) = chipRow()
+            // 本页只会给视频轨下 override,非空即手动选了画质
+            val hasOverride = exo.trackSelectionParameters.overrides.isNotEmpty()
+            addChip(row, "自动", !hasOverride) {
+                exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO).build()
+                Toast.makeText(this, "画质:自动", Toast.LENGTH_SHORT).show()
+                panelKind = ""; togglePanel("quality")
+            }
+            for (g in groups) {
+                for (i in 0 until g.length) {
+                    if (!g.isTrackSupported(i)) continue
+                    val f = g.getTrackFormat(i)
+                    val label = when {
+                        f.height > 0 -> "${f.height}p"
+                        f.bitrate > 0 -> "%.1fMbps".format(f.bitrate / 1_000_000f)
+                        else -> "画质${i + 1}"
+                    } + if (f.bitrate > 0 && f.height > 0)
+                        " · %.1fM".format(f.bitrate / 1_000_000f) else ""
+                    addChip(row, label, hasOverride && g.isTrackSelected(i)) {
+                        exo.trackSelectionParameters =
+                            exo.trackSelectionParameters.buildUpon()
+                                .setOverrideForType(
+                                    TrackSelectionOverride(g.mediaTrackGroup, i))
+                                .build()
+                        Toast.makeText(this, "画质:$label", Toast.LENGTH_SHORT).show()
+                        panelKind = ""; togglePanel("quality")
+                    }
+                }
+            }
+            box.addView(scroll)
+        }
+        box.addView(Ui.chip(this, "关闭", false).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(10) }
+            setOnClickListener { panel.visibility = View.GONE; panelKind = ""; poke() }
+        })
+        return box
+    }
+
+    /** 全屏内切线路:尽量对上同一集(先按集名,再按序号),保留进度。 */
+    private fun switchLine(idx: Int) {
+        if (idx == curLine || resolving) return
+        val line = lines.getOrNull(idx) ?: return
+        if (line.second.isEmpty()) {
+            Toast.makeText(this, "这条线路没有集数", Toast.LENGTH_SHORT).show(); return
+        }
+        saveProgress()
+        val curEpName = episodes.getOrNull(epIndex)?.first
+        var target = line.second.indexOfFirst { it.first == curEpName }
+        if (target < 0) target = epIndex.coerceIn(0, line.second.size - 1)
+        curLine = idx
+        flag = line.first
+        episodes = line.second
+        Toast.makeText(this, "切换到线路:${line.first.ifEmpty { "线路${idx + 1}" }}",
+            Toast.LENGTH_SHORT).show()
+        resolveAndPlay(target, ctl()?.currentPosition ?: 0L)
+    }
+
+    /** 弹幕开关:存设置;当前源无弹幕数据,开启时飘一条系统提示说明。 */
+    private fun setDanmaku(on: Boolean) {
+        danmakuOn = on
+        getSharedPreferences("zaier", MODE_PRIVATE).edit()
+            .putBoolean("danmaku_on", on).apply()
+        danmakuLayer.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) {
+            spawnDanmaku("弹幕已开启 · 当前源暂无弹幕数据,接入弹幕源后自动显示")
+        } else {
+            danmakuLayer.removeAllViews()
+            Toast.makeText(this, "弹幕已关闭", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun spawnDanmaku(text: String) {
+        if (!::danmakuLayer.isInitialized || danmakuLayer.width == 0) {
+            danmakuLayer.post { if (danmakuOn) spawnDanmaku(text) }
+            return
+        }
+        val tv = TextView(this).apply {
+            this.text = text; textSize = 16f; setTextColor(Color.WHITE)
+            setShadowLayer(4f, 1f, 1f, Color.BLACK)
+            maxLines = 1
+        }
+        danmakuLayer.addView(tv, FrameLayout.LayoutParams(-2, -2).apply {
+            topMargin = Ui.dp(this@PlayerActivity, 48)
+        })
+        tv.post {
+            tv.translationX = danmakuLayer.width.toFloat()
+            tv.animate().translationX(-tv.width.toFloat())
+                .setDuration(9000)
+                .withEndAction { danmakuLayer.removeView(tv) }
+                .start()
+        }
+    }
+
+    /** 小窗播放(画中画)。 */
+    private fun enterPip(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 26 ||
+            !packageManager.hasSystemFeature(
+                PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            Toast.makeText(this, "这台手机不支持小窗播放", Toast.LENGTH_LONG).show()
+            return false
+        }
+        val vf = player?.videoFormat
+        var w = if (kernel == "ijk") ijkVideoW else (vf?.width ?: 0)
+        var h = if (kernel == "ijk") ijkVideoH else (vf?.height ?: 0)
+        if (w <= 0 || h <= 0) { w = 16; h = 9 }
+        // PiP 比例系统限制约 1:2.39 ~ 2.39:1,超限钳住免得抛异常
+        val ratioF = (w.toFloat() / h).coerceIn(0.42f, 2.38f)
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratioF * 100).toInt(), 100))
+            .build()
+        return try {
+            val ok = enterPictureInPictureMode(params)
+            if (!ok) Toast.makeText(this, "进小窗失败,可能被系统设置禁用",
+                Toast.LENGTH_LONG).show()
+            ok
+        } catch (e: Exception) {
+            Toast.makeText(this, "进小窗失败:${e.message}", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         saveProgress()
+        if (android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode) return
         ctl()?.pause()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // 小窗里只留画面;回到全屏恢复控制层
+        if (isInPictureInPictureMode) setControls(false) else { setControls(true); poke() }
     }
 
     override fun finish() {
@@ -994,6 +1299,7 @@ class PlayerActivity : Activity() {
         // 把当前集/进度/倍速带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
             putExtra("epIndex", epIndex)
+            putExtra("curLine", curLine)
             putExtra("pos", ctl()?.currentPosition ?: 0L)
             putExtra("speed", speed)
         })
