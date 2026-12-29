@@ -155,7 +155,7 @@ class WallpaperActivity : Activity() {
                 if (found.isNotEmpty()) urls.addAll(found)
                 else if (bytes.size > 1024) urls.add(url) // 本身就是图片
             } catch (e: Exception) {
-                runOnUiThread { status.text = "壁纸加载失败: ${e.message}" }
+                runOnUiThread { status.text = "壁纸加载失败: ${SpiderManager.describeError(e)}" }
                 return@thread
             }
             runOnUiThread {
@@ -208,7 +208,7 @@ class WallpaperActivity : Activity() {
                     Toast.makeText(this, "壁纸已设置", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "壁纸下载失败: ${e.message}" }
+                runOnUiThread { status.text = "壁纸下载失败: ${SpiderManager.describeError(e)}" }
             }
         }
     }
