@@ -1838,6 +1838,9 @@ class PlayerActivity : Activity() {
 
     override fun finish() {
         saveProgress()
+        // 先取进度/播放状态再交接播放器(player 置空后 ctl() 取不到,回小屏进度会丢)
+        val backPos = ctl()?.currentPosition ?: 0L
+        val backPlaying = ctl()?.isPlaying == true
         // EXO 实例交回详情页复用,回小屏缓冲不断
         if (kernel == "exo" && player != null) {
             exoListener?.let { player?.removeListener(it) }
@@ -1846,12 +1849,13 @@ class PlayerActivity : Activity() {
             playerView.player = null
             player = null
         }
-        // 把当前集/进度/倍速带回详情页,保持同步
+        // 把当前集/进度/倍速/播放状态带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
             putExtra("epIndex", epIndex)
             putExtra("curLine", curLine)
-            putExtra("pos", ctl()?.currentPosition ?: 0L)
+            putExtra("pos", backPos)
             putExtra("speed", speed)
+            putExtra("playing", backPlaying)
         })
         super.finish()
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
