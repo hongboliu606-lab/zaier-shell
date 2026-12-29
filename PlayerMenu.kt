@@ -38,7 +38,16 @@ object PlayerMenu {
         /** 进小窗(画中画);返回 false 表示当前不可用。 */
         fun onPip(): Boolean
         fun onSettings()
+        /** 当前倍速(首页为默认倍速,播放页为当前播放倍速)。 */
+        fun speed(): Float = 1f
+        /** 点选倍速档位即改。 */
+        fun onSpeed(s: Float) {}
     }
+
+    /** 倍速档位(菜单顶部一行)。 */
+    val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 5f)
+    fun speedText(s: Float): String =
+        (if (s % 1f == 0f) s.toInt().toString() else s.toString()) + "x"
 
     /** 画幅选项(原屏显比例改名,加 16:9 / 4:3 定框)。 */
     val RATIOS = listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3")
@@ -56,6 +65,43 @@ object PlayerMenu {
             setTypeface(typeface, Typeface.BOLD)
             setPadding(d(14), d(4), d(14), d(10))
         })
+
+        // 顶部倍速档位行:选中高亮,点选即改当前播放倍速
+        val speedRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(d(14), d(2), d(14), d(8))
+        }
+        speedRow.addView(TextView(act).apply {
+            text = "倍速"; textSize = 15f; setTextColor(Color.WHITE)
+            setPadding(0, 0, d(10), 0)
+        })
+        val speedChips = ArrayList<TextView>()
+        fun paintSpeed() {
+            val cur = host.speed()
+            speedChips.forEachIndexed { i, chip ->
+                val sel = SPEEDS[i] == cur
+                chip.setTextColor(if (sel) Color.parseColor("#1A1A1A") else Color.WHITE)
+                chip.background = if (sel) Ui.round(Color.WHITE, 14, act)
+                    else Ui.round(0x33FFFFFF, 14, act)
+            }
+        }
+        for (s in SPEEDS) {
+            val chip = TextView(act).apply {
+                text = speedText(s); textSize = 13f; gravity = Gravity.CENTER
+                setPadding(d(2), d(6), d(2), d(6))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(d(2), 0, d(2), 0) }
+                setOnClickListener {
+                    host.onSpeed(s); paintSpeed()
+                    Toast.makeText(act, "倍速 ${speedText(s)}",
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+            speedChips.add(chip); speedRow.addView(chip)
+        }
+        paintSpeed()
+        box.addView(speedRow)
 
         lateinit var dialog: AlertDialog
         fun needPlay(): Boolean {
