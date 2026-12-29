@@ -25,13 +25,15 @@ class ExoCtl(private val p: ExoPlayer) : PlayCtl {
     override fun setPlaybackSpeed(s: Float) = p.setPlaybackSpeed(s)
 }
 
-/** 播放控制条:快退10s/播放暂停/快进10s/当前时间/可拖进度条/总时长/倍速(最高5x)。 */
+/** 播放控制条:快退10s/播放暂停/快进10s/当前时间/可拖进度条/总时长/倍速(最高5x)。
+ *  seekOnly=true(全屏):只要 当前时间+进度条+总时长 拉满整行,快进快退靠滑动手势。 */
 class PlayerBar(
     ctx: Context,
     private val player: () -> PlayCtl?,
     initialSpeed: Float = 1f,
     showSpeed: Boolean = true,
-    private val onSpeed: (Float) -> Unit = {}
+    private val onSpeed: (Float) -> Unit = {},
+    private val seekOnly: Boolean = false
 ) : LinearLayout(ctx) {
 
     private val speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, 3f, 5f)
@@ -55,14 +57,15 @@ class PlayerBar(
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(0x66000000)
         val d = { v: Int -> Ui.dp(ctx, v) }
-        setPadding(d(6), d(0), d(6), d(0))
+        setPadding(if (seekOnly) d(12) else d(6), d(0),
+            if (seekOnly) d(12) else d(6), d(0))
 
         fun btn(text: String, size: Float = 15f): TextView = TextView(ctx).apply {
             this.text = text; textSize = size; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(d(6), d(3), d(6), d(3))
         }
-        addView(btn("⏪10s", 12f).apply {
+        if (!seekOnly) addView(btn("⏪10s", 12f).apply {
             setOnClickListener { seekBy(-10_000) }
         })
         playBtn = btn("⏸", 15f).apply {
@@ -72,11 +75,11 @@ class PlayerBar(
                 refresh()
             }
         }
-        addView(playBtn)
-        addView(btn("10s⏩", 12f).apply {
+        if (!seekOnly) addView(playBtn)
+        if (!seekOnly) addView(btn("10s⏩", 12f).apply {
             setOnClickListener { seekBy(10_000) }
         })
-        curText = btn("00:00", 11f); addView(curText)
+        curText = btn("00:00", if (seekOnly) 12f else 11f); addView(curText)
         seek = SeekBar(ctx).apply {
             max = 1000
             layoutParams = LayoutParams(0, -2, 1f)
@@ -97,7 +100,7 @@ class PlayerBar(
             })
         }
         addView(seek)
-        durText = btn("00:00", 11f); addView(durText)
+        durText = btn("00:00", if (seekOnly) 12f else 11f); addView(durText)
         speedBtn = btn(speedLabel(), 12f).apply {
             setOnClickListener {
                 speedIdx = (speedIdx + 1) % speeds.size
@@ -107,7 +110,7 @@ class PlayerBar(
                 onSpeed(s)
             }
         }
-        if (showSpeed) addView(speedBtn)
+        if (showSpeed && !seekOnly) addView(speedBtn)
     }
 
     private fun speedLabel(): String {
