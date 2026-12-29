@@ -27,7 +27,10 @@ object SpiderManager {
     private val dohCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** 记录 app Context 供 DoH 读设置;各页 onCreate 调一次。 */
-    fun initCtx(ctx: Context) { appCtx = ctx.applicationContext }
+    fun initCtx(ctx: Context) {
+        appCtx = ctx.applicationContext
+        ProxyServer.start() // jar/py 播放代理地址靠 9978,进任何页都确保在跑
+    }
 
     fun clearDohCache() { dohCache.clear() }
 
@@ -171,21 +174,42 @@ object SpiderManager {
         }
     }
 
-    /** 本地代理:同步阻塞调用,由 ProxyServer 的线程调用。返回 (status, ctype, body)。 */
-    fun proxyCall(key: String, params: JSONObject): Triple<Int, String, ByteArray> {
-        if (jarKeys.contains(key)) return try { JarSpider.proxy(key, params) } catch (e: Throwable) { Triple(502, "text/plain", ("jar proxy error: " + describeError(e)).toByteArray()) }
-        if (jsKeys.contains(key)) return JsSpider.proxyCall(key, params)
+    /**
+     * 本地代理路由:同步阻塞,由 ProxyServer 线程调用。
+     * siteKey 优先;没有时 do 若是已加载站 key 就用它;
+     * do=spider/jar 或什么都没有(jar 源硬编码地址)路由到当前 jar 站。
+     */
+    fun proxyRoute(params: JSONObject): JarSpider.ProxyResp {
+        val siteKey = params.optString("siteKey")
+        val doParam = params.optString("do")
+        val key = when {
+            siteKey.isNotEmpty() -> siteKey
+            jarKeys.contains(doParam) || jsKeys.contains(doParam) -> doParam
+            JarSpider.hasEntry(doParam) -> doParam
+            else -> JarSpider.currentKey()
+        }
+        if (key.isEmpty()) return JarSpider.ProxyResp(400, "text/plain",
+            "missing siteKey".toByteArray())
+        if (jarKeys.contains(key) || JarSpider.hasEntry(key))
+            return try { JarSpider.proxy(key, params) }
+            catch (e: Throwable) { JarSpider.ProxyResp(502, "text/plain",
+                ("jar proxy error: " + describeError(e)).toByteArray()) }
+        if (jsKeys.contains(key)) {
+            val t = JsSpider.proxyCall(key, params)
+            return JarSpider.ProxyResp(t.first, t.second, t.third)
+        }
         return try {
-            val future = proxyExecutor.submit<Triple<Int, String, ByteArray>> {
+            val future = proxyExecutor.submit<JarSpider.ProxyResp> {
                 val ret = runner().callAttr("proxy", key, params.toString()).toString()
                 val obj = JSONObject(ret)
-                Triple(obj.optInt("status", 502),
+                JarSpider.ProxyResp(obj.optInt("status", 502),
                     obj.optString("ctype", "application/octet-stream"),
                     Base64.decode(obj.optString("body_b64", ""), Base64.DEFAULT))
             }
             future.get()
         } catch (e: Exception) {
-            Triple(502, "text/plain", ("proxy error: " + describeError(e)).toByteArray())
+            JarSpider.ProxyResp(502, "text/plain",
+                ("proxy error: " + describeError(e)).toByteArray())
         }
     }
 
@@ -465,13 +489,13 @@ object SpiderManager {
         return "http://$ip$port$path$query" to host
     }
 
-    fun httpGetBytes(url: String, timeoutMs: Int): ByteArray {
+    fun httpGetBytes(url: String, timeoutMs: Int, ua: String = ""): ByteArray {
         val (realUrl, hostHeader) = dohUrl(normalizeUrl(url))
         val conn = URL(realUrl).openConnection() as HttpURLConnection
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
         // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
-        conn.setRequestProperty("User-Agent", "okhttp/4.12.0")
+        conn.setRequestProperty("User-Agent", ua.ifEmpty { "okhttp/4.12.0" })
         if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
         conn.instanceFollowRedirects = true
         try {
