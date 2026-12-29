@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
+import android.graphics.Color
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
 import org.json.JSONArray
@@ -26,16 +28,34 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("zaier", MODE_PRIVATE)
         configUrl = prefs.getString("config_url", defaultConfig) ?: defaultConfig
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG_DARK)
+            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16),
+                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16))
+        }
+        val header = Ui.label(this, "崽儿壳子", 28f, true).apply {
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 12))
+        }
+        root.addView(header)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         urlEdit = EditText(this).apply {
             setText(configUrl); hint = "配置地址"; setSingleLine(true)
+            setTextColor(Color.WHITE); setHintTextColor(0xFF9FC4B8.toInt())
+            background = Ui.round(Ui.CARD, 10, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 10),
+                Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 10))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val loadBtn = Button(this).apply { text = "加载" }
+        val loadBtn = Ui.chip(this, "加载", true).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(Ui.dp(this@MainActivity, 10), 0, 0, 0) }
+        }
         row.addView(urlEdit); row.addView(loadBtn)
-        status = TextView(this).apply { text = "崽儿壳子 · 正在加载配置…" }
-        listView = ListView(this)
+        status = Ui.label(this, "正在加载配置…", 15f).apply {
+            setPadding(0, Ui.dp(this@MainActivity, 12), 0, Ui.dp(this@MainActivity, 8))
+        }
+        listView = ListView(this).apply { divider = null; dividerHeight = Ui.dp(this@MainActivity, 10) }
         root.addView(row); root.addView(status); root.addView(listView)
         setContentView(root)
 
@@ -60,8 +80,19 @@ class MainActivity : Activity() {
                     val names = (0 until arr.length()).map {
                         arr.optJSONObject(it)?.optString("name", "?") ?: "?"
                     }
-                    listView.adapter = ArrayAdapter(this,
-                        android.R.layout.simple_list_item_1, names)
+                    listView.adapter = object : BaseAdapter() {
+                        override fun getCount() = names.size
+                        override fun getItem(p: Int) = names[p]
+                        override fun getItemId(p: Int) = p.toLong()
+                        override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
+                            val tv = Ui.label(this@MainActivity, names[p], 19f, true)
+                            tv.background = Ui.round(Ui.CARD, 14, this@MainActivity)
+                            tv.setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 18),
+                                Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 18))
+                            tv.gravity = Gravity.CENTER_VERTICAL
+                            return tv
+                        }
+                    }
                     status.text = "共 ${arr.length()} 个站,点一个进去"
                 }
             } catch (e: Exception) {
