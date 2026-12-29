@@ -122,6 +122,7 @@ class DetailActivity : Activity() {
         root.addView(epLabel); root.addView(epScroll)
         root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
         root.addView(introView)
+        Ui.applyBarInsets(root)
         setContentView(root)
 
         
