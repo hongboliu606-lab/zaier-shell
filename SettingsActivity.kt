@@ -246,6 +246,8 @@ class SettingsActivity : Activity() {
             showPanel("个性设置") { panelTheme(it) } }
         menuRow("备份恢复", "") { showPanel("备份恢复") { panelBackup(it) } }
         menuRow("DoH", dohName()) { showDohDialog() }
+        menuRow("代理", ShellProxy.summary(this)) {
+            showPanel("代理") { panelProxy(it) } }
         cacheRowVal = menuRow("缓存", "计算中…") {
             showPanel("缓存") { panelCache(it) } }
         refreshCacheRow()
@@ -668,6 +670,113 @@ class SettingsActivity : Activity() {
         } else {
             throw Exception("不是崽儿壳子备份文件")
         }
+    }
+
+    // ---------- 代理:壳子单独代理(http/socks5) ----------
+    private fun panelProxy(body: LinearLayout) {
+        val cardP = card()
+        cardP.addView(hintLabel("填代理地址,壳子的接口/源/直播/海报/更新/播放都走它," +
+            "别的软件不受影响。格式:http://主机:端口、socks5://账号:密码@主机:端口," +
+            "只填 主机:端口 默认 http。"))
+        val edit = EditText(this).apply {
+            setText(prefs().getString("proxy_url", "") ?: "")
+            hint = "http://127.0.0.1:7890"; textSize = 13f
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
+            background = Ui.round(Color.parseColor("#F2F2F2"), 10, this@SettingsActivity)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minHeight = 0; minimumHeight = 0
+            layoutParams = LinearLayout.LayoutParams(-1, dp(40))
+        }
+        cardP.addView(edit)
+        val swRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        swRow.addView(TextView(this).apply {
+            text = "启用代理"; textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val sw = Switch(this).apply {
+            isChecked = prefs().getBoolean("proxy_enabled", false)
+        }
+        swRow.addView(sw)
+        cardP.addView(swRow)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        btnRow.addView(Ui.chip(this, "保存并生效", true).apply {
+            setOnClickListener {
+                val u = edit.text.toString().trim()
+                if (sw.isChecked && ShellProxy.parse(u) == null) {
+                    Toast.makeText(this@SettingsActivity,
+                        "代理地址格式不对,例:http://127.0.0.1:7890",
+                        Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                prefs().edit().putString("proxy_url", u)
+                    .putBoolean("proxy_enabled", sw.isChecked).apply()
+                ShellProxy.apply(this@SettingsActivity)
+                SpiderManager.clearDohCache()
+                Toast.makeText(this@SettingsActivity,
+                    if (sw.isChecked) "代理已启用:${ShellProxy.summary(this@SettingsActivity)}"
+                    else "代理已关闭,直连",
+                    Toast.LENGTH_SHORT).show()
+            }
+        })
+        btnRow.addView(Ui.chip(this, "测试").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(dp(10), 0, 0, 0) }
+            setOnClickListener {
+                val u = edit.text.toString().trim()
+                val cfg = ShellProxy.parse(u)
+                if (cfg == null) {
+                    Toast.makeText(this@SettingsActivity, "先填对代理地址",
+                        Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                // 先按输入框地址临时启用测,测完按开关状态恢复
+                prefs().edit().putString("proxy_url", u)
+                    .putBoolean("proxy_enabled", true).apply()
+                ShellProxy.apply(this@SettingsActivity)
+                Toast.makeText(this@SettingsActivity, "测试中…",
+                    Toast.LENGTH_SHORT).show()
+                thread {
+                    val t0 = System.currentTimeMillis()
+                    val msg = try {
+                        val conn = ShellProxy.openConnection(
+                            "https://api.github.com/zen")
+                        conn.connectTimeout = 10000; conn.readTimeout = 10000
+                        conn.setRequestProperty("User-Agent", "zaier-shell")
+                        val code = conn.responseCode
+                        conn.disconnect()
+                        if (code in 200..299)
+                            "代理通:${System.currentTimeMillis() - t0}ms"
+                        else "代理返回 HTTP $code"
+                    } catch (e: Exception) {
+                        "代理不通:${SpiderManager.describeError(e)}"
+                    }
+                    runOnUiThread {
+                        if (!sw.isChecked) {
+                            prefs().edit().putBoolean("proxy_enabled", false).apply()
+                            ShellProxy.apply(this@SettingsActivity)
+                        }
+                        Toast.makeText(this@SettingsActivity, msg,
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        })
+        cardP.addView(btnRow)
+        cardP.addView(hintLabel("开代理时 DoH 不生效(域名交代理解析);" +
+            "IJK 内核只支持 http 代理,EXO 都支持。本地地址永远直连。").apply {
+            setPadding(0, dp(12), 0, 0) })
+        body.addView(cardP)
     }
 
     // ---------- DoH:见 showDohDialog 单选弹窗 ----------
