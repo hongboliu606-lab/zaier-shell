@@ -1,0 +1,248 @@
+package com.zaier.shell
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * parse=1 嗅探:WebView 加载播放页,拦截 m3u8/mp4 等媒体请求,
+ * 嗅到直链后回调(带 Referer/UA/Cookie 等 headers)给播放器播。
+ * m3u8 立即采用;mp4 等先等 2.5 秒看有没有 m3u8,防广告视频抢先。
+ * 超时(默认 25 秒)回调错误。回调都在主线程。
+ */
+object Sniffer {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private const val UA =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    private val MEDIA_RE = Regex(
+        """\.(m3u8|mpd|mp4|mkv|webm|flv|mov|avi|ts)(\?|#|$|/)|/m3u8/|type=m3u8""",
+        RegexOption.IGNORE_CASE
+    )
+    private val AD_RE = Regex(
+        """doubleclick|googlesyndication|googleads|/ads?/|advert|analytics|tracking""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isMedia(url: String): Boolean {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        if (AD_RE.containsMatchIn(url)) return false
+        // .ts 分片单独没用(要有 m3u8),只认清单/整文件
+        val lower = url.lowercase()
+        if (lower.contains(".ts?") || lower.endsWith(".ts")) return false
+        return MEDIA_RE.containsMatchIn(url)
+    }
+
+    private fun isHls(url: String): Boolean {
+        val l = url.lowercase()
+        return l.contains(".m3u8") || l.contains("/m3u8/") || l.contains("type=m3u8")
+    }
+
+    /**
+     * 开始嗅探。返回取消函数(取消后不回调)。
+     * cb(url, headerJson, err):成功 url 非空;失败 err 非空。
+     */
+    fun sniff(
+        ctx: Context,
+        pageUrl: String,
+        headerJson: String,
+        timeoutMs: Long = 25_000L,
+        cb: (String?, String, String?) -> Unit
+    ): () -> Unit {
+        // 本身就是直链,不用嗅
+        if (isMedia(pageUrl)) {
+            handler.post { cb(pageUrl, headerJson, null) }
+            return { }
+        }
+        var done = false
+        var webView: WebView? = null
+        var pendingUrl = ""
+        var pendingHeaders: Map<String, String> = emptyMap()
+        var pendingRunnable: Runnable? = null
+        var pollRunnable: Runnable? = null
+
+        fun cleanup() {
+            pendingRunnable?.let { handler.removeCallbacks(it) }
+            pollRunnable?.let { handler.removeCallbacks(it) }
+            webView?.let { wv ->
+                try {
+                    wv.stopLoading()
+                    wv.webViewClient = WebViewClient()
+                    wv.loadUrl("about:blank")
+                    wv.destroy()
+                } catch (e: Exception) { }
+            }
+            webView = null
+        }
+
+        fun finish(url: String?, reqHeaders: Map<String, String>, err: String?) {
+            if (done) return
+            done = true
+            // 合并 headers:源给的打底,嗅探请求头覆盖,补 Referer/UA/Cookie
+            val merged = LinkedHashMap<String, String>()
+            try {
+                val obj = JSONObject(headerJson)
+                val it = obj.keys()
+                while (it.hasNext()) { val k = it.next(); merged[k] = obj.optString(k) }
+            } catch (e: Exception) { }
+            for ((k, v) in reqHeaders) {
+                val lk = k.lowercase()
+                if (lk == "host" || lk == "connection" || lk == "content-length" ||
+                    lk == "accept-encoding") continue
+                // 同名不同大小写先删旧的
+                merged.keys.firstOrNull { it.equals(k, true) }?.let { merged.remove(it) }
+                merged[k] = v
+            }
+            fun has(name: String) = merged.keys.any { it.equals(name, true) }
+            if (!has("Referer")) merged["Referer"] = pageUrl
+            if (!has("User-Agent")) merged["User-Agent"] = UA
+            if (url != null && !has("Cookie")) {
+                try {
+                    val cookie = CookieManager.getInstance().getCookie(url)
+                        ?: CookieManager.getInstance().getCookie(pageUrl)
+                    if (!cookie.isNullOrEmpty()) merged["Cookie"] = cookie
+                } catch (e: Exception) { }
+            }
+            val out = JSONObject()
+            for ((k, v) in merged) out.put(k, v)
+            cleanup()
+            cb(url, out.toString(), err)
+        }
+
+        fun onCandidate(url: String, reqHeaders: Map<String, String>) {
+            if (done || !isMedia(url)) return
+            if (isHls(url) || url.lowercase().contains(".mpd")) {
+                finish(url, reqHeaders, null)
+                return
+            }
+            // mp4 等整文件:先记下等 2.5 秒,期间来 m3u8 就换 m3u8
+            if (pendingUrl.isEmpty()) {
+                pendingUrl = url; pendingHeaders = reqHeaders
+                val r = Runnable { finish(pendingUrl, pendingHeaders, null) }
+                pendingRunnable = r
+                handler.postDelayed(r, 2500L)
+            }
+        }
+
+        val timeout = Runnable {
+            if (pendingUrl.isNotEmpty()) finish(pendingUrl, pendingHeaders, null)
+            else finish(null, emptyMap(),
+                "嗅探超时:播放页里没找到 m3u8/mp4 直链,换一集或换个站试试")
+        }
+        handler.postDelayed(timeout, timeoutMs)
+
+        handler.post {
+            if (done) return@post
+            try {
+                ShellProxy.apply(ctx)
+                val wv = WebView(ctx)
+                webView = wv
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    blockNetworkImage = true
+                    userAgentString = try {
+                        JSONObject(headerJson).optString("User-Agent").ifEmpty { UA }
+                    } catch (e: Exception) { UA }
+                }
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+                wv.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?, request: WebResourceRequest?
+                    ): android.webkit.WebResourceResponse? {
+                        val u = request?.url?.toString() ?: return null
+                        if (isMedia(u)) {
+                            val headers = request.requestHeaders ?: emptyMap()
+                            handler.post { onCandidate(u, headers) }
+                        }
+                        return null
+                    }
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?, request: WebResourceRequest?
+                    ): Boolean {
+                        val u = request?.url?.toString() ?: return false
+                        if (isMedia(u)) {
+                            val headers = request.requestHeaders ?: emptyMap()
+                            handler.post { onCandidate(u, headers) }
+                            return true
+                        }
+                        return false
+                    }
+                }
+                // 轮询页面:点播放键、video 标签 src、performance 资源记录
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (done) return
+                        val js = """(function(){try{var out=[];
+                            document.querySelectorAll('video').forEach(function(v){
+                              try{v.muted=true;var p=v.play();if(p)p.catch(function(){})}catch(e){}
+                              if(v.currentSrc)out.push(v.currentSrc);
+                              if(v.src)out.push(v.src);});
+                            document.querySelectorAll('source').forEach(function(s){
+                              if(s.src)out.push(s.src);});
+                            try{performance.getEntriesByType('resource').forEach(function(r){
+                              out.push(r.name);});}catch(e){}
+                            var b=document.querySelector(
+                              '.vjs-big-play-button,.plyr__control--overlaid,' +
+                              '[class*=play-btn],[class*=playBtn],[id*=play]');
+                            if(b){try{b.click()}catch(e){}}
+                            return JSON.stringify(out);}catch(e){return '[]'}})()"""
+                        try {
+                            wv.evaluateJavascript(js) { value ->
+                                if (done || value.isNullOrEmpty() || value == "null")
+                                    return@evaluateJavascript
+                                try {
+                                    val inner = JSONObject("{\"v\":$value}").optString("v")
+                                    val arr = JSONArray(inner)
+                                    for (i in 0 until arr.length()) {
+                                        val u = arr.optString(i)
+                                        if (isMedia(u)) onCandidate(u, emptyMap())
+                                        if (done) break
+                                    }
+                                } catch (e: Exception) { }
+                            }
+                        } catch (e: Exception) { }
+                        if (!done) handler.postDelayed(this, 1000L)
+                    }
+                }
+                pollRunnable = poll
+                handler.postDelayed(poll, 800L)
+                // 带源给的 Referer 打开播放页
+                val extra = HashMap<String, String>()
+                try {
+                    val obj = JSONObject(headerJson)
+                    val ref = obj.optString("Referer")
+                    if (ref.isNotEmpty()) extra["Referer"] = ref
+                } catch (e: Exception) { }
+                if (extra.isEmpty()) wv.loadUrl(pageUrl) else wv.loadUrl(pageUrl, extra)
+            } catch (e: Exception) {
+                handler.removeCallbacks(timeout)
+                finish(null, emptyMap(), "嗅探启动失败: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+
+        return {
+            handler.post {
+                if (!done) {
+                    done = true
+                    handler.removeCallbacks(timeout)
+                    cleanup()
+                }
+            }
+        }
+    }
+}
