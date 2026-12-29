@@ -328,8 +328,15 @@ class SettingsActivity : Activity() {
                         Toast.LENGTH_SHORT).show()
                 } else {
                     saveUrl(u)
-                    Toast.makeText(this@SettingsActivity, "已保存,返回首页加载",
+                    // 直接回主页面并强制加载新接口(地址没变也重新加载)
+                    prefs().edit().putBoolean("force_reload_config", true).apply()
+                    Toast.makeText(this@SettingsActivity, "已保存,回首页加载新接口",
                         Toast.LENGTH_SHORT).show()
+                    startActivity(Intent(this@SettingsActivity,
+                        MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    })
                     finish()
                 }
             }
@@ -392,12 +399,16 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(14), 0, 0)
         }
-        liveBtnRow.addView(Ui.chip(this, "保存直播订阅", true).apply {
+        liveBtnRow.addView(Ui.chip(this, "保存并加载", true).apply {
             setOnClickListener {
                 prefs().edit().putString("live_url",
                     liveEdit.text.toString().trim()).apply()
-                Toast.makeText(this@SettingsActivity, "已保存,去直播页看",
+                Toast.makeText(this@SettingsActivity, "已保存,去直播页加载",
                     Toast.LENGTH_SHORT).show()
+                // 直接进直播页加载新订阅
+                startActivity(Intent(this@SettingsActivity,
+                    LiveActivity::class.java))
+                finish()
             }
         })
         liveBtnRow.addView(Ui.chip(this, "清空").apply {
@@ -758,16 +769,25 @@ class SettingsActivity : Activity() {
                         if (kind == "vod") {
                             urlEdit?.setText(addr)
                             saveUrl(addr)
+                            prefs().edit()
+                                .putBoolean("force_reload_config", true).apply()
                             Toast.makeText(this,
-                                "接口文件已导入,返回首页加载",
+                                "接口文件已导入,回首页加载",
                                 Toast.LENGTH_LONG).show()
+                            startActivity(Intent(this,
+                                MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            })
                             finish()
                         } else {
                             liveEditRef?.setText(addr)
                             prefs().edit().putString("live_url", addr).apply()
                             Toast.makeText(this,
-                                "直播订阅已导入,去直播页看",
+                                "直播订阅已导入,去直播页加载",
                                 Toast.LENGTH_LONG).show()
+                            startActivity(Intent(this, LiveActivity::class.java))
+                            finish()
                         }
                     }
                 } catch (e: Exception) {
