@@ -46,6 +46,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProxyServer.start()
+        if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
 
         val root = LinearLayout(this).apply { rootLayout = this
