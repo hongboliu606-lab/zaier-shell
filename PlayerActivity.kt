@@ -1396,6 +1396,13 @@ class PlayerActivity : Activity() {
             override fun onSettings() {
                 startActivity(Intent(this@PlayerActivity, SettingsActivity::class.java))
             }
+            override fun speed(): Float = this@PlayerActivity.speed
+            override fun onSpeed(s: Float) {
+                speed = s
+                ctl()?.setPlaybackSpeed(s)
+                speedMenuBtn.text = "倍速${speedLabel(s)}"
+                poke()
+            }
         })
     }
 
