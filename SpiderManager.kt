@@ -539,11 +539,15 @@ object SpiderManager {
         } catch (e: Exception) { null }
     }
 
-    private fun dohUrl(raw: String): Pair<String, String?> {
+    private fun dohUrl(raw: String, useDoh: Boolean = true): Pair<String, String?> {
+        if (!useDoh) return raw to null
         if (ShellProxy.current != null) return raw to null // 开代理时域名交代理解析,不走 DoH 直连 IP
         val ctx = appCtx ?: return raw to null
-        val mode = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
-            .getString("doh", "off") ?: "off"
+        val prefs = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        // 直连优先且用户没手动选过 DoH 时,默认腾讯 DoH 解析,绕运营商 DNS 污染;
+        // 用户在设置里明确选了「关闭」则尊重关闭
+        val mode = if (prefs.contains("doh")) prefs.getString("doh", "off") ?: "off"
+            else if (prefs.getBoolean("direct_first", true)) "tencent" else "off"
         if (mode == "off") return raw to null
         val u = try { URL(raw) } catch (e: Exception) { return raw to null }
         if (u.protocol != "http") return raw to null
@@ -620,13 +624,105 @@ object SpiderManager {
             if (!f.exists()) throw Exception("本地文件不存在:$path")
             return f.readBytes()
         }
+        // 国内直连优化:连接重置/超时自动重试(第二次不用 DoH 直连 IP,
+        // 排除解析到坏 IP);GitHub 地址失败自动换 jsDelivr/gh-proxy
+        // 国内镜像;都失败给开代理提示,不只甩 SocketException。
+        val attempts = mutableListOf<Pair<String, Boolean>>()
+        val cands = cdnCandidates(normalizeUrl(url))
+        attempts.add(cands[0] to true)
+        attempts.add(cands[0] to false) // 重置重试:换解析方式再直连一次
+        cands.drop(1).forEach { attempts.add(it to true) }
+        var lastErr: Exception? = null
+        for ((i, att) in attempts.withIndex()) {
+            try {
+                // 非最后一次尝试收短超时,坏地址不长时间卡住
+                val t = if (i < attempts.size - 1)
+                    minOf(timeoutMs, 10000) else timeoutMs
+                return httpGetOnce(att.first, t, ua, att.second)
+            } catch (e: Exception) {
+                lastErr = e
+                val msg = e.message ?: ""
+                val httpCode = Regex("^HTTP (\\d+)").find(msg)
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                // 明确的 HTTP 4xx(404 等)重试/换镜像没用,直接报;
+                // 网络异常与 5xx 才继续下一次尝试
+                if (httpCode != null && httpCode in 400..499) throw e
+                if (i < attempts.size - 1) {
+                    try { Thread.sleep(if (i == 0) 400 else 900) }
+                    catch (ie: InterruptedException) {
+                        Thread.currentThread().interrupt(); throw e
+                    }
+                }
+            }
+        }
+        val err = lastErr ?: Exception("请求失败")
+        throw Exception(directFailHint(err), err)
+    }
+
+    /** 失败提示:直连被重置/超时多半源站在境外,提示开代理。 */
+    private fun directFailHint(e: Exception): String {
+        val base = describeError(e)
+        val netFail = e is java.net.SocketException ||
+            e is java.net.SocketTimeoutException ||
+            e is java.net.UnknownHostException ||
+            e is javax.net.ssl.SSLException ||
+            e is java.io.EOFException ||
+            (e.message ?: "").contains("reset", true) ||
+            (e.message ?: "").contains("timed out", true)
+        if (!netFail) return base
+        return if (ShellProxy.current != null)
+            "经壳子代理仍连接失败,检查代理地址/节点是否可用。原始错误:$base"
+        else
+            "直连失败(连接被重置/超时),已自动重试并换镜像。" +
+            "源站可能在境外:开代理软件,或在设置→代理填地址再试。原始错误:$base"
+    }
+
+    /**
+     * GitHub 地址的国内镜像候选(原地址在前,镜像兜底):
+     * raw.githubusercontent.com <-> cdn.jsdelivr.net/gh,
+     * 再加 gh-proxy.com/gh-proxy.org。非 GitHub 地址只有原地址。
+     */
+    private fun cdnCandidates(url: String): List<String> {
+        val out = mutableListOf(url)
+        try {
+            val u = URL(url)
+            val seg = u.path.trim('/').split('/')
+            when (u.host.lowercase()) {
+                "raw.githubusercontent.com" -> if (seg.size >= 4) {
+                    val jsd = "https://cdn.jsdelivr.net/gh/${seg[0]}/${seg[1]}" +
+                        "@${seg[2]}/" + seg.drop(3).joinToString("/") +
+                        (if (u.query.isNullOrEmpty()) "" else "?${u.query}")
+                    out.add(jsd)
+                    out.add("https://gh-proxy.com/$url")
+                    out.add("https://gh-proxy.org/$url")
+                }
+                "cdn.jsdelivr.net" -> if (seg.size >= 4 && seg[0] == "gh" &&
+                        seg[2].contains('@')) {
+                    val repo = seg[2].substringBefore('@')
+                    val branch = seg[2].substringAfter('@')
+                    out.add("https://raw.githubusercontent.com/${seg[1]}/" +
+                        "$repo/$branch/" + seg.drop(3).joinToString("/") +
+                        (if (u.query.isNullOrEmpty()) "" else "?${u.query}"))
+                    out.add("https://gh-proxy.com/$url")
+                }
+                "github.com" -> {
+                    out.add("https://gh-proxy.com/$url")
+                    out.add("https://gh-proxy.org/$url")
+                }
+            }
+        } catch (e: Exception) { }
+        return out.distinct()
+    }
+
+    private fun httpGetOnce(url: String, timeoutMs: Int, ua: String,
+                            useDoh: Boolean): ByteArray {
         // 手动跟随重定向:HttpURLConnection 不跟 http<->https 跨协议跳转,
         // 嗷呜等接口 302 到 https 就报 HTTP 302。相对 Location 按当前
         // 逻辑地址解析;每跳重新走 normalizeUrl(中文域名)+dohUrl。
         var logical = normalizeUrl(url)
         var hops = 0
         while (true) {
-            val (realUrl, hostHeader) = dohUrl(logical)
+            val (realUrl, hostHeader) = dohUrl(logical, useDoh)
             val conn = ShellProxy.openConnection(realUrl)
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
