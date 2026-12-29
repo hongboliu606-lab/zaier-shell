@@ -168,6 +168,7 @@ class PlayerBar(
 /** 自绘播放图标:半透明圆底+白色图形,避开 ⏸ 等 emoji 的橙色方块渲染。 */
 object PlayIcons {
     const val PLAY = 0; const val PAUSE = 1; const val PREV = 2; const val NEXT = 3
+    const val CAST = 4; const val INFO = 5
     fun drawable(ctx: Context, kind: Int, sizeDp: Int, circle: Boolean): Drawable {
         val s = Ui.dp(ctx, sizeDp).coerceAtLeast(8)
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
@@ -207,6 +208,27 @@ object PlayIcons {
             PREV -> { // 竖线 + 双三角朝左
                 c.drawRect(cx - s * 0.30f, cy - s * 0.22f, cx - s * 0.24f, cy + s * 0.22f, paint)
                 triL(-s * 0.02f, s * 0.26f, s * 0.42f); triL(s * 0.22f, s * 0.26f, s * 0.42f)
+            }
+            CAST -> { // 矩形屏 + 左下 WiFi 扇形(参考投屏图标)
+                val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = s * 0.07f
+                }
+                c.drawRoundRect(s * 0.08f, s * 0.16f, s * 0.92f, s * 0.78f, s * 0.06f, s * 0.06f, stroke)
+                c.drawCircle(s * 0.22f, s * 0.64f, s * 0.055f, paint)
+                for (r in floatArrayOf(0.16f, 0.27f)) {
+                    c.drawArc(s * 0.22f - s * r, s * 0.64f - s * r,
+                        s * 0.22f + s * r, s * 0.64f + s * r, -90f, 90f, false, stroke)
+                }
+            }
+            INFO -> { // 圆圈 + i
+                val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = s * 0.07f
+                }
+                c.drawCircle(cx, cy, s * 0.40f, stroke)
+                c.drawCircle(cx, cy - s * 0.18f, s * 0.055f, paint)
+                val bw = s * 0.09f
+                c.drawRoundRect(cx - bw / 2, cy - s * 0.05f, cx + bw / 2, cy + s * 0.24f,
+                    bw / 2, bw / 2, paint)
             }
             NEXT -> {
                 tri(-s * 0.22f, s * 0.26f, s * 0.42f); tri(s * 0.02f, s * 0.26f, s * 0.42f)
