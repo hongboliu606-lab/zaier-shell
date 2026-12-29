@@ -1255,6 +1255,11 @@ class PlayerActivity : Activity() {
             if (ijkSurface.holder.surface?.isValid == true)
                 MPVLib.attachSurface(ijkSurface.holder.surface)
             MPVLib.addObserver(object : MPVLib.EventObserver {
+                override fun eventProperty(property: String) { }
+                override fun eventProperty(property: String, value: Long) { }
+                override fun eventProperty(property: String, value: Double) { }
+                override fun eventProperty(property: String, value: Boolean) { }
+                override fun eventProperty(property: String, value: String) { }
                 override fun event(eventId: Int) {
                     // MPV_EVENT_END_FILE = 7;eof-reached 为真才是播完
                     if (eventId == 7) handler.post {
