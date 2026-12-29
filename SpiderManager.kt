@@ -29,6 +29,7 @@ object SpiderManager {
     /** 记录 app Context 供 DoH 读设置;各页 onCreate 调一次。 */
     fun initCtx(ctx: Context) {
         appCtx = ctx.applicationContext
+        ShellProxy.apply(ctx) // 壳子单独代理:装全局 ProxySelector,保存后即时生效
         JarSpider.ensureTvDatabase(ctx) // guard 载荷开 databases/tv 前预建
         ProxyServer.start() // jar/py 播放代理地址靠 9978,进任何页都确保在跑
     }
@@ -89,6 +90,7 @@ object SpiderManager {
                 if (!started) {
                     if (!Python.isStarted()) Python.start(AndroidPlatform(ctx.applicationContext))
                     started = true
+                    ShellProxy.applyPython() // py 源 requests 走代理环境变量
                 }
             }
         }
@@ -456,7 +458,7 @@ object SpiderManager {
             return null
         }
         return try {
-            val c = URL(api).openConnection() as HttpURLConnection
+            val c = ShellProxy.openConnection(api)
             c.connectTimeout = 5000; c.readTimeout = 5000
             c.setRequestProperty("Accept", "application/dns-json")
             val text = try { String(c.inputStream.readBytes(), Charsets.UTF_8) }
@@ -472,6 +474,7 @@ object SpiderManager {
     }
 
     private fun dohUrl(raw: String): Pair<String, String?> {
+        if (ShellProxy.current != null) return raw to null // 开代理时域名交代理解析,不走 DoH 直连 IP
         val ctx = appCtx ?: return raw to null
         val mode = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getString("doh", "off") ?: "off"
@@ -498,7 +501,7 @@ object SpiderManager {
         var hops = 0
         while (true) {
             val (realUrl, hostHeader) = dohUrl(logical)
-            val conn = URL(realUrl).openConnection() as HttpURLConnection
+            val conn = ShellProxy.openConnection(realUrl)
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
             // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
