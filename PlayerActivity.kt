@@ -215,14 +215,14 @@ class PlayerActivity : Activity() {
         bottomBox.addView(PlayerBar(this, { ctl() }, speed, false))
         val menuRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0x99000000.toInt())
-            setPadding(d(6), d(4), d(6), d(8))
+            setBackgroundColor(0x66000000)
+            setPadding(d(6), d(1), d(6), d(3))
         }
         fun menu(label: String, click: () -> Unit): TextView =
-            menuText(label, 15f).apply {
+            menuText(label, 13f).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setPadding(d(2), d(8), d(2), d(8))
+                setPadding(d(2), d(4), d(2), d(5))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener { click(); poke() }
             }
