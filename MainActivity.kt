@@ -185,15 +185,19 @@ class MainActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(28), dp(8), dp(28), dp(12))
+            setPadding(dp(16), dp(6), dp(16), dp(10))
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
-                text = "$sym\n$label"; textSize = 13f; gravity = Gravity.CENTER
+                text = android.text.SpannableString("$sym\n$label").apply {
+                    setSpan(android.text.style.AbsoluteSizeSpan(18, true), 0, sym.length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(12, true), sym.length + 1, length, 0)
+                }
+                gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
                 setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
-                if (selected) background = Ui.round(Color.WHITE, 22, this@MainActivity)
-                setPadding(dp(26), dp(5), dp(26), dp(5))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                if (selected) background = Ui.round(Color.WHITE, 18, this@MainActivity)
+                setPadding(0, dp(4), 0, dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(dp(14), 0, dp(14), 0) }
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", "影视", true) { })
