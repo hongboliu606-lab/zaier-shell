@@ -11,6 +11,8 @@ import android.os.Looper
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
@@ -26,6 +28,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONArray
+import tv.danmaku.ijk.media.player.IjkMediaPlayer
+import tv.danmaku.ijk.media.player.IMediaPlayer
+import tv.danmaku.ijk.media.player.misc.ITrackInfo
 import org.json.JSONObject
 import kotlin.math.abs
 
@@ -36,6 +41,13 @@ import kotlin.math.abs
  */
 class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
+    private var ijk: IjkMediaPlayer? = null
+    private var kernel = "exo"   // exo / ijk
+    private lateinit var ijkSurface: SurfaceView
+    private var ijkVideoW = 0
+    private var ijkVideoH = 0
+    private lateinit var kernelMenuBtn: TextView
+    private lateinit var infoMenuBtn: TextView
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var hint: TextView
@@ -77,7 +89,21 @@ class PlayerActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable {
-        if (player?.isPlaying == true) setControls(false)
+        if (ctl()?.isPlaying == true) setControls(false)
+    }
+
+    /** 当前内核的统一控制接口。 */
+    private fun ctl(): PlayCtl? = if (kernel == "ijk") ijk?.let { IjkCtl(it) }
+        else player?.let { ExoCtl(it) }
+
+    private class IjkCtl(private val p: IjkMediaPlayer) : PlayCtl {
+        override val isPlaying get() = try { p.isPlaying } catch (e: Exception) { false }
+        override val duration get() = try { p.duration } catch (e: Exception) { 0L }
+        override val currentPosition get() = try { p.currentPosition } catch (e: Exception) { 0L }
+        override fun play() { try { p.start() } catch (e: Exception) { } }
+        override fun pause() { try { p.pause() } catch (e: Exception) { } }
+        override fun seekTo(pos: Long) { try { p.seekTo(pos) } catch (e: Exception) { } }
+        override fun setPlaybackSpeed(s: Float) { try { p.setSpeed(s) } catch (e: Exception) { } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,11 +131,24 @@ class PlayerActivity : Activity() {
         } catch (e: Exception) { }
         ratio = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("player_ratio", "裁剪") ?: "裁剪"
+        kernel = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getString("default_player", "exo") ?: "exo"
 
         val d = { v: Int -> Ui.dp(this, v) }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply { useController = false }
         root.addView(playerView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        ijkSurface = SurfaceView(this).apply { visibility = View.GONE }
+        root.addView(ijkSurface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        ijkSurface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(h: SurfaceHolder) {
+                try { ijk?.setSurface(h.surface) } catch (e: Exception) { }
+            }
+            override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { }
+            override fun surfaceDestroyed(h: SurfaceHolder) {
+                try { ijk?.setSurface(null) } catch (e: Exception) { }
+            }
+        })
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyRatio() }
 
         // 顶部:返回 + 片名集名 + 横竖屏
@@ -154,7 +193,7 @@ class PlayerActivity : Activity() {
         }
         playBtn = circleBtn("⏸", 68).apply {
             setOnClickListener {
-                val p = player ?: return@setOnClickListener
+                val p = ctl() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
                 refreshPlayBtn(); poke()
             }
@@ -171,7 +210,7 @@ class PlayerActivity : Activity() {
 
         // 底部:进度条(PlayerBar,含快进快退10s) + 菜单行
         bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bottomBox.addView(PlayerBar(this, { player }, speed, false))
+        bottomBox.addView(PlayerBar(this, { ctl() }, speed, false))
         val menuRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x99000000.toInt())
@@ -184,7 +223,10 @@ class PlayerActivity : Activity() {
                 setOnClickListener { click(); poke() }
             }
         menuRow.addView(menu("选集") { togglePanel("ep") })
-        menuRow.addView(menu("EXO") { togglePanel("exo") })
+        kernelMenuBtn = menu("内核 ${kernel.uppercase()}") { togglePanel("kernel") }
+        menuRow.addView(kernelMenuBtn)
+        infoMenuBtn = menu(kernel.uppercase()) { togglePanel("exo") }
+        menuRow.addView(infoMenuBtn)
         speedMenuBtn = menu("倍速 ${speedLabel(speed)}") { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
         ratioMenuBtn = menu("屏显 $ratio") { togglePanel("ratio") }
@@ -217,7 +259,7 @@ class PlayerActivity : Activity() {
         // 单击(onSingleTapUp)永远触发不了,控制层点不出来。
         val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
-                seekStartPos = player?.currentPosition ?: 0L
+                seekStartPos = ctl()?.currentPosition ?: 0L
                 seekTarget = -1L
                 return true
             }
@@ -230,7 +272,7 @@ class PlayerActivity : Activity() {
             }
             override fun onLongPress(e: MotionEvent) {
                 // 长按倍速快进,松手恢复;触发后不再走单击
-                val exo = player ?: return
+                val exo = ctl() ?: return
                 longPressing = true
                 val lp = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("longpress_speed", 3f)
                 val fast = maxOf(lp, speed)
@@ -240,7 +282,7 @@ class PlayerActivity : Activity() {
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
-                val exo = player ?: return false
+                val exo = ctl() ?: return false
                 if (e1 == null) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
@@ -260,10 +302,10 @@ class PlayerActivity : Activity() {
             if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) {
                 if (longPressing) {
                     longPressing = false
-                    player?.setPlaybackSpeed(speed)
+                    ctl()?.setPlaybackSpeed(speed)
                     hint.visibility = View.GONE
                 } else if (seekTarget >= 0) {
-                    player?.seekTo(seekTarget)
+                    ctl()?.seekTo(seekTarget)
                     seekTarget = -1L
                     hint.postDelayed({ hint.visibility = View.GONE }, 600)
                 } else {
@@ -273,6 +315,7 @@ class PlayerActivity : Activity() {
             true // 必须消费,否则抬起事件到不了,单击失效
         }
         playerView.setOnTouchListener(touchListener)
+        ijkSurface.setOnTouchListener(touchListener)
         // 9:16 等模式下播放区外的黑边也要能点出控制层
         root.setOnTouchListener(touchListener)
         // 控制层本身挡住触摸,点按钮/面板时不误触发显隐切换
@@ -313,7 +356,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun refreshPlayBtn() {
-        playBtn.text = if (player?.isPlaying == true) "⏸" else "▶"
+        playBtn.text = if (ctl()?.isPlaying == true) "⏸" else "▶"
     }
 
     private fun refreshEpBtns() {
@@ -366,10 +409,16 @@ class PlayerActivity : Activity() {
                     }
                 }
             }
+            "kernel" -> listOf("exo" to "EXO", "ijk" to "IJK").forEach { (k, label) ->
+                addChip(label, k == kernel) {
+                    panel.visibility = View.GONE; panelKind = ""
+                    switchKernel(k)
+                }
+            }
             "speed" -> floatArrayOf(0.5f, 1f, 1.25f, 1.5f, 2f, 3f, 5f).forEach { s ->
                 addChip(speedLabel(s), s == speed) {
                     speed = s
-                    player?.setPlaybackSpeed(s)
+                    ctl()?.setPlaybackSpeed(s)
                     speedMenuBtn.text = "倍速 ${speedLabel(s)}"
                     panel.visibility = View.GONE; panelKind = ""
                 }
@@ -386,7 +435,7 @@ class PlayerActivity : Activity() {
             }
         }
         if (kind == "exo") {
-            panel.addView(exoInfoView())
+            panel.addView(if (kernel == "ijk") ijkInfoView() else exoInfoView())
         } else {
             scroll.addView(row)
             panel.addView(scroll)
@@ -455,6 +504,7 @@ class PlayerActivity : Activity() {
     /** 屏显比例:9:16 居中定框 / 原屏 FIT / 裁剪 ZOOM / 铺满 FILL。 */
     private fun applyRatio() {
         if (!::playerView.isInitialized) return
+        layoutIjk()
         when (ratio) {
             "原屏" -> {
                 playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -482,6 +532,95 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** IJK Surface 按屏显比例定框:9:16/原屏 FIT、裁剪 ZOOM、铺满 FILL。 */
+    private fun layoutIjk() {
+        if (!::ijkSurface.isInitialized || kernel != "ijk") return
+        val rw = root.width; val rh = root.height
+        if (rw <= 0 || rh <= 0) return
+        var w = rw; var h = rh
+        val vw = ijkVideoW; val vh = ijkVideoH
+        when (ratio) {
+            "铺满" -> { }
+            "9:16" -> { w = rh * 9 / 16; h = rh; if (w > rw) { w = rw; h = rw * 16 / 9 } }
+            else -> if (vw > 0 && vh > 0) {
+                val zoom = ratio == "裁剪"
+                val scale = if (zoom) maxOf(rw.toFloat() / vw, rh.toFloat() / vh)
+                    else minOf(rw.toFloat() / vw, rh.toFloat() / vh)
+                w = (vw * scale).toInt(); h = (vh * scale).toInt()
+            }
+        }
+        val cur = ijkSurface.layoutParams
+        if (cur.width != w || cur.height != h)
+            ijkSurface.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+    }
+
+    private fun switchKernel(k: String) {
+        if (k == kernel) return
+        val pos = ctl()?.currentPosition ?: 0L
+        kernel = k
+        getSharedPreferences("zaier", MODE_PRIVATE).edit()
+            .putString("default_player", k).apply()
+        kernelMenuBtn.text = "内核 ${k.uppercase()}"
+        infoMenuBtn.text = k.uppercase()
+        Toast.makeText(this, "已切换到 ${k.uppercase()} 内核", Toast.LENGTH_SHORT).show()
+        if (curUrl.isNotEmpty()) startPlay(curUrl, curHeader, pos)
+    }
+
+    /** IJK 播放信息:内核/解码/视频音频参数(同 EXO 面板样式)。 */
+    private fun ijkInfoView(): View {
+        val d = { v: Int -> Ui.dp(this, v) }
+        val p = ijk
+        val lines = mutableListOf<String>()
+        lines.add("内核: IJKPlayer (FFmpeg)")
+        if (p == null) {
+            lines.add("未在播放")
+        } else {
+            val vw = try { p.videoWidth } catch (e: Exception) { 0 }
+            val vh = try { p.videoHeight } catch (e: Exception) { 0 }
+            val fps = try { p.videoOutputFramesPerSecond } catch (e: Exception) { 0f }
+            val br = try { p.bitRate } catch (e: Exception) { 0L }
+            var vCodec = ""; var aCodec = ""; var aRate = ""; var aCh = ""
+            try {
+                p.trackInfo?.forEach { t ->
+                    val f = t.format
+                    val name = f?.getString("codec_name") ?: ""
+                    when (t.trackType) {
+                        ITrackInfo.MEDIA_TRACK_TYPE_VIDEO -> vCodec = name
+                        ITrackInfo.MEDIA_TRACK_TYPE_AUDIO -> {
+                            aCodec = name
+                            aRate = f?.getString("sample_rate") ?: ""
+                            aCh = f?.getString("channel_layout") ?: ""
+                        }
+                    }
+                }
+            } catch (e: Exception) { }
+            lines.add("视频: ${vw}×${vh}" +
+                (if (fps > 0) "  ${"%.0f".format(fps)}fps" else "") +
+                (if (vCodec.isNotEmpty()) "  $vCodec" else "") +
+                (if (br > 0) "  ${"%.2f Mbps".format(br / 1_000_000f)}" else ""))
+            lines.add("视频解码: 硬解 (MediaCodec,失败自动软解)")
+            lines.add("音频: " + (if (aCodec.isNotEmpty()) aCodec else "未知") +
+                (if (aCh.isNotEmpty()) "  $aCh" else "") +
+                (if (aRate.isNotEmpty()) "  ${aRate}Hz" else ""))
+            lines.add("音频解码: 软解 (FFmpeg)")
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(12), d(16), d(12))
+        }
+        lines.forEach { line ->
+            box.addView(TextView(this).apply {
+                text = line; textSize = 15f; setTextColor(Color.WHITE)
+                setPadding(0, d(3), 0, d(3))
+            })
+        }
+        box.addView(Ui.chip(this, "关闭", false).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(8) }
+            setOnClickListener { panel.visibility = View.GONE; panelKind = ""; poke() }
+        })
+        return box
+    }
+
     private fun switchEp(idx: Int) {
         if (idx == epIndex || idx !in episodes.indices) { poke(); return }
         resolveAndPlay(idx, 0L)
@@ -490,9 +629,9 @@ class PlayerActivity : Activity() {
 
     private fun refreshCurrent() {
         if (epIndex in episodes.indices && key.isNotEmpty()) {
-            resolveAndPlay(epIndex, player?.currentPosition ?: 0L)
+            resolveAndPlay(epIndex, ctl()?.currentPosition ?: 0L)
         } else if (curUrl.isNotEmpty()) {
-            startPlay(curUrl, curHeader, player?.currentPosition ?: 0L)
+            startPlay(curUrl, curHeader, ctl()?.currentPosition ?: 0L)
         }
     }
 
@@ -537,6 +676,10 @@ class PlayerActivity : Activity() {
     }
 
     private fun startPlay(url: String, headerJson: String, pos: Long) {
+        if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
+        ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }; ijk = null
+        ijkSurface.visibility = View.GONE
+        playerView.visibility = View.VISIBLE
         val headers = mutableMapOf<String, String>()
         try {
             val obj = JSONObject(headerJson)
@@ -600,16 +743,71 @@ class PlayerActivity : Activity() {
         refreshPlayBtn()
     }
 
+    private fun startIjk(url: String, headerJson: String, pos: Long) {
+        player?.release(); player = null
+        playerView.visibility = View.GONE
+        ijkSurface.visibility = View.VISIBLE
+        val headers = mutableMapOf<String, String>()
+        try {
+            val obj = JSONObject(headerJson)
+            val it = obj.keys()
+            while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
+        } catch (e: Exception) { }
+        ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }
+        ijkVideoW = 0; ijkVideoH = 0
+        val p = IjkMediaPlayer()
+        ijk = p
+        try {
+            IjkMediaPlayer.loadLibrariesOnce(null)
+            IjkMediaPlayer.native_profileBegin("libijkplayer.so")
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0L)
+            if (ijkSurface.holder.surface?.isValid == true)
+                p.setSurface(ijkSurface.holder.surface)
+            p.setOnPreparedListener {
+                if (pos > 0) p.seekTo(pos)
+                try { p.setSpeed(speed) } catch (e: Exception) { }
+                p.start(); refreshPlayBtn(); poke()
+            }
+            p.setOnVideoSizeChangedListener { _, w, h, _, _ ->
+                ijkVideoW = w; ijkVideoH = h; layoutIjk()
+                if (!manualOrientation && w > 0 && h > 0 &&
+                    getSharedPreferences("zaier", MODE_PRIVATE)
+                        .getBoolean("auto_orientation", true)) {
+                    landscape = w >= h
+                    requestedOrientation = if (landscape)
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    rotateBtn.text = if (landscape) "竖屏" else "横屏"
+                }
+            }
+            p.setOnErrorListener { _, what, extra ->
+                Toast.makeText(this, "IJK播放失败: $what/$extra", Toast.LENGTH_LONG).show()
+                true
+            }
+            p.setOnCompletionListener { refreshPlayBtn() }
+            if (headers.isNotEmpty()) p.setDataSource(url, headers) else p.setDataSource(url)
+            p.prepareAsync()
+        } catch (e: Exception) {
+            Toast.makeText(this, "IJK启动失败: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+        applyRatio(); refreshPlayBtn()
+    }
+
     override fun onStop() {
         super.onStop()
-        player?.pause()
+        ctl()?.pause()
     }
 
     override fun finish() {
         // 把当前集/进度/倍速带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
             putExtra("epIndex", epIndex)
-            putExtra("pos", player?.currentPosition ?: 0L)
+            putExtra("pos", ctl()?.currentPosition ?: 0L)
             putExtra("speed", speed)
         })
         super.finish()
@@ -619,6 +817,8 @@ class PlayerActivity : Activity() {
         handler.removeCallbacks(hideRunnable)
         player?.release()
         player = null
+        ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }
+        ijk = null
         super.onDestroy()
     }
 }
