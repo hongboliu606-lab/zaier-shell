@@ -3,10 +3,14 @@ package com.zaier.shell
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.os.Bundle
-import android.view.View
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import org.json.JSONArray
@@ -14,111 +18,172 @@ import org.json.JSONObject
 import java.net.URL
 import kotlin.concurrent.thread
 
+/** 首页:直接进当前源的分类+海报页,顶部栏/源弹窗/底部导航/设置。 */
 class MainActivity : Activity() {
     private val defaultConfig =
         "https://cdn.jsdelivr.net/gh/hongboliu606-lab/tvbox@main/tvbox.json"
-    private lateinit var urlEdit: EditText
     private lateinit var status: TextView
-    private lateinit var listView: ListView
+    private lateinit var catRow: LinearLayout
+    private lateinit var grid: GridView
+    private lateinit var moreBtn: Button
+    private lateinit var siteNameTv: TextView
+    private lateinit var searchRow: LinearLayout
+    private lateinit var searchEdit: EditText
+    private val items = mutableListOf<JSONObject>()
+    private lateinit var adapter: VodAdapter
     private var sites = JSONArray()
     private var configUrl = ""
+    private var curSite: JSONObject? = null
+    private var curKey = ""
+    private var curTid: String? = null
+    private var curPage = 1
+    private var searching = false
+
+    private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
+    private fun dp(v: Int) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProxyServer.start()
-        val prefs = getSharedPreferences("zaier", MODE_PRIVATE)
-        configUrl = prefs.getString("config_url", defaultConfig) ?: defaultConfig
+        configUrl = prefs().getString("config_url", defaultConfig) ?: defaultConfig
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Ui.BG_DARK)
-            setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16),
-                Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#A8D8D0"), Color.parseColor("#3FA97C"),
+                    Color.parseColor("#2E8B74")))
         }
-        val headerRow = LinearLayout(this).apply {
+        // 顶部栏:圆形图标 + 源名 | 搜索 收藏 源列表 最近
+        val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 12))
+            setPadding(dp(14), dp(12), dp(10), dp(6))
         }
-        val header = Ui.label(this, "崽儿壳子", 28f, true).apply {
+        topBar.addView(Ui.logo(this, 42))
+        siteNameTv = TextView(this).apply {
+            text = "加载中…"; textSize = 19f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(10), 0, dp(4), 0) }
+            setOnClickListener { showSitePicker() }
+        }
+        topBar.addView(siteNameTv)
+        fun iconBtn(sym: String, act: () -> Unit) = TextView(this).apply {
+            text = sym; textSize = 21f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(7), dp(4), dp(7), dp(4))
+            setOnClickListener { act() }
+        }
+        topBar.addView(iconBtn("🔍") {
+            searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (searchRow.visibility == View.VISIBLE) searchEdit.requestFocus()
+        })
+        topBar.addView(iconBtn("☆") { Store.showList(this, "收藏", "favs") })
+        topBar.addView(iconBtn("☰") { showSitePicker() })
+        topBar.addView(iconBtn("🕐") { Store.showList(this, "最近观看", "recents") })
+        root.addView(topBar)
+
+        // 搜索行(默认隐藏)
+        searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(2), dp(14), dp(4))
+        }
+        searchEdit = EditText(this).apply {
+            hint = "在当前源内搜索"; setSingleLine(true); textSize = 14f
+            setTextColor(Color.WHITE); setHintTextColor(0xCCFFFFFF.toInt())
+            background = Ui.round(0x55000000, 18, this@MainActivity)
+            minHeight = 0; minimumHeight = 0
+            setPadding(dp(16), dp(7), dp(16), dp(7))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setOnEditorActionListener { _, _, _ -> doSearchFromBox(); true }
         }
-        val settingsBtn = Ui.chip(this, "⚙").apply {
-            setOnClickListener { showSettings() }
+        val searchBtn = Ui.chip(this, "搜", true).apply {
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
+            setOnClickListener { doSearchFromBox() }
         }
-        val favBtn = Ui.chip(this, "☆").apply {
+        searchRow.addView(searchEdit); searchRow.addView(searchBtn)
+        root.addView(searchRow)
+
+        // 分类胶囊
+        val catScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        catScroll.addView(catRow)
+        root.addView(catScroll)
+
+        status = TextView(this).apply {
+            text = "正在加载配置…"; textSize = 13f; setTextColor(0xE6FFFFFF.toInt())
+            setPadding(dp(16), dp(2), dp(16), dp(4))
+        }
+        root.addView(status)
+
+        grid = GridView(this).apply {
+            numColumns = 3
+            horizontalSpacing = dp(10); verticalSpacing = dp(12)
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        adapter = VodAdapter(); grid.adapter = adapter
+        root.addView(grid)
+        moreBtn = Ui.chip(this, "加载下一页").apply {
+            visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) }
-            setOnClickListener { Store.showList(this@MainActivity, "收藏", "favs") }
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(2), 0, dp(6)) }
+            setOnClickListener { if (!searching) loadCategory(curTid, curPage + 1, true) }
         }
-        val recentBtn = Ui.chip(this, "🕐").apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, 0, Ui.dp(this@MainActivity, 6), 0) }
-            setOnClickListener { Store.showList(this@MainActivity, "最近观看", "recents") }
+        root.addView(moreBtn)
+
+        // 底部导航:首页 / 最近 / 设置
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(28), dp(8), dp(28), dp(12))
         }
-        headerRow.addView(header); headerRow.addView(favBtn)
-        headerRow.addView(recentBtn); headerRow.addView(settingsBtn)
-        root.addView(headerRow)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        urlEdit = EditText(this).apply {
-            setText(configUrl); hint = "配置地址"; setSingleLine(true)
-            setTextColor(Color.WHITE); setHintTextColor(0xFF9FC4B8.toInt())
-            background = Ui.round(Ui.CARD, 10, this@MainActivity)
-            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 10),
-                Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val loadBtn = Ui.chip(this, "加载", true).apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(Ui.dp(this@MainActivity, 10), 0, 0, 0) }
-        }
-        row.addView(urlEdit); row.addView(loadBtn)
-        status = Ui.label(this, "正在加载配置…", 15f).apply {
-            setPadding(0, Ui.dp(this@MainActivity, 12), 0, Ui.dp(this@MainActivity, 8))
-        }
-        listView = ListView(this).apply { divider = null; dividerHeight = Ui.dp(this@MainActivity, 10) }
-        row.visibility = View.GONE
-        root.addView(row); root.addView(status); root.addView(listView)
+        fun navBtn(sym: String, selected: Boolean, act: () -> Unit): TextView =
+            TextView(this).apply {
+                text = sym; textSize = 24f; gravity = Gravity.CENTER
+                setTextColor(if (selected) Color.parseColor("#1B4D3E") else Color.WHITE)
+                if (selected) background = Ui.round(Color.WHITE, 22, this@MainActivity)
+                setPadding(dp(26), dp(5), dp(26), dp(5))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener { act() }
+            }
+        bottom.addView(navBtn("🎬", true) { })
+        bottom.addView(navBtn("▶", false) { Store.showList(this, "最近观看", "recents") })
+        bottom.addView(navBtn("⚙", false) { showSettings() })
+        root.addView(bottom)
         setContentView(root)
 
-        loadBtn.setOnClickListener {
-            configUrl = urlEdit.text.toString().trim()
-            prefs.edit().putString("config_url", configUrl).apply()
-            loadConfig()
+        grid.setOnItemClickListener { _, _, pos, _ ->
+            val vod = items.getOrNull(pos) ?: return@setOnItemClickListener
+            val site = curSite ?: return@setOnItemClickListener
+            startActivity(Intent(this, DetailActivity::class.java).apply {
+                putExtra("key", curKey)
+                putExtra("vodId", vod.optString("vod_id"))
+                putExtra("vodName", vod.optString("vod_name"))
+                putExtra("siteName", site.optString("name"))
+                putExtra("apiUrl", apiUrlOf(site))
+                putExtra("ext", extOf(site))
+                putExtra("pic", vod.optString("vod_pic"))
+            })
         }
-        listView.setOnItemClickListener { _, _, pos, _ -> openSite(pos) }
         loadConfig()
     }
 
-    private fun showSettings() {
-        val prefs = getSharedPreferences("zaier", MODE_PRIVATE)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 8),
-                Ui.dp(this@MainActivity, 20), 0)
-        }
-        box.addView(TextView(this).apply { text = "配置源地址 (tvbox.json)" })
-        val edit = EditText(this).apply {
-            setText(configUrl); setSingleLine(false)
-        }
-        box.addView(edit)
-        AlertDialog.Builder(this)
-            .setTitle("设置")
-            .setView(box)
-            .setPositiveButton("保存并加载") { _, _ ->
-                configUrl = edit.text.toString().trim()
-                urlEdit.setText(configUrl)
-                prefs.edit().putString("config_url", configUrl).apply()
-                loadConfig()
-            }
-            .setNeutralButton("恢复默认") { _, _ ->
-                configUrl = defaultConfig
-                urlEdit.setText(configUrl)
-                prefs.edit().putString("config_url", configUrl).apply()
-                loadConfig()
-            }
-            .setNegativeButton("取消", null)
-            .show()
+    private fun apiUrlOf(site: JSONObject): String {
+        val api = site.optString("api", "")
+        return try { URL(URL(configUrl), api).toString() } catch (e: Exception) { api }
+    }
+    private fun extOf(site: JSONObject): String {
+        val ext = site.opt("ext")?.toString() ?: ""
+        return if (ext == "null") "" else ext
     }
 
     private fun loadConfig() {
@@ -126,48 +191,371 @@ class MainActivity : Activity() {
         thread {
             try {
                 val text = String(SpiderManager.httpGetBytes(configUrl, 15000), Charsets.UTF_8)
-                val obj = JSONObject(text)
-                val arr = obj.optJSONArray("sites") ?: JSONArray()
+                val arr = JSONObject(text).optJSONArray("sites") ?: JSONArray()
                 runOnUiThread {
                     sites = arr
-                    val names = (0 until arr.length()).map {
-                        arr.optJSONObject(it)?.optString("name", "?") ?: "?"
+                    val lastKey = prefs().getString("lastSiteKey", "") ?: ""
+                    var pick: JSONObject? = null
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optJSONObject(i) ?: continue
+                        if (!s.optString("api").endsWith(".py")) continue
+                        if (pick == null) pick = s
+                        if (s.optString("key") == lastKey) { pick = s; break }
                     }
-                    listView.adapter = object : BaseAdapter() {
-                        override fun getCount() = names.size
-                        override fun getItem(p: Int) = names[p]
-                        override fun getItemId(p: Int) = p.toLong()
-                        override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
-                            val tv = Ui.label(this@MainActivity, names[p], 19f, true)
-                            tv.background = Ui.round(Ui.CARD, 14, this@MainActivity)
-                            tv.setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 18),
-                                Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 18))
-                            tv.gravity = Gravity.CENTER_VERTICAL
-                            return tv
-                        }
-                    }
-                    status.text = "共 ${arr.length()} 个站,点一个进去"
+                    if (pick != null) switchSite(pick)
+                    else status.text = "配置里没有可用的 py 源"
                 }
             } catch (e: Exception) {
-                runOnUiThread { status.text = "配置加载失败: ${e.message}" }
+                runOnUiThread { status.text = "配置加载失败: ${e.message}(点⚙换地址)" }
             }
         }
     }
 
-    private fun openSite(pos: Int) {
-        val site = sites.optJSONObject(pos) ?: return
-        val api = site.optString("api", "")
-        if (!api.endsWith(".py")) {
-            Toast.makeText(this, "简易版只支持 py 源,这个站暂不支持", Toast.LENGTH_LONG).show()
-            return
+    private fun switchSite(site: JSONObject) {
+        curSite = site
+        curKey = site.optString("key", "site")
+        siteNameTv.text = site.optString("name", "站点")
+        prefs().edit().putString("lastSiteKey", curKey).apply()
+        items.clear(); adapter.notifyDataSetChanged()
+        catRow.removeAllViews()
+        status.text = "正在加载源…"
+        SpiderManager.loadSpider(this, curKey, apiUrlOf(site), extOf(site)) { err ->
+            if (curSite !== site) return@loadSpider
+            if (err != null) status.text = "源加载失败: $err" else loadHome()
         }
-        val apiUrl = try { URL(URL(configUrl), api).toString() } catch (e: Exception) { api }
-        val ext = site.opt("ext")?.toString() ?: ""
-        startActivity(Intent(this, SiteActivity::class.java).apply {
-            putExtra("key", site.optString("key", "site$pos"))
-            putExtra("name", site.optString("name", "站点"))
-            putExtra("apiUrl", apiUrl)
-            putExtra("ext", if (ext == "null") "" else ext)
+    }
+
+    /** 源列表弹窗:搜索框 + 圆角条列表,当前源蓝字。 */
+    private fun showSitePicker() {
+        if (sites.length() == 0) {
+            Toast.makeText(this, "源列表还没加载好", Toast.LENGTH_SHORT).show(); return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.parseColor("#F2F2F2"), 22, this@MainActivity)
+            setPadding(dp(18), dp(16), dp(18), dp(12))
+        }
+        val kw = EditText(this).apply {
+            hint = "输入关键字搜索"; setSingleLine(true); textSize = 15f
+            background = Ui.round(Color.WHITE, 20, this@MainActivity)
+            setPadding(dp(18), dp(9), dp(18), dp(9))
+            minHeight = 0; minimumHeight = 0
+        }
+        box.addView(kw)
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(380))
+            setPadding(0, dp(10), 0, 0)
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(listBox); box.addView(scroll)
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        fun render(filter: String) {
+            listBox.removeAllViews()
+            for (i in 0 until sites.length()) {
+                val s = sites.optJSONObject(i) ?: continue
+                val name = s.optString("name", "?")
+                if (filter.isNotEmpty() && !name.contains(filter, true)) continue
+                val isCur = s.optString("key") == curKey
+                val tv = TextView(this).apply {
+                    text = name; textSize = 16f; gravity = Gravity.CENTER
+                    setTextColor(if (isCur) Color.parseColor("#1565C0") else Color.parseColor("#333333"))
+                    if (isCur) setTypeface(typeface, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE); cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), Color.parseColor("#DDDDDD"))
+                    }
+                    setPadding(dp(16), dp(11), dp(16), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                        setMargins(0, 0, 0, dp(9)) }
+                    setOnClickListener {
+                        if (!s.optString("api").endsWith(".py")) {
+                            Toast.makeText(this@MainActivity,
+                                "简易版只支持 py 源,这个站暂不支持", Toast.LENGTH_LONG).show()
+                        } else {
+                            dlg.dismiss(); switchSite(s)
+                        }
+                    }
+                }
+                listBox.addView(tv)
+            }
+        }
+        render("")
+        kw.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { render(e?.toString()?.trim() ?: "") }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    /** 设置:配置地址改/保存/恢复默认/历史。 */
+    private fun showSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.parseColor("#F2F2F2"), 22, this@MainActivity)
+            setPadding(dp(20), dp(18), dp(20), dp(14))
+        }
+        box.addView(TextView(this).apply {
+            text = "设置"; textSize = 20f; setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = "配置源地址 (tvbox.json)"; textSize = 13f
+            setTextColor(Color.parseColor("#666666"))
+            setPadding(0, dp(14), 0, dp(6))
+        })
+        val edit = EditText(this).apply {
+            setText(configUrl); textSize = 14f
+            background = Ui.round(Color.WHITE, 14, this@MainActivity)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        box.addView(edit)
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        fun applyUrl(url: String) {
+            val u = url.trim(); if (u.isEmpty()) return
+            configUrl = u
+            prefs().edit().putString("config_url", u).apply()
+            addHistory(u)
+            dlg.dismiss(); loadConfig()
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        btnRow.addView(Ui.chip(this, "保存并加载", true).apply {
+            setOnClickListener { applyUrl(edit.text.toString()) }
+        })
+        btnRow.addView(Ui.chip(this, "恢复默认").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(10), 0, 0, 0) }
+            setOnClickListener { applyUrl(defaultConfig) }
+        })
+        box.addView(btnRow)
+        val hist = history()
+        if (hist.length() > 0) {
+            box.addView(TextView(this).apply {
+                text = "配置历史(点选切换)"; textSize = 13f
+                setTextColor(Color.parseColor("#666666"))
+                setPadding(0, dp(18), 0, dp(8))
+            })
+            val scroll = ScrollView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(220))
+            }
+            val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            scroll.addView(listBox); box.addView(scroll)
+            fun renderHist() {
+                listBox.removeAllViews()
+                val h = history()
+                for (i in 0 until h.length()) {
+                    val url = h.optString(i)
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            setColor(Color.WHITE); cornerRadius = dp(20).toFloat()
+                            setStroke(dp(1), Color.parseColor("#DDDDDD"))
+                        }
+                        setPadding(dp(16), dp(8), dp(8), dp(8))
+                        layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                            setMargins(0, 0, 0, dp(9)) }
+                    }
+                    row.addView(TextView(this).apply {
+                        text = url; textSize = 13f; maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                        setTextColor(if (url == configUrl) Color.parseColor("#1565C0")
+                                     else Color.parseColor("#333333"))
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        setOnClickListener { applyUrl(url) }
+                    })
+                    row.addView(TextView(this).apply {
+                        text = "🗑"; textSize = 17f
+                        setPadding(dp(10), dp(2), dp(10), dp(2))
+                        setOnClickListener {
+                            val nh = JSONArray()
+                            val cur = history()
+                            for (j in 0 until cur.length())
+                                if (cur.optString(j) != url) nh.put(cur.optString(j))
+                            prefs().edit().putString("config_history", nh.toString()).apply()
+                            renderHist()
+                        }
+                    })
+                    listBox.addView(row)
+                }
+            }
+            renderHist()
+        }
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    private fun history(): JSONArray =
+        try { JSONArray(prefs().getString("config_history", "[]")) }
+        catch (e: Exception) { JSONArray() }
+
+    private fun addHistory(url: String) {
+        val old = history(); val out = JSONArray().put(url)
+        for (i in 0 until old.length()) {
+            val u = old.optString(i)
+            if (u != url && out.length() < 10) out.put(u)
+        }
+        prefs().edit().putString("config_history", out.toString()).apply()
+    }
+
+    private fun doSearchFromBox() {
+        val kw = searchEdit.text.toString().trim()
+        if (kw.isEmpty() || curKey.isEmpty()) return
+        searching = true
+        status.text = "正在搜索「$kw」…"
+        SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
+            val list = result?.optJSONArray("list")
+            if (list == null) { status.text = "搜索失败: $err"; return@call }
+            showList(list, false)
+            status.text = "搜索「$kw」· ${list.length()} 条"
+            moreBtn.visibility = View.GONE
+        }
+    }
+
+    private fun loadHome() {
+        status.text = "正在加载分类…"
+        val key = curKey
+        SpiderManager.call(key, "homeContent", JSONArray().put(false)) { result, err ->
+            if (key != curKey) return@call
+            if (err != null || result == null) {
+                status.text = "分类加载失败: $err"; loadHomeVideo(); return@call
+            }
+            val classes = result.optJSONArray("class") ?: JSONArray()
+            catRow.removeAllViews()
+            var firstTid: String? = null
+            for (i in 0 until classes.length()) {
+                val c = classes.optJSONObject(i) ?: continue
+                val tid = c.optString("type_id")
+                if (firstTid == null) firstTid = tid
+                val btn = TextView(this).apply {
+                    text = c.optString("type_name", tid); textSize = 15f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = Ui.round(0x66000000, 20, this@MainActivity)
+                    setPadding(dp(20), dp(8), dp(20), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                        setMargins(0, 0, dp(10), 0) }
+                    setOnClickListener {
+                        for (j in 0 until catRow.childCount) {
+                            val b = catRow.getChildAt(j) as? TextView ?: continue
+                            b.background = Ui.round(0x66000000, 20, this@MainActivity)
+                            b.setTextColor(Color.WHITE)
+                        }
+                        background = Ui.round(Color.WHITE, 20, this@MainActivity)
+                        setTextColor(Color.parseColor("#1B4D3E"))
+                        loadCategory(tid, 1, false)
+                    }
+                }
+                catRow.addView(btn)
+            }
+            loadHomeVideo(firstTid)
+        }
+    }
+
+    private fun loadHomeVideo(fallbackTid: String? = null) {
+        val key = curKey
+        SpiderManager.call(key, "homeVideoContent", JSONArray()) { result, err ->
+            if (key != curKey) return@call
+            val list = result?.optJSONArray("list")
+            if (list != null && list.length() > 0) {
+                searching = false; curTid = null; curPage = 1
+                showList(list, false)
+                status.text = "首页推荐"
+                moreBtn.visibility = View.GONE
+            } else if (fallbackTid != null) {
+                loadCategory(fallbackTid, 1, false)
+            } else {
+                status.text = "首页为空" + if (err != null) ": $err" else ""
+            }
+        }
+    }
+
+    private fun loadCategory(tid: String?, page: Int, append: Boolean) {
+        if (tid == null) return
+        searching = false; curTid = tid; curPage = page
+        status.text = "正在加载第 $page 页…"
+        val key = curKey
+        val args = JSONArray().put(tid).put(page.toString()).put(false).put(JSONObject())
+        SpiderManager.call(key, "categoryContent", args) { result, err ->
+            if (key != curKey) return@call
+            val list = result?.optJSONArray("list")
+            if (list == null) { status.text = "列表加载失败: $err"; return@call }
+            showList(list, append)
+            status.text = "第 $page 页 · 共 ${items.size} 条"
+            moreBtn.visibility = if (list.length() > 0) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun showList(list: JSONArray, append: Boolean) {
+        if (!append) items.clear()
+        for (i in 0 until list.length()) list.optJSONObject(i)?.let { items.add(it) }
+        adapter.notifyDataSetChanged()
+    }
+
+    inner class VodAdapter : BaseAdapter() {
+        private val palette = intArrayOf(
+            Color.parseColor("#66BB6A"), Color.parseColor("#FFEE58"),
+            Color.parseColor("#5C6BC0"), Color.parseColor("#8D6E63"),
+            Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
+            Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
+        override fun getCount() = items.size
+        override fun getItem(pos: Int) = items[pos]
+        override fun getItemId(pos: Int) = pos.toLong()
+        override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
+            val cell: FrameLayout
+            val iv: ImageView
+            val initial: TextView
+            val titleBar: TextView
+            if (convertView is FrameLayout) {
+                cell = convertView
+                initial = cell.getChildAt(0) as TextView
+                iv = cell.getChildAt(1) as ImageView
+                titleBar = cell.getChildAt(2) as TextView
+            } else {
+                val colW = resources.displayMetrics.widthPixels / 3
+                cell = FrameLayout(this@MainActivity).apply {
+                    layoutParams = AbsListView.LayoutParams(-1, colW * 4 / 3)
+                    background = Ui.round(Color.WHITE, 14, this@MainActivity)
+                    clipToOutline = true
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: android.graphics.Outline) {
+                            o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat())
+                        }
+                    }
+                }
+                initial = TextView(this@MainActivity).apply {
+                    gravity = Gravity.CENTER; textSize = 44f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    layoutParams = FrameLayout.LayoutParams(-1, -1)
+                }
+                iv = ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = FrameLayout.LayoutParams(-1, -1)
+                }
+                titleBar = TextView(this@MainActivity).apply {
+                    maxLines = 1; textSize = 13f; setTextColor(Color.WHITE)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.TRANSPARENT, 0xB3000000.toInt()))
+                    setPadding(dp(10), dp(16), dp(10), dp(8))
+                    layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+                }
+                cell.addView(initial); cell.addView(iv); cell.addView(titleBar)
+            }
+            val vod = items[pos]
+            val name = vod.optString("vod_name")
+            val remarks = vod.optString("vod_remarks")
+            initial.text = name.trim().take(1).ifEmpty { "影" }
+            initial.setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
+            titleBar.text = name + if (remarks.isNotEmpty()) " · $remarks" else ""
+            ImageLoader.load(iv, vod.optString("vod_pic"))
+            return cell
+        }
+        private fun abs(v: Int) = if (v < 0) -v else v
     }
 }
