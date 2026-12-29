@@ -296,7 +296,7 @@ class DetailActivity : Activity() {
             putExtra("key", key)
             putExtra("apiUrl", intent.getStringExtra("apiUrl") ?: "")
             putExtra("ext", intent.getStringExtra("ext") ?: "")
-            putExtra("flag", flags.getOrNull(curLine) ?: "")
+            putExtra("flag", this@DetailActivity.flags.getOrNull(curLine) ?: "")
             putExtra("episodes", epsJson.toString())
             putExtra("epIndex", curEp)
         }, 1)
