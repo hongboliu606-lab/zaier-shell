@@ -431,7 +431,7 @@ class MainActivity : Activity() {
                     var pick: JSONObject? = null
                     for (i in 0 until arr.length()) {
                         val s = arr.optJSONObject(i) ?: continue
-                        val api0 = s.optString("api").substringBefore("?"); if (!api0.endsWith(".py") && !api0.endsWith(".js") && !api0.startsWith("csp_")) continue
+                        val api0 = s.optString("api").substringBefore("?"); if (!api0.endsWith(".py") && !api0.endsWith(".js") && !api0.endsWith(".hjs") && !api0.startsWith("csp_")) continue
                         if (pick == null) pick = s
                         if (s.optString("key") == lastKey) { pick = s; break }
                     }
@@ -508,7 +508,7 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                         setMargins(0, 0, 0, dp(9)) }
                     setOnClickListener {
-                        val api1 = s.optString("api").substringBefore("?"); if (!api1.endsWith(".py") && !api1.endsWith(".js") && !api1.startsWith("csp_")) {
+                        val api1 = s.optString("api").substringBefore("?"); if (!api1.endsWith(".py") && !api1.endsWith(".js") && !api1.endsWith(".hjs") && !api1.startsWith("csp_")) {
                             Toast.makeText(this@MainActivity,
                                 "只支持 py/js/jar 源,这个站暂不支持", Toast.LENGTH_LONG).show()
                         } else {
@@ -836,7 +836,7 @@ class MainActivity : Activity() {
         for (i in 0 until sites.length()) {
             val site = sites.optJSONObject(i) ?: continue
             val api = site.optString("api").substringBefore("?")
-            if (!api.endsWith(".py") && !api.endsWith(".js") && !api.startsWith("csp_")) continue
+            if (!api.endsWith(".py") && !api.endsWith(".js") && !api.endsWith(".hjs") && !api.startsWith("csp_")) continue
             if (site.optInt("searchable", 1) == 0) continue
             val key = site.optString("key", "site$i")
             if (!seen.add(key)) continue
