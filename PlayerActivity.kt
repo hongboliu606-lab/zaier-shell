@@ -638,6 +638,14 @@ class PlayerActivity : Activity() {
     private fun resolveAndPlay(idx: Int, pos: Long, retried: Boolean = false) {
         val ep = episodes.getOrNull(idx) ?: return
         if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
+        // 直播换台:集 id 本身就是播放地址,无需源解析
+        if (key.isEmpty() && (ep.second.startsWith("http://") || ep.second.startsWith("https://"))) {
+            epIndex = idx; curUrl = ep.second; curHeader = "{}"
+            if (curFormat.isEmpty()) curFormat = "hls"
+            updateTitle(); refreshEpBtns()
+            startPlay(curUrl, curHeader, pos)
+            return
+        }
         hint.text = "正在解析 ${ep.first} …"
         hint.visibility = View.VISIBLE
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
