@@ -80,7 +80,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(12), dp(10), dp(6))
         }
-        topBar.addView(Ui.logo(this, 32))
+        topBar.addView(Ui.logo(this, 32).apply {
+            setOnClickListener { showHistoryPicker() } // 点图标弹历史接口切换
+        })
         siteNameTv = TextView(this).apply {
             text = "加载中…"; textSize = 19f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); maxLines = 1
@@ -598,6 +600,85 @@ class MainActivity : Activity() {
             }
             renderHist()
         }
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    /** 点左上角图标:历史接口切换弹窗,胶囊条点选切换、🗑删除。 */
+    private fun showHistoryPicker() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.parseColor("#F2F2F2"), 22, this@MainActivity)
+            setPadding(dp(18), dp(16), dp(18), dp(12))
+        }
+        box.addView(TextView(this).apply {
+            text = "历史接口"; textSize = 18f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(10))
+        })
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(360))
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(listBox); box.addView(scroll)
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        fun render() {
+            listBox.removeAllViews()
+            val h = history()
+            if (h.length() == 0) {
+                listBox.addView(TextView(this).apply {
+                    text = "还没有历史接口,去设置里填一个吧"
+                    textSize = 14f; gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#888888"))
+                    setPadding(dp(10), dp(24), dp(10), dp(24))
+                })
+                return
+            }
+            for (i in 0 until h.length()) {
+                val url = h.optString(i)
+                val isCur = url == configUrl
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE); cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), Color.parseColor("#DDDDDD"))
+                    }
+                    setPadding(dp(16), dp(10), dp(8), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                        setMargins(0, 0, 0, dp(9)) }
+                }
+                row.addView(TextView(this).apply {
+                    text = url; textSize = 13f; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setTextColor(if (isCur) Color.parseColor("#1565C0")
+                                 else Color.parseColor("#333333"))
+                    if (isCur) setTypeface(typeface, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    setOnClickListener {
+                        configUrl = url
+                        prefs().edit().putString("config_url", url).apply()
+                        addHistory(url)
+                        dlg.dismiss(); hideSetup(); loadConfig()
+                    }
+                })
+                row.addView(TextView(this).apply {
+                    text = "🗑"; textSize = 17f
+                    setPadding(dp(10), dp(2), dp(10), dp(2))
+                    setOnClickListener {
+                        val nh = JSONArray()
+                        val cur = history()
+                        for (j in 0 until cur.length())
+                            if (cur.optString(j) != url) nh.put(cur.optString(j))
+                        prefs().edit().putString("config_history", nh.toString()).apply()
+                        render()
+                    }
+                })
+                listBox.addView(row)
+            }
+        }
+        render()
         dlg.show()
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
