@@ -94,6 +94,10 @@ class MainActivity : Activity() {
             override fun onSettings() {
                 startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
             }
+            override fun speed(): Float = prefs().getFloat("default_speed", 1f)
+            override fun onSpeed(s: Float) {
+                prefs().edit().putFloat("default_speed", s).apply()
+            }
         })
     }
 
