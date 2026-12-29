@@ -375,8 +375,8 @@ class DetailActivity : Activity() {
             if (url.isNotEmpty() && result?.optInt("parse", 0) != 1 &&
                 curLine == line && curEp == epIdx) {
                 prefetchKey = "$line|${epIdx + 1}"; prefetchUrl = url
-                prefetchHeader = result.optJSONObject("header")?.toString() ?: "{}"
-                prefetchFormat = result.optString("format")
+                prefetchHeader = result?.optJSONObject("header")?.toString() ?: "{}"
+                prefetchFormat = result?.optString("format") ?: ""
                 prefetchAt = System.currentTimeMillis()
             }
         }
