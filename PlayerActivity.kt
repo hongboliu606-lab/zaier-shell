@@ -33,6 +33,9 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -57,7 +60,7 @@ class PlayerActivity : Activity() {
     private var ijkVideoW = 0
     private var ijkVideoH = 0
     private lateinit var kernelMenuBtn: TextView
-    private lateinit var infoMenuBtn: TextView
+    private lateinit var decodeMenuBtn: TextView
     private lateinit var root: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var hint: TextView
@@ -94,6 +97,7 @@ class PlayerActivity : Activity() {
     private var controlsShown = true
     private var speed = 1f
     private var ratio = "裁剪"
+    private var decodeMode = "硬解" // 硬解 / 软解,设置 decode_mode 记住
 
     // 选集数据(详情页传入;没有时选集/上集/下集不可用)
     private var key = ""
@@ -204,6 +208,8 @@ class PlayerActivity : Activity() {
             .getString("player_ratio", "裁剪") ?: "裁剪"
         kernel = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("default_player", "exo") ?: "exo"
+        decodeMode = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getString("decode_mode", "硬解") ?: "硬解"
 
         val d = { v: Int -> Ui.dp(this, v) }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -232,20 +238,25 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0x99000000.toInt())
-            setPadding(d(10), d(8), d(10), d(8))
+            setPadding(d(6), d(4), d(6), d(4))
         }
-        topBar.addView(menuText("‹ 返回", 17f).apply {
+        topBar.addView(menuText("‹返回", 15f).apply {
+            setPadding(d(6), d(4), d(6), d(4))
             setOnClickListener { finish() }
         })
+        // 剧名+集数跑马灯滚动,长了自动滚,不占满顶栏
         titleView = TextView(this).apply {
-            textSize = 17f; setTextColor(Color.WHITE); maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            textSize = 15f; setTextColor(Color.WHITE); maxLines = 1
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1
+            isFocusable = true; isFocusableInTouchMode = true
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                setMargins(d(10), 0, d(10), 0)
+                setMargins(d(6), 0, d(6), 0)
             }
         }
         topBar.addView(titleView)
-        rotateBtn = menuText("竖屏", 15f).apply {
+        rotateBtn = menuText("竖屏", 14f).apply { setPadding(d(6), d(4), d(6), d(4)) }.apply {
             setOnClickListener {
                 manualOrientation = true
                 landscape = !landscape
@@ -257,7 +268,8 @@ class PlayerActivity : Activity() {
             }
         }
         topBar.addView(rotateBtn)
-        topBar.addView(menuText("⋮", 20f).apply {
+        topBar.addView(menuText("⋮", 18f).apply {
+            setPadding(d(8), d(2), d(8), d(2))
             setOnClickListener { showMenu(); poke() }
         })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -306,8 +318,8 @@ class PlayerActivity : Activity() {
         menuRow.addView(menu("选集") { togglePanel("ep") })
         kernelMenuBtn = menu("内核${kernel.uppercase()}") { togglePanel("kernel") }
         menuRow.addView(kernelMenuBtn)
-        infoMenuBtn = menu(kernel.uppercase()) { togglePanel("exo") }
-        menuRow.addView(infoMenuBtn)
+        decodeMenuBtn = menu("解码$decodeMode") { togglePanel("decode") }
+        menuRow.addView(decodeMenuBtn)
         speedMenuBtn = menu("倍速${speedLabel(speed)}") { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
         ratioMenuBtn = menu("画幅$ratio") { togglePanel("ratio") }
@@ -335,7 +347,7 @@ class PlayerActivity : Activity() {
                 @Suppress("DEPRECATION") top = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION") bottom = insets.systemWindowInsetBottom
             }
-            topBar.setPadding(d(10), d(8) + top, d(10), d(8))
+            topBar.setPadding(d(6), d(4) + top, d(6), d(4))
             bottomBox.setPadding(0, 0, 0, bottom)
             (panel.layoutParams as FrameLayout.LayoutParams).bottomMargin = d(96) + bottom
             panel.requestLayout()
@@ -530,7 +542,8 @@ class PlayerActivity : Activity() {
 
     private fun updateTitle() {
         val epName = episodes.getOrNull(epIndex)?.first ?: ""
-        titleView.text = if (epName.isNotEmpty()) "$vodName  $epName" else vodName
+        titleView.text = if (epName.isNotEmpty()) "$vodName · $epName" else vodName
+        titleView.isSelected = true // 跑马灯滚动
     }
 
     private fun refreshPlayBtn() {
@@ -591,10 +604,21 @@ class PlayerActivity : Activity() {
                     }
                 }
             }
-            "kernel" -> listOf("exo" to "EXO", "ijk" to "IJK").forEach { (k, label) ->
-                addChip(label, k == kernel) {
+            "kernel" -> {
+                listOf("exo" to "EXO", "ijk" to "IJK").forEach { (k, label) ->
+                    addChip(label, k == kernel) {
+                        panel.visibility = View.GONE; panelKind = ""
+                        switchKernel(k)
+                    }
+                }
+                addChip("${kernel.uppercase()}参数", false) {
+                    panelKind = ""; togglePanel("exo")
+                }
+            }
+            "decode" -> listOf("硬解", "软解").forEach { m ->
+                addChip(m, m == decodeMode) {
                     panel.visibility = View.GONE; panelKind = ""
-                    switchKernel(k)
+                    switchDecode(m)
                 }
             }
             "speed" -> floatArrayOf(0.5f, 1f, 1.25f, 1.5f, 2f, 3f, 5f).forEach { s ->
@@ -746,6 +770,27 @@ class PlayerActivity : Activity() {
             ijkSurface.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
     }
 
+    /** 硬解/软解切换:记住设置,当前集保进度重开。 */
+    private fun switchDecode(m: String) {
+        if (m == decodeMode) return
+        decodeMode = m
+        getSharedPreferences("zaier", MODE_PRIVATE).edit()
+            .putString("decode_mode", m).apply()
+        decodeMenuBtn.text = "解码$m"
+        Toast.makeText(this, "已切换到$m", Toast.LENGTH_SHORT).show()
+        if (curUrl.isNotEmpty()) startPlay(curUrl, curHeader, ctl()?.currentPosition ?: 0L)
+    }
+
+    /** EXO 解码器偏好:硬解优先厂商解码器,软解优先系统软件解码器,另一类兜底。 */
+    private fun codecSelector(): MediaCodecSelector = MediaCodecSelector { mime, secure, tunnel ->
+        val infos = MediaCodecUtil.getDecoderInfos(mime, secure, tunnel)
+        val soft = infos.filter {
+            it.name.startsWith("OMX.google") || it.name.startsWith("c2.android")
+        }
+        val hard = infos.filter { it !in soft }
+        if (decodeMode == "软解") soft + hard else hard + soft
+    }
+
     private fun switchKernel(k: String) {
         if (k == kernel) return
         val pos = ctl()?.currentPosition ?: 0L
@@ -753,7 +798,6 @@ class PlayerActivity : Activity() {
         getSharedPreferences("zaier", MODE_PRIVATE).edit()
             .putString("default_player", k).apply()
         kernelMenuBtn.text = "内核${k.uppercase()}"
-        infoMenuBtn.text = k.uppercase()
         Toast.makeText(this, "已切换到 ${k.uppercase()} 内核", Toast.LENGTH_SHORT).show()
         if (curUrl.isNotEmpty()) startPlay(curUrl, curHeader, pos)
     }
@@ -790,7 +834,8 @@ class PlayerActivity : Activity() {
                 (if (fps > 0) "  ${"%.0f".format(fps)}fps" else "") +
                 (if (vCodec.isNotEmpty()) "  $vCodec" else "") +
                 (if (br > 0) "  ${"%.2f Mbps".format(br / 1_000_000f)}" else ""))
-            lines.add("视频解码: 硬解 (MediaCodec,失败自动软解)")
+            lines.add(if (decodeMode == "软解") "视频解码: 软解 (FFmpeg)"
+                else "视频解码: 硬解 (MediaCodec,失败自动软解)")
             lines.add("音频: " + (if (aCodec.isNotEmpty()) aCodec else "未知") +
                 (if (aCh.isNotEmpty()) "  $aCh" else "") +
                 (if (aRate.isNotEmpty()) "  ${aRate}Hz" else ""))
@@ -913,6 +958,9 @@ class PlayerActivity : Activity() {
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
         player?.release()
         player = ExoPlayer.Builder(this)
+            .setRenderersFactory(DefaultRenderersFactory(this)
+                .setMediaCodecSelector(codecSelector())
+                .setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
             .also { exo ->
@@ -987,7 +1035,8 @@ class PlayerActivity : Activity() {
         try {
             IjkMediaPlayer.loadLibrariesOnce(null)
             IjkMediaPlayer.native_profileBegin("libijkplayer.so")
-            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 1L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec",
+                if (decodeMode == "软解") 0L else 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
