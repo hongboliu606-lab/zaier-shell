@@ -53,7 +53,7 @@ object SpiderManager {
             bizExecutor.execute {
                 var err: String? = null
                 try { JarSpider.load(ctx, key, apiUrl, extend) }
-                catch (e: Exception) { err = e.message ?: e.toString() }
+                catch (e: Throwable) { err = e.message ?: e.toString() }
                 val e2 = err; main.post { cb(e2) }
             }
             return
@@ -95,7 +95,7 @@ object SpiderManager {
             bizExecutor.execute {
                 var result: JSONObject? = null; var err: String? = null
                 try { result = JarSpider.call(key, method, args) }
-                catch (e: Exception) { err = e.message ?: e.toString() }
+                catch (e: Throwable) { err = e.message ?: e.toString() }
                 val r2 = result; val e2 = err; main.post { cb(r2, e2) }
             }
             return
@@ -125,7 +125,7 @@ object SpiderManager {
 
     /** 本地代理:同步阻塞调用,由 ProxyServer 的线程调用。返回 (status, ctype, body)。 */
     fun proxyCall(key: String, params: JSONObject): Triple<Int, String, ByteArray> {
-        if (jarKeys.contains(key)) return try { JarSpider.proxy(key, params) } catch (e: Exception) { Triple(502, "text/plain", ("jar proxy error: " + e.message).toByteArray()) }
+        if (jarKeys.contains(key)) return try { JarSpider.proxy(key, params) } catch (e: Throwable) { Triple(502, "text/plain", ("jar proxy error: " + e.message).toByteArray()) }
         if (jsKeys.contains(key)) return JsSpider.proxyCall(key, params)
         return try {
             val future = proxyExecutor.submit<Triple<Int, String, ByteArray>> {
