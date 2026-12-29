@@ -1091,7 +1091,7 @@ class PlayerActivity : Activity() {
                 return@call
             }
             if (result.optInt("parse", 0) == 1) {
-                // parse=1:WebView 打开播放页嗅探 m3u8/mp4 直链
+                // parse=1:WebView 打开播放页嗅探 m3u8/mp4 直链,嗅到带 headers 播
                 val pageUrl = url.ifEmpty { ep.second }
                 if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) {
                     resolving = false
