@@ -291,6 +291,16 @@ class SettingsActivity : Activity() {
                 Toast.LENGTH_LONG).show()
             showMain()
         }
+        menuRow("下拉刷新",
+            if (prefs().getBoolean("pull_refresh", true)) "开" else "关") {
+            val now = !prefs().getBoolean("pull_refresh", true)
+            prefs().edit().putBoolean("pull_refresh", now).apply()
+            Toast.makeText(this,
+                if (now) "下拉刷新已开:主页顶部下拉刷新当前分类/推荐"
+                else "下拉刷新已关",
+                Toast.LENGTH_SHORT).show()
+            showMain()
+        }
         val dlN = Downloader.downloadingCount()
         menuRow("下载", if (dlN > 0) "$dlN 个下载中" else "") {
             showPanel("下载") { panelDownload(it) } }
