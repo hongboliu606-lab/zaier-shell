@@ -1,6 +1,7 @@
 # 崽儿壳子 Python 桥:加载单文件 Spider、串行调用、结果转 JSON 给 Kotlin。
 import base64
 import importlib.util
+import os
 import json
 import sys
 import traceback
@@ -91,3 +92,17 @@ def proxy(key, params_json):
         err = traceback.format_exc(limit=3).encode("utf-8", "ignore")
         return json.dumps({"status": 502, "ctype": "text/plain",
                            "body_b64": base64.b64encode(err).decode()})
+
+
+def set_proxy(url=""):
+    """壳子单独代理:写环境变量,py 源的 requests(trust_env)自动走代理。
+    url 为空清掉;本机地址(本地代理服务 9978)永远直连。"""
+    for k in ("http_proxy", "https_proxy", "all_proxy",
+              "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        if url:
+            os.environ[k] = url
+        else:
+            os.environ.pop(k, None)
+    os.environ["no_proxy"] = "127.0.0.1,localhost"
+    os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+    return "ok"
