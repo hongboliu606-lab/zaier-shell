@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var adapter: VodAdapter
     private var sites = JSONArray()
     private var configUrl = ""
+    private var spiderJar = "" // 配置 spider 字段:jar 地址;md5
     private var curSite: JSONObject? = null
     private var curKey = ""
     private var curTid: String? = null
@@ -254,6 +255,17 @@ class MainActivity : Activity() {
 
     private fun apiUrlOf(site: JSONObject): String {
         val api = site.optString("api", "")
+        if (api.startsWith("csp_")) {
+            // jar 源:站点 jar 字段优先,否则配置 spider 字段;编码 jar://地址#csp_Xxx
+            var jar = site.optString("jar", "").ifEmpty { spiderJar }
+            if (jar.isNotEmpty()) {
+                val u = jar.substringBefore(";")
+                val rest = jar.substringAfter(";", "")
+                val abs = try { URL(URL(configUrl), u).toString() } catch (e: Exception) { u }
+                jar = if (rest.isEmpty()) abs else "$abs;$rest"
+            }
+            return "jar://$jar#$api"
+        }
         return try { URL(URL(configUrl), api).toString() } catch (e: Exception) { api }
     }
     private fun extOf(site: JSONObject): String {
@@ -267,19 +279,21 @@ class MainActivity : Activity() {
         thread {
             try {
                 val text = String(SpiderManager.httpGetBytes(configUrl, 15000), Charsets.UTF_8)
-                val arr = JSONObject(text).optJSONArray("sites") ?: JSONArray()
+                val cfg = JSONObject(text)
+                spiderJar = cfg.optString("spider", "")
+                val arr = cfg.optJSONArray("sites") ?: JSONArray()
                 runOnUiThread {
                     sites = arr
                     val lastKey = prefs().getString("lastSiteKey", "") ?: ""
                     var pick: JSONObject? = null
                     for (i in 0 until arr.length()) {
                         val s = arr.optJSONObject(i) ?: continue
-                        if (!s.optString("api").endsWith(".py")) continue
+                        val api0 = s.optString("api").substringBefore("?"); if (!api0.endsWith(".py") && !api0.endsWith(".js") && !api0.startsWith("csp_")) continue
                         if (pick == null) pick = s
                         if (s.optString("key") == lastKey) { pick = s; break }
                     }
                     if (pick != null) switchSite(pick)
-                    else status.text = "配置里没有可用的 py 源"
+                    else status.text = "配置里没有可用的 py/js/jar 源"
                 }
             } catch (e: Exception) {
                 runOnUiThread { status.text = "配置加载失败: ${e.message}(点⚙换地址)" }
@@ -346,9 +360,9 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                         setMargins(0, 0, 0, dp(9)) }
                     setOnClickListener {
-                        if (!s.optString("api").endsWith(".py")) {
+                        val api1 = s.optString("api").substringBefore("?"); if (!api1.endsWith(".py") && !api1.endsWith(".js") && !api1.startsWith("csp_")) {
                             Toast.makeText(this@MainActivity,
-                                "简易版只支持 py 源,这个站暂不支持", Toast.LENGTH_LONG).show()
+                                "只支持 py/js/jar 源,这个站暂不支持", Toast.LENGTH_LONG).show()
                         } else {
                             dlg.dismiss(); switchSite(s)
                         }
