@@ -249,6 +249,9 @@ class SettingsActivity : Activity() {
         menuRow("DoH", dohName()) { showDohDialog() }
         menuRow("代理", ShellProxy.summary(this)) {
             showPanel("代理") { panelProxy(it) } }
+        val dlN = Downloader.downloadingCount()
+        menuRow("下载", if (dlN > 0) "$dlN 个下载中" else "") {
+            showPanel("下载") { panelDownload(it) } }
         cacheRowVal = menuRow("缓存", "计算中…") {
             showPanel("缓存") { panelCache(it) } }
         refreshCacheRow()
@@ -897,6 +900,136 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- DoH:见 showDohDialog 单选弹窗 ----------
+
+    // ---------- 下载:正在下载(实时进度)+ 已下载(播放/删除) ----------
+    private fun panelDownload(body: LinearLayout) {
+        val cardD = card()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        cardD.addView(box)
+        body.addView(cardD)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        lateinit var refresh: Runnable
+        refresh = Runnable {
+            if (!box.isAttachedToWindow || isFinishing || isDestroyed) return@Runnable
+            box.removeAllViews()
+            box.addView(TextView(this).apply {
+                text = "正在下载"; textSize = 16f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            val tasks = Downloader.tasks()
+            val active = tasks.filter { it.state == "downloading" }
+            if (active.isEmpty()) {
+                box.addView(hintLabel("没有正在下载的(装了 1DM 时下载交给 1DM,进度在 1DM 里看)"))
+            }
+            for (t in active) {
+                val pctTxt = if (t.pct >= 0) "${t.pct}%" else "…"
+                box.addView(TextView(this).apply {
+                    text = "${t.title}  $pctTxt\n${t.note}"; textSize = 14f
+                    setTextColor(Color.parseColor("#333333"))
+                    setPadding(0, dp(8), 0, 0)
+                })
+                box.addView(ProgressBar(this, null,
+                    android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100; progress = t.pct.coerceIn(0, 100)
+                    isIndeterminate = t.pct < 0
+                    layoutParams = LinearLayout.LayoutParams(-1, dp(8)).apply {
+                        topMargin = dp(4) }
+                })
+            }
+            for (t in tasks.filter { it.state != "downloading" }.take(5)) {
+                box.addView(hintLabel(
+                    (if (t.state == "done") "✅ " else "❌ ") + "${t.title} ${t.note}"))
+            }
+            box.addView(TextView(this).apply {
+                text = "已下载"; textSize = 16f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(16), 0, 0)
+            })
+            val files = downloadedFiles()
+            if (files.isEmpty()) box.addView(hintLabel("还没有已下载的视频(在 下载/崽儿壳子)"))
+            for ((name, size, uri) in files) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(8), 0, 0)
+                }
+                row.addView(TextView(this).apply {
+                    text = "$name\n${fmtSize(size)}"; textSize = 14f
+                    setTextColor(Color.parseColor("#333333"))
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                row.addView(Ui.chip(this, "▶ 播放", true).apply {
+                    setOnClickListener {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "video/*")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            })
+                        } catch (e: Exception) {
+                            Toast.makeText(this@SettingsActivity,
+                                "没有能播的应用", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                })
+                row.addView(Ui.chip(this, "🗑 删除").apply {
+                    setOnClickListener {
+                        android.app.AlertDialog.Builder(this@SettingsActivity)
+                            .setTitle("删除下载")
+                            .setMessage("删掉「$name」?")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("删除") { _, _ ->
+                                val ok = try {
+                                    contentResolver.delete(uri, null, null) > 0
+                                } catch (e: Exception) { false }
+                                Toast.makeText(this@SettingsActivity,
+                                    if (ok) "已删除" else "删除失败",
+                                    Toast.LENGTH_SHORT).show()
+                                handler.removeCallbacks(refresh)
+                                handler.post(refresh)
+                            }
+                            .show()
+                    }
+                })
+                box.addView(row)
+            }
+            handler.postDelayed(refresh, 1000)
+        }
+        handler.post(refresh)
+    }
+
+    /** 已下载列表:MediaStore 下载/崽儿壳子 + App 外部目录兜底。 */
+    private fun downloadedFiles(): List<Triple<String, Long, Uri>> {
+        val out = ArrayList<Triple<String, Long, Uri>>()
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            try {
+                val col = android.provider.MediaStore.Downloads
+                contentResolver.query(col.EXTERNAL_CONTENT_URI,
+                    arrayOf(col._ID, col.DISPLAY_NAME, col.SIZE),
+                    "${col.RELATIVE_PATH} LIKE ? AND ${col.IS_PENDING}=0",
+                    arrayOf("%崽儿壳子%"),
+                    "${col.DATE_MODIFIED} DESC")?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        out.add(Triple(c.getString(1) ?: "video", c.getLong(2),
+                            android.content.ContentUris.withAppendedId(
+                                col.EXTERNAL_CONTENT_URI, id)))
+                    }
+                }
+            } catch (e: Exception) { }
+        }
+        try {
+            val dir = File(getExternalFilesDir(
+                android.os.Environment.DIRECTORY_DOWNLOADS), "崽儿壳子")
+            dir.listFiles()?.sortedByDescending { it.lastModified() }?.forEach { f ->
+                if (f.isFile) out.add(Triple(f.name, f.length(),
+                    androidx.core.content.FileProvider.getUriForFile(
+                        this, "$packageName.fileprovider", f)))
+            }
+        } catch (e: Exception) { }
+        return out
+    }
 
     // ---------- 缓存 ----------
     private fun panelCache(body: LinearLayout) {
