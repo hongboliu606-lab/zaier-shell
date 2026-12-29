@@ -1,0 +1,79 @@
+package com.zaier.shell
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 收藏与最近观看:SharedPreferences 存 JSON 数组,最新在前。 */
+object Store {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("zaier_store", Context.MODE_PRIVATE)
+
+    private fun read(ctx: Context, name: String): JSONArray =
+        try { JSONArray(prefs(ctx).getString(name, "[]")) } catch (e: Exception) { JSONArray() }
+
+    private fun add(ctx: Context, name: String, item: JSONObject, cap: Int) {
+        val old = read(ctx, name)
+        val out = JSONArray().put(item)
+        for (i in 0 until old.length()) {
+            val o = old.optJSONObject(i) ?: continue
+            if (o.optString("key") == item.optString("key") &&
+                o.optString("vodId") == item.optString("vodId")) continue
+            if (out.length() < cap) out.put(o)
+        }
+        prefs(ctx).edit().putString(name, out.toString()).apply()
+    }
+
+    fun item(key: String, vodId: String, name: String, pic: String,
+             siteName: String, apiUrl: String, ext: String): JSONObject =
+        JSONObject().put("key", key).put("vodId", vodId).put("name", name)
+            .put("pic", pic).put("siteName", siteName)
+            .put("apiUrl", apiUrl).put("ext", ext)
+
+    fun addFav(ctx: Context, item: JSONObject) = add(ctx, "favs", item, 200)
+    fun addRecent(ctx: Context, item: JSONObject) = add(ctx, "recents", item, 50)
+    fun isFav(ctx: Context, key: String, vodId: String): Boolean {
+        val arr = read(ctx, "favs")
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("key") == key && o.optString("vodId") == vodId) return true
+        }
+        return false
+    }
+
+    /** 弹列表,点一项先加载对应源再进详情。 */
+    fun showList(act: Activity, title: String, name: String) {
+        val arr = read(act, name)
+        if (arr.length() == 0) {
+            Toast.makeText(act, "还没有$title", Toast.LENGTH_SHORT).show(); return
+        }
+        val labels = (0 until arr.length()).map {
+            val o = arr.optJSONObject(it)
+            (o?.optString("name") ?: "?") + "  ·  " + (o?.optString("siteName") ?: "")
+        }.toTypedArray()
+        AlertDialog.Builder(act).setTitle(title)
+            .setItems(labels) { _, which ->
+                val o = arr.optJSONObject(which) ?: return@setItems
+                val key = o.optString("key")
+                SpiderManager.loadSpider(act, key, o.optString("apiUrl"),
+                    o.optString("ext")) { err ->
+                    if (err != null) {
+                        Toast.makeText(act, "源加载失败: $err", Toast.LENGTH_LONG).show()
+                    } else {
+                        act.startActivity(Intent(act, DetailActivity::class.java).apply {
+                            putExtra("key", key)
+                            putExtra("vodId", o.optString("vodId"))
+                            putExtra("vodName", o.optString("name"))
+                            putExtra("siteName", o.optString("siteName"))
+                            putExtra("apiUrl", o.optString("apiUrl"))
+                            putExtra("ext", o.optString("ext"))
+                            putExtra("pic", o.optString("pic"))
+                        })
+                    }
+                }
+            }.show()
+    }
+}
