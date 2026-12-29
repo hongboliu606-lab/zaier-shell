@@ -28,11 +28,10 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.loadTheme(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#A8D8D0"), Color.parseColor("#3FA97C"),
-                    Color.parseColor("#2E8B74")))
+            background = Ui.bgGradient()
         }
         // 顶栏:返回 + 设置
         val top = LinearLayout(this).apply {
@@ -111,6 +110,57 @@ class SettingsActivity : Activity() {
         card1.addView(histBox)
         body.addView(card1)
         renderHist()
+
+        // ---- 主题 ----
+        body.addView(section("主题"))
+        val cardT = card()
+        cardT.addView(hintLabel("点选立即生效,首页/详情/设置背景和主色随主题变"))
+        var rowT: LinearLayout? = null
+        Ui.THEMES.forEachIndexed { i, t ->
+            if (i % 3 == 0) {
+                rowT = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    if (i > 0) setPadding(0, dp(10), 0, 0)
+                }
+                cardT.addView(rowT)
+            }
+            val sel = t.key == Ui.theme.key
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor(t.top), Color.parseColor(t.mid),
+                        Color.parseColor(t.bottom))).apply {
+                    cornerRadius = dp(14).toFloat()
+                    if (sel) setStroke(dp(3), Color.parseColor(t.accent))
+                }
+                setPadding(dp(6), dp(14), dp(6), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (i % 3 != 0) setMargins(dp(10), 0, 0, 0)
+                }
+                setOnClickListener {
+                    if (t.key != Ui.theme.key) {
+                        Ui.setTheme(this@SettingsActivity, t.key)
+                        Toast.makeText(this@SettingsActivity,
+                            "已切换主题:${t.name}", Toast.LENGTH_SHORT).show()
+                        recreate() // 立即生效;首页返回时也会重建
+                    }
+                }
+            }
+            cell.addView(TextView(this).apply {
+                text = t.emoji; textSize = 26f; gravity = Gravity.CENTER
+            })
+            cell.addView(TextView(this).apply {
+                text = if (sel) "✓ ${t.name}" else t.name
+                textSize = 13f; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(4), 0, 0)
+            })
+            rowT?.addView(cell)
+        }
+        body.addView(cardT)
 
         // ---- 播放设置 ----
         body.addView(section("播放设置"))
