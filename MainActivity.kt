@@ -23,6 +23,7 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var catRow: LinearLayout
+    private lateinit var catScroll: HorizontalScrollView
     private lateinit var grid: GridView
     private lateinit var moreBtn: Button
     private lateinit var siteNameTv: TextView
@@ -177,7 +178,7 @@ class MainActivity : Activity() {
         root.addView(searchRow)
 
         // 分类胶囊
-        val catScroll = HorizontalScrollView(this).apply {
+        catScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(dp(12), dp(3), dp(12), dp(3))
         }
@@ -215,6 +216,34 @@ class MainActivity : Activity() {
                 if (total > 0 && first + visible >= total - 6) loadMore()
             }
         })
+
+        // 左右滑切分类:左滑下一分类、右滑上一分类;横向占优才锁定,不抢上下滚动
+        var swipeDownX = 0f; var swipeDownY = 0f; var swipeLock = false; var swipeDone = false
+        grid.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    swipeDownX = e.x; swipeDownY = e.y; swipeLock = false; swipeDone = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - swipeDownX; val dy = e.y - swipeDownY
+                    if (!swipeLock && kotlin.math.abs(dx) > dp(24) &&
+                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                        swipeLock = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (swipeLock && !swipeDone && kotlin.math.abs(dx) > dp(64)) {
+                        swipeDone = true
+                        switchCategoryBySwipe(if (dx < 0) 1 else -1)
+                    }
+                    swipeLock
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val was = swipeLock; swipeLock = false; was
+                }
+                else -> swipeLock
+            }
+        }
 
         // 底部导航:首页 / 最近 / 设置
         val bottom = LinearLayout(this).apply {
@@ -855,6 +884,19 @@ class MainActivity : Activity() {
         return true
     }
 
+    /** 左右滑切分类:点目标胶囊,复用其加载/高亮逻辑;边界/搜索中不动。 */
+    private fun switchCategoryBySwipe(delta: Int) {
+        if (searching || catRow.childCount == 0) return
+        val cur = if (curCatIndex >= 0) curCatIndex else 0
+        val target = cur + delta
+        if (target !in 0 until catRow.childCount) {
+            Toast.makeText(this, if (delta > 0) "已经是最后一个分类" else "已经是第一个分类",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        catRow.getChildAt(target).performClick()
+    }
+
     private fun highlightCat(idx: Int) {
         for (j in 0 until catRow.childCount) {
             val b = catRow.getChildAt(j) as? TextView ?: continue
@@ -864,6 +906,14 @@ class MainActivity : Activity() {
             } else {
                 b.background = Ui.round(0x66000000, 20, this)
                 b.setTextColor(Color.WHITE)
+            }
+        }
+        // 胶囊同步滚动到可见区(左右滑切分类时跟上)
+        if (idx in 0 until catRow.childCount && ::catScroll.isInitialized) {
+            val child = catRow.getChildAt(idx)
+            catScroll.post {
+                val target = (child.left - dp(24)).coerceAtLeast(0)
+                catScroll.smoothScrollTo(target, 0)
             }
         }
     }
