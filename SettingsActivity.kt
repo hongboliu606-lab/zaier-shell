@@ -163,6 +163,27 @@ class SettingsActivity : Activity() {
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
         })
+        val updRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(14), 0, 0)
+        }
+        updRow.addView(Ui.chip(this, "检查更新", true).apply {
+            setOnClickListener { Updater.check(this@SettingsActivity, false) }
+        })
+        updRow.addView(TextView(this).apply {
+            text = "启动时自动检查"; textSize = 14f
+            setTextColor(Color.parseColor("#222222"))
+            setPadding(dp(16), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        updRow.addView(Switch(this).apply {
+            isChecked = prefs().getBoolean("auto_update", true)
+            setOnCheckedChangeListener { _, on ->
+                prefs().edit().putBoolean("auto_update", on).apply()
+            }
+        })
+        card3.addView(updRow)
         card3.addView(TextView(this).apply {
             text = "纯壳,不内置接口。手动填 tvbox.json 配置地址后加载 py 源;" +
                 "播放器双内核 ExoPlayer(Media3)/IJK,支持滑动快进、长按倍速、选集、屏显比例、收藏与最近观看。"
