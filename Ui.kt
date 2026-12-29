@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.TextView
+import android.view.Gravity
 
 /** 全局配色与圆角控件:深青绿底 + 浅蓝灰按钮,仿参考详情页。 */
 object Ui {
@@ -44,6 +46,21 @@ object Ui {
             setPadding(dp(ctx, 16), p, dp(ctx, 16), p)
             minHeight = 0; minimumHeight = 0
         }
+
+    /** 圆形图标:白圆底 + 立方体 emoji,代替文字标题。 */
+    fun logo(ctx: Context, sizeDp: Int): FrameLayout {
+        val size = dp(ctx, sizeDp)
+        return FrameLayout(ctx).apply {
+            layoutParams = android.widget.LinearLayout.LayoutParams(size, size)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.WHITE)
+            }
+            addView(TextView(ctx).apply {
+                text = "🧊"; textSize = sizeDp * 0.52f; gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+        }
+    }
 
     fun label(ctx: Context, text: String, size: Float, bold: Boolean = false): TextView =
         TextView(ctx).apply {
