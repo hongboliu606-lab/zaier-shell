@@ -150,7 +150,7 @@ object JarSpider {
         }
     }
 
-    /** jar 内 lib/<abi>/*.so 解压到 files/jar_libs/<hash>,作 nativeLibraryDirectories。 */
+    // jar 内 lib 目录下的 .so 解压到 files/jar_libs,作 nativeLibraryDirectories。
     private fun extractNativeLibs(ctx: Context, jarFile: File): String? {
         return try {
             val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: return null
