@@ -58,6 +58,11 @@ class MainActivity : Activity() {
     private var loadSeq = 0 // 丢弃过期分类请求回调
     private lateinit var rootLayout: LinearLayout
     private var setupBox: LinearLayout? = null
+    private lateinit var filterBtn: FrameLayout // 右下漏斗悬浮钮
+    private lateinit var filterBadge: TextView
+    private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
+    private val catFilters = mutableMapOf<String, JSONArray>() // categoryContent 返回的 filters
+    private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -205,7 +210,32 @@ class MainActivity : Activity() {
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bottom)
         Ui.applyBarInsets(root)
-        setContentView(root)
+        // 右下漏斗悬浮钮:当前分类有细分类筛选时才显示
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        filterBtn = FrameLayout(this).apply {
+            visibility = View.GONE
+            background = Ui.round(Color.parseColor("#E6E0F5"), 16, this@MainActivity)
+            elevation = dp(6).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(56), dp(56),
+                Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(18), dp(92)) }
+            setOnClickListener { showFilterPanel() }
+        }
+        filterBtn.addView(FunnelView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+        })
+        filterBadge = TextView(this).apply {
+            textSize = 11f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); visibility = View.GONE
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E53935")) }
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20),
+                Gravity.TOP or Gravity.END)
+        }
+        filterBtn.addView(filterBadge)
+        frame.addView(filterBtn)
+        setContentView(frame)
 
         grid.setOnItemClickListener { _, _, pos, _ ->
             val vod = items.getOrNull(pos) ?: return@setOnItemClickListener
@@ -252,11 +282,12 @@ class MainActivity : Activity() {
         if (saved != configUrl) {
             configUrl = saved
             if (configUrl.isEmpty()) {
-                sites = JSONArray(); curSite = null; curKey = ""
+                sites = JSONArray(); curSite = null; curKey = ""; curTid = null
                 items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
                 siteNameTv.text = "未设置接口"
                 status.text = "请先填接口地址"
+                updateFilterBtn()
                 showSetup()
             } else {
                 hideSetup()
@@ -421,6 +452,8 @@ class MainActivity : Activity() {
         items.clear(); adapter.notifyDataSetChanged()
         catRow.removeAllViews()
         searchSnapshot = null; searching = false; curCatIndex = -1; curTid = null; curPage = 1
+        homeFilters = null; catFilters.clear(); selectedFilters.clear()
+        updateFilterBtn()
         loadingPage = false; hasMore = false; loadSeq++; searchSeq++
         moreBtn.visibility = View.GONE
         status.text = "正在加载源…"
@@ -729,7 +762,7 @@ class MainActivity : Activity() {
         adapter.notifyDataSetChanged()
         status.text = snap.statusText
         highlightCat(snap.catIndex)
-        updateMoreBtn()
+        updateMoreBtn(); updateFilterBtn()
         searchRow.visibility = View.GONE
         hideKeyboard()
         grid.post { grid.setSelectionFromTop(snap.scrollPos, snap.scrollOffset) }
@@ -779,6 +812,7 @@ class MainActivity : Activity() {
     private fun doLocalSearch(kw: String) {
         if (curKey.isEmpty()) return
         searching = true; hasMore = false; loadSeq++; loadingPage = false
+        updateFilterBtn()
         val seq = ++searchSeq
         status.text = "正在搜索「$kw」…"
         SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
@@ -812,6 +846,7 @@ class MainActivity : Activity() {
         targets.sortByDescending { it.optString("key") == curKey }
         if (targets.isEmpty()) { doLocalSearch(kw); return }
         searching = true; hasMore = false; loadSeq++; loadingPage = false
+        updateFilterBtn()
         val seq = ++searchSeq
         items.clear(); adapter.notifyDataSetChanged()
         moreBtn.visibility = View.GONE
@@ -866,55 +901,56 @@ class MainActivity : Activity() {
     private fun loadHome() {
         status.text = "正在加载分类…"
         val key = curKey
-        SpiderManager.call(key, "homeContent", JSONArray().put(false)) { result, err ->
+        // filter=true 才能拿到细分类 filters
+        SpiderManager.call(key, "homeContent", JSONArray().put(true)) { result, err ->
             if (key != curKey) return@call
             if (err != null || result == null) {
                 status.text = "分类加载失败: $err"; loadHomeVideo(); return@call
             }
             val classes = result.optJSONArray("class") ?: JSONArray()
+            homeFilters = result.optJSONObject("filters")
             catRow.removeAllViews()
+            // 大分类最前面加「推荐」页(homeVideoContent)
+            catRow.addView(catCapsule("推荐") {
+                curCatIndex = 0; highlightCat(0)
+                loadHomeVideo()
+            })
             var firstTid: String? = null
             for (i in 0 until classes.length()) {
                 val c = classes.optJSONObject(i) ?: continue
                 val tid = c.optString("type_id")
                 if (firstTid == null) firstTid = tid
-                val btn = TextView(this).apply {
-                    text = c.optString("type_name", tid); textSize = 15f
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
-                    background = Ui.round(0x66000000, 20, this@MainActivity)
-                    setPadding(dp(20), dp(8), dp(20), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                        setMargins(0, 0, dp(10), 0) }
-                    setOnClickListener {
-                        curCatIndex = catRow.indexOfChild(this)
-                        highlightCat(curCatIndex)
-                        loadCategory(tid, 1, false)
-                    }
-                }
-                catRow.addView(btn)
+                catRow.addView(catCapsule(c.optString("type_name", tid)) {
+                    curCatIndex = catRow.indexOfChild(it)
+                    highlightCat(curCatIndex)
+                    loadCategory(tid, 1, false)
+                })
             }
             loadHomeVideo(firstTid)
         }
     }
 
     private fun loadHomeVideo(fallbackTid: String? = null) {
+        searching = false; searchSnapshot = null; curTid = null
+        updateFilterBtn()
         val key = curKey
         SpiderManager.call(key, "homeVideoContent", JSONArray()) { result, err ->
             if (key != curKey) return@call
             val list = result?.optJSONArray("list")
             if (list != null && list.length() > 0) {
-                searching = false; searchSnapshot = null
-                curTid = null; curPage = 1; hasMore = false; curCatIndex = -1
-                highlightCat(-1)
+                searching = false; searchSnapshot = null; loadSeq++
+                curTid = null; curPage = 1; hasMore = false; curCatIndex = 0
+                highlightCat(0)
                 showList(list, false)
                 status.text = "首页推荐"
                 moreBtn.visibility = View.GONE
+                updateFilterBtn()
             } else if (fallbackTid != null) {
-                curCatIndex = 0; highlightCat(0)
+                curCatIndex = 1; highlightCat(1)
                 loadCategory(fallbackTid, 1, false)
             } else {
-                status.text = "首页为空" + if (err != null) ": $err" else ""
+                curTid = null; updateFilterBtn()
+                status.text = "首页推荐为空" + if (err != null) ": $err" else ""
             }
         }
     }
@@ -952,11 +988,23 @@ class MainActivity : Activity() {
         loadingPage = true
         status.text = if (append) "正在加载第 $page 页…" else "正在加载第 $page 页…"
         updateMoreBtn()
+        updateFilterBtn()
         val key = curKey
-        val args = JSONArray().put(tid).put(page.toString()).put(false).put(JSONObject())
+        val extend = JSONObject()
+        selectedFilters[tid]?.forEach { (k, v) -> if (v.isNotEmpty()) extend.put(k, v) }
+        val args = JSONArray().put(tid).put(page.toString())
+            .put(filterGroupsFor(tid).isNotEmpty()).put(extend)
         SpiderManager.call(key, "categoryContent", args) { result, err ->
             if (seq != loadSeq || key != curKey) return@call
             loadingPage = false
+            // 有些源在 categoryContent 里返回 filters
+            val rf = result?.opt("filters")
+            when (rf) {
+                is JSONArray -> if (rf.length() > 0) catFilters[tid] = rf
+                is JSONObject -> rf.optJSONArray(tid)?.let {
+                    if (it.length() > 0) catFilters[tid] = it }
+            }
+            updateFilterBtn()
             val list = result?.optJSONArray("list")
             if (list == null) {
                 status.text = "列表加载失败: $err"
@@ -976,6 +1024,148 @@ class MainActivity : Activity() {
             status.text = if (hasMore) "第 $page 页 · 共 ${items.size} 条"
                           else "到底了 · 共 ${items.size} 条"
             updateMoreBtn()
+        }
+    }
+
+    private fun catCapsule(name: String, act: (View) -> Unit): TextView =
+        TextView(this).apply {
+            text = name; textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = Ui.round(0x66000000, 20, this@MainActivity)
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, dp(10), 0) }
+            setOnClickListener { act(this) }
+        }
+
+    /** 当前分类的细分类筛选组(home filters 优先,其次 category 返回的)。 */
+    private fun filterGroupsFor(tid: String?): List<JSONObject> {
+        if (tid == null) return emptyList()
+        val arr = homeFilters?.optJSONArray(tid) ?: catFilters[tid] ?: return emptyList()
+        val out = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) {
+            val g = arr.optJSONObject(i) ?: continue
+            if (g.optJSONArray("value")?.length()?.let { it > 0 } == true) out.add(g)
+        }
+        return out
+    }
+
+    private fun updateFilterBtn() {
+        if (!::filterBtn.isInitialized) return
+        val show = !searching && curTid != null && filterGroupsFor(curTid).isNotEmpty()
+        filterBtn.visibility = if (show) View.VISIBLE else View.GONE
+        val n = curTid?.let { selectedFilters[it]?.values?.count { v -> v.isNotEmpty() } } ?: 0
+        filterBadge.text = n.toString()
+        filterBadge.visibility = if (show && n > 0) View.VISIBLE else View.GONE
+    }
+
+    /** 细分类筛选面板:各组横排选项,确定后带 filter 参数刷新当前分类。 */
+    private fun showFilterPanel() {
+        val tid = curTid ?: return
+        val groups = filterGroupsFor(tid)
+        if (groups.isEmpty()) return
+        val draft = HashMap(selectedFilters[tid] ?: emptyMap())
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.parseColor("#F2F2F2"), 22, this@MainActivity)
+            setPadding(dp(18), dp(16), dp(18), dp(12))
+        }
+        box.addView(TextView(this).apply {
+            text = "筛选"; textSize = 18f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(420))
+            setPadding(0, dp(8), 0, 0)
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(listBox); box.addView(scroll)
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        fun render() {
+            listBox.removeAllViews()
+            for (g in groups) {
+                val gKey = g.optString("key")
+                val gName = g.optString("name", gKey)
+                listBox.addView(TextView(this).apply {
+                    text = gName; textSize = 14f
+                    setTextColor(Color.parseColor("#666666"))
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(0, dp(12), 0, dp(6))
+                })
+                val rowScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                }
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                rowScroll.addView(row); listBox.addView(rowScroll)
+                val values = g.optJSONArray("value") ?: JSONArray()
+                for (i in 0 until values.length()) {
+                    val item = values.opt(i)
+                    val n: String; val v: String
+                    if (item is JSONObject) {
+                        n = item.optString("n", item.optString("name", item.optString("v")))
+                        v = item.optString("v", item.optString("value", ""))
+                    } else { n = item?.toString() ?: ""; v = n }
+                    val selected = (draft[gKey] ?: "") == v
+                    row.addView(TextView(this).apply {
+                        text = n; textSize = 14f; gravity = Gravity.CENTER
+                        setTextColor(if (selected) Color.WHITE else Color.parseColor("#333333"))
+                        background = GradientDrawable().apply {
+                            setColor(if (selected) Ui.BG_DARK else Color.WHITE)
+                            cornerRadius = dp(18).toFloat()
+                            setStroke(dp(1), Color.parseColor("#DDDDDD"))
+                        }
+                        setPadding(dp(16), dp(7), dp(16), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                            setMargins(0, 0, dp(8), 0) }
+                        setOnClickListener { draft[gKey] = v; render() }
+                    })
+                }
+            }
+        }
+        render()
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(14), 0, 0)
+        }
+        btnRow.addView(Ui.chip(this, "重置").apply {
+            setOnClickListener { draft.clear(); render() }
+        })
+        btnRow.addView(Ui.chip(this, "确定", true).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(dp(10), 0, 0, 0) }
+            setOnClickListener {
+                val cleaned = draft.filterValues { it.isNotEmpty() }
+                if (cleaned.isEmpty()) selectedFilters.remove(tid)
+                else selectedFilters[tid] = cleaned.toMutableMap()
+                dlg.dismiss()
+                loadCategory(tid, 1, false)
+            }
+        })
+        box.addView(btnRow)
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    /** 漏斗图标(代码绘制,避免 emoji 字形缺失)。 */
+    inner class FunnelView(ctx: android.content.Context) : View(ctx) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4A3F78"); style = android.graphics.Paint.Style.FILL
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            val path = android.graphics.Path().apply {
+                moveTo(w * 0.08f, h * 0.12f)
+                lineTo(w * 0.92f, h * 0.12f)
+                lineTo(w * 0.60f, h * 0.55f)
+                lineTo(w * 0.60f, h * 0.92f)
+                lineTo(w * 0.40f, h * 0.92f)
+                lineTo(w * 0.40f, h * 0.55f)
+                close()
+            }
+            canvas.drawPath(path, paint)
         }
     }
 
