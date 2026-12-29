@@ -912,6 +912,39 @@ class SettingsActivity : Activity() {
         refresh = Runnable {
             if (!box.isAttachedToWindow || isFinishing || isDestroyed) return@Runnable
             box.removeAllViews()
+            // 下载方式:记住上次选择,这里可改(点下载时弹窗也会打勾上次的)
+            box.addView(TextView(this).apply {
+                text = "下载方式"; textSize = 16f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            box.addView(hintLabel("点下载时弹出选择,上次选的打勾;这里改的是记住的选择"))
+            val modeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for ((m, label) in listOf("1dm" to "1DM 下载",
+                    "local" to "本地下载(壳子内置)")) {
+                val sel = Downloader.mode(this) == m
+                modeRow.addView(TextView(this).apply {
+                    text = (if (sel) "✓ " else "") + label; textSize = 14f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (sel) Color.WHITE
+                        else Color.parseColor("#333333"))
+                    background = Ui.round(
+                        if (sel) Ui.ACCENT else Color.parseColor("#E8E8E8"),
+                        20, this@SettingsActivity)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        setMargins(dp(4), dp(2), dp(4), dp(12)) }
+                    setOnClickListener {
+                        Downloader.setMode(this@SettingsActivity, m)
+                        Toast.makeText(this@SettingsActivity,
+                            "下载方式已改:$label", Toast.LENGTH_SHORT).show()
+                        handler.removeCallbacks(refresh); handler.post(refresh)
+                    }
+                })
+            }
+            box.addView(modeRow)
             box.addView(TextView(this).apply {
                 text = "正在下载"; textSize = 16f
                 setTextColor(Color.parseColor("#222222"))
@@ -920,7 +953,7 @@ class SettingsActivity : Activity() {
             val tasks = Downloader.tasks()
             val active = tasks.filter { it.state == "downloading" }
             if (active.isEmpty()) {
-                box.addView(hintLabel("没有正在下载的(装了 1DM 时下载交给 1DM,进度在 1DM 里看)"))
+                box.addView(hintLabel("没有正在下载的(选 1DM 下载时进度在 1DM 里看)"))
             }
             for (t in active) {
                 val pctTxt = if (t.pct >= 0) "${t.pct}%" else "…"
