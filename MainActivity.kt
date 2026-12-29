@@ -20,8 +20,6 @@ import kotlin.concurrent.thread
 
 /** 首页:直接进当前源的分类+海报页,顶部栏/源弹窗/底部导航/设置。 */
 class MainActivity : Activity() {
-    private val defaultConfig =
-        "https://cdn.jsdelivr.net/gh/hongboliu606-lab/tvbox@main/tvbox.json"
     private lateinit var status: TextView
     private lateinit var catRow: LinearLayout
     private lateinit var grid: GridView
@@ -38,6 +36,8 @@ class MainActivity : Activity() {
     private var curTid: String? = null
     private var curPage = 1
     private var searching = false
+    private lateinit var rootLayout: LinearLayout
+    private var setupBox: LinearLayout? = null
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -45,9 +45,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ProxyServer.start()
-        configUrl = prefs().getString("config_url", defaultConfig) ?: defaultConfig
+        configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
 
-        val root = LinearLayout(this).apply {
+        val root = LinearLayout(this).apply { rootLayout = this
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.parseColor("#A8D8D0"), Color.parseColor("#3FA97C"),
@@ -175,7 +175,61 @@ class MainActivity : Activity() {
                 putExtra("pic", vod.optString("vod_pic"))
             })
         }
-        loadConfig()
+        if (configUrl.isEmpty()) {
+            siteNameTv.text = "未设置接口"
+            status.text = "请先填接口地址"
+            showSetup()
+        } else loadConfig()
+    }
+
+    /** 首次打开无配置:首页输入接口地址界面。 */
+    private fun showSetup() {
+        if (setupBox != null) { setupBox?.visibility = View.VISIBLE; return }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.WHITE, 18, this@MainActivity)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(dp(16), dp(10), dp(16), dp(10)) }
+        }
+        box.addView(TextView(this).apply {
+            text = "填接口地址"; textSize = 20f
+            setTextColor(Color.parseColor("#1B4D3E"))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = "粘贴 tvbox.json 配置地址,确定后加载源"
+            textSize = 13f; setTextColor(Color.parseColor("#666666"))
+            setPadding(0, dp(8), 0, dp(12))
+        })
+        val edit = EditText(this).apply {
+            hint = "https://…/tvbox.json"; textSize = 14f
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
+            background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@MainActivity)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minHeight = 0; minimumHeight = 0
+        }
+        box.addView(edit)
+        box.addView(Ui.chip(this, "确定并加载", true).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, dp(14), 0, 0) }
+            setOnClickListener {
+                val u = edit.text.toString().trim()
+                if (u.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "先粘贴接口地址", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                configUrl = u
+                prefs().edit().putString("config_url", u).apply()
+                addHistory(u)
+                box.visibility = View.GONE
+                loadConfig()
+            }
+        })
+        setupBox = box
+        // 插在状态行下方(顶部栏/搜索/分类/状态之后)
+        rootLayout.addView(box, 4)
     }
 
     private fun apiUrlOf(site: JSONObject): String {
@@ -188,6 +242,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadConfig() {
+        if (configUrl.isEmpty()) { showSetup(); return }
         status.text = "正在加载配置…"
         thread {
             try {
@@ -292,7 +347,7 @@ class MainActivity : Activity() {
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
-    /** 设置:配置地址改/保存/恢复默认/历史。 */
+    /** 设置:配置地址改/保存/清空/历史。 */
     private fun showSettings() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -333,9 +388,18 @@ class MainActivity : Activity() {
         btnRow.addView(Ui.chip(this, "保存并加载", true).apply {
             setOnClickListener { applyUrl(edit.text.toString()) }
         })
-        btnRow.addView(Ui.chip(this, "恢复默认").apply {
+        btnRow.addView(Ui.chip(this, "清空接口").apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(10), 0, 0, 0) }
-            setOnClickListener { applyUrl(defaultConfig) }
+            setOnClickListener {
+                configUrl = ""
+                prefs().edit().remove("config_url").apply()
+                sites = JSONArray(); curSite = null; curKey = ""
+                items.clear(); adapter.notifyDataSetChanged()
+                catRow.removeAllViews()
+                siteNameTv.text = "未设置接口"
+                status.text = "请先填接口地址"
+                dlg.dismiss(); showSetup()
+            }
         })
         box.addView(btnRow)
         val hist = history()
