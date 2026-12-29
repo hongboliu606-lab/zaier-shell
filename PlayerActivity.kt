@@ -51,6 +51,7 @@ class PlayerActivity : Activity() {
     private lateinit var ratioMenuBtn: TextView
     private lateinit var panel: FrameLayout
     private var panelKind = ""   // ep / exo / speed / ratio / ""
+    private var longPressing = false
     private var videoDecoder = ""
     private var audioDecoder = ""
 
@@ -225,6 +226,15 @@ class PlayerActivity : Activity() {
                 else handler.removeCallbacks(hideRunnable)
                 return true
             }
+            override fun onLongPress(e: MotionEvent) {
+                // 长按倍速快进,松手恢复;触发后不再走单击
+                val exo = player ?: return
+                longPressing = true
+                val fast = maxOf(3f, speed)
+                exo.setPlaybackSpeed(fast)
+                hint.text = "${speedLabel(fast)} 快进中"
+                hint.visibility = View.VISIBLE
+            }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
                 val exo = player ?: return false
@@ -245,7 +255,11 @@ class PlayerActivity : Activity() {
         val touchListener = View.OnTouchListener { _, ev ->
             gesture.onTouchEvent(ev)
             if (ev.action == MotionEvent.ACTION_UP || ev.action == MotionEvent.ACTION_CANCEL) {
-                if (seekTarget >= 0) {
+                if (longPressing) {
+                    longPressing = false
+                    player?.setPlaybackSpeed(speed)
+                    hint.visibility = View.GONE
+                } else if (seekTarget >= 0) {
                     player?.seekTo(seekTarget)
                     seekTarget = -1L
                     hint.postDelayed({ hint.visibility = View.GONE }, 600)
