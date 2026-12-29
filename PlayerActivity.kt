@@ -1,7 +1,10 @@
 package com.zaier.shell
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.provider.Settings
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -69,6 +72,10 @@ class PlayerActivity : Activity() {
 
     private var seekStartPos = 0L
     private var seekTarget = -1L
+    // 滑动手势模式锁定: ""未定 / seek横滑快进 / volume右半屏纵滑音量 / brightness左半屏纵滑亮度
+    private var gestureMode = ""
+    private var startVolFrac = 0f
+    private var startBrightness = 0.5f
     private var landscape = true
     private var manualOrientation = false
     private var controlsShown = true
@@ -281,6 +288,16 @@ class PlayerActivity : Activity() {
             override fun onDown(e: MotionEvent): Boolean {
                 seekStartPos = ctl()?.currentPosition ?: 0L
                 seekTarget = -1L
+                gestureMode = ""
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                startVolFrac = if (maxVol > 0)
+                    am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol else 0f
+                val cur = window.attributes.screenBrightness
+                startBrightness = if (cur >= 0f) cur else try {
+                    Settings.System.getInt(contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS) / 255f
+                } catch (ex: Exception) { 0.5f }
                 return true
             }
             override fun onSingleTapUp(e: MotionEvent): Boolean {
@@ -291,7 +308,8 @@ class PlayerActivity : Activity() {
                 return true
             }
             override fun onLongPress(e: MotionEvent) {
-                // 长按倍速快进,松手恢复;触发后不再走单击
+                // 长按倍速快进,松手恢复;触发后不再走单击;已在滑动调音量/亮度/快进时不触发
+                if (gestureMode.isNotEmpty()) return
                 val exo = ctl() ?: return
                 longPressing = true
                 val lp = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("longpress_speed", 3f)
@@ -302,19 +320,55 @@ class PlayerActivity : Activity() {
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
-                val exo = ctl() ?: return false
-                if (e1 == null) return false
+                if (e1 == null || longPressing) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
-                if (abs(dx) < abs(dy) * 1.5f) return false
-                val dur = exo.duration
-                if (dur <= 0) return false
-                val delta = (dx / root.width * 180_000).toLong()
-                seekTarget = (seekStartPos + delta).coerceIn(0L, dur)
-                hint.text = "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
-                    "${if (delta >= 0) "+" else ""}${delta / 1000}s"
-                hint.visibility = View.VISIBLE
-                return true
+                // 首次滑动按方向锁定模式,之后整段手势不切换,避免横纵打架
+                if (gestureMode.isEmpty()) {
+                    gestureMode = when {
+                        abs(dx) >= abs(dy) * 1.5f -> "seek"
+                        abs(dy) >= abs(dx) * 1.5f ->
+                            // 按起始点左右半屏分:右音量,左亮度(rawX 与屏幕宽比)
+                            if (e1.rawX >= resources.displayMetrics.widthPixels / 2f)
+                                "volume" else "brightness"
+                        else -> return false // 斜滑未定,等方向明确
+                    }
+                }
+                // 纵滑:上滑增大,滑满屏高约走满量程
+                val fracDelta = if (root.height > 0) -dy / root.height else 0f
+                when (gestureMode) {
+                    "volume" -> {
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        if (maxVol <= 0) return false
+                        val frac = (startVolFrac + fracDelta).coerceIn(0f, 1f)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                            Math.round(frac * maxVol), 0)
+                        hint.text = "🔊 音量 ${(frac * 100).toInt()}%"
+                        hint.visibility = View.VISIBLE
+                        return true
+                    }
+                    "brightness" -> {
+                        val v = (startBrightness + fracDelta).coerceIn(0.01f, 1f)
+                        val lp = window.attributes
+                        lp.screenBrightness = v
+                        window.attributes = lp
+                        hint.text = "☀️ 亮度 ${(v * 100).toInt()}%"
+                        hint.visibility = View.VISIBLE
+                        return true
+                    }
+                    else -> { // seek 横滑快进/快退
+                        val exo = ctl() ?: return false
+                        val dur = exo.duration
+                        if (dur <= 0) return false
+                        val delta = (dx / root.width * 180_000).toLong()
+                        seekTarget = (seekStartPos + delta).coerceIn(0L, dur)
+                        hint.text = "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
+                            "${if (delta >= 0) "+" else ""}${delta / 1000}s"
+                        hint.visibility = View.VISIBLE
+                        return true
+                    }
+                }
             }
         })
         val touchListener = View.OnTouchListener { _, ev ->
@@ -328,9 +382,12 @@ class PlayerActivity : Activity() {
                     ctl()?.seekTo(seekTarget)
                     seekTarget = -1L
                     hint.postDelayed({ hint.visibility = View.GONE }, 600)
+                } else if (gestureMode == "volume" || gestureMode == "brightness") {
+                    hint.postDelayed({ hint.visibility = View.GONE }, 600)
                 } else {
                     hint.visibility = View.GONE
                 }
+                gestureMode = ""
             }
             true // 必须消费,否则抬起事件到不了,单击失效
         }
