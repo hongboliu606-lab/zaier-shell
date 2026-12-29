@@ -9,6 +9,9 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.widget.*
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.concurrent.thread
 
 /**
  * 独立设置页面:接口地址/历史、播放设置、关于。
@@ -151,6 +154,40 @@ class SettingsActivity : Activity() {
         card2.addView(autoRow)
         body.addView(card2)
 
+        // ---- 插件 ----
+        body.addView(section("插件"))
+        val cardP = card()
+        val pySub = pluginRow(cardP, "🐍 Python 插件", "统计中…",
+            "引擎:Chaquopy 17.2.0 · Python 3.11\n已装 pip 包:requests、pycryptodome\n" +
+            "py 源:api 以 .py 结尾的站点,下载缓存到本地后运行,支持 localProxy 海报代理。")
+        val jsSub = pluginRow(cardP, "🟨 JS 插件", "统计中…",
+            "引擎:系统 WebView(Chrome 内核)JS 引擎\n" +
+            "js 源:api 以 .js 结尾的 CatVod 风格源(init/home/category/detail/search/play)," +
+            "同步 req 桥接本地网络请求。")
+        val jarSub = pluginRow(cardP, "☕ Jar 插件", "统计中…",
+            "引擎:DexClassLoader 动态加载 jar(dex)\n" +
+            "jar 源:api 为 csp_Xxx 的站点,jar 地址取配置 spider 字段,下载缓存后反射调用。\n" +
+            "个别混淆 jar 或依赖其他壳子基类的 jar 可能跑不了。")
+        val jarBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        jarBtnRow.addView(Ui.chip(this, "清理 Jar 缓存").apply {
+            setOnClickListener {
+                var n = 0
+                listOf(File(filesDir, "jars"), File(codeCacheDir, "jar_opt")).forEach { d ->
+                    d.listFiles()?.forEach { if (it.deleteRecursively()) n++ }
+                }
+                Toast.makeText(this@SettingsActivity,
+                    if (n > 0) "已清理 $n 项 jar 缓存,下次进 jar 源重新下载" else "没有 jar 缓存",
+                    Toast.LENGTH_SHORT).show()
+                loadPluginStats(pySub, jsSub, jarSub)
+            }
+        })
+        cardP.addView(jarBtnRow)
+        body.addView(cardP)
+        loadPluginStats(pySub, jsSub, jarSub)
+
         // ---- 关于 ----
         body.addView(section("关于"))
         val card3 = card()
@@ -194,6 +231,101 @@ class SettingsActivity : Activity() {
 
         Ui.applyBarInsets(root)
         setContentView(root)
+    }
+
+    /** 插件行:标题+状态副标题,点开展开/收起说明。返回副标题 TextView 供异步更新。 */
+    private fun pluginRow(card: LinearLayout, title: String, sub: String,
+                          detail: String): TextView {
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        texts.addView(TextView(this).apply {
+            text = title; textSize = 16f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        val subTv = TextView(this).apply {
+            text = sub; textSize = 13f
+            setTextColor(Color.parseColor("#666666"))
+            setPadding(0, dp(2), 0, 0)
+        }
+        texts.addView(subTv)
+        head.addView(texts)
+        val arrow = TextView(this).apply {
+            text = "›"; textSize = 22f
+            setTextColor(Color.parseColor("#999999"))
+            setPadding(dp(10), 0, dp(2), 0)
+        }
+        head.addView(arrow)
+        card.addView(head)
+        val detailTv = TextView(this).apply {
+            text = detail; textSize = 13f
+            setTextColor(Color.parseColor("#555555"))
+            setPadding(dp(4), dp(4), dp(4), dp(8))
+            visibility = android.view.View.GONE
+        }
+        card.addView(detailTv)
+        head.setOnClickListener {
+            val show = detailTv.visibility != android.view.View.VISIBLE
+            detailTv.visibility = if (show) android.view.View.VISIBLE
+                                  else android.view.View.GONE
+            arrow.text = if (show) "⌄" else "›"
+        }
+        return subTv
+    }
+
+    /** 后台拉当前配置统计 py/js/jar 源数量 + 本地缓存情况,回主线程更新副标题。 */
+    private fun loadPluginStats(pySub: TextView, jsSub: TextView, jarSub: TextView) {
+        val url = prefs().getString("config_url", "") ?: ""
+        val spiderDir = File(filesDir, "spiders")
+        val pyCache = spiderDir.listFiles { f -> f.name.endsWith(".py") }?.size ?: 0
+        val jsCache = spiderDir.listFiles { f -> f.name.endsWith(".js") }?.size ?: 0
+        val jarDir = File(filesDir, "jars")
+        val jarFiles = jarDir.listFiles { f -> f.name.endsWith(".jar") }?.toList() ?: emptyList()
+        val jarMb = jarFiles.sumOf { it.length() } / 1024.0 / 1024.0
+        if (url.isEmpty()) {
+            pySub.text = "Chaquopy 17.2.0 · 未设置接口 · 本地缓存 $pyCache 个"
+            jsSub.text = "WebView JS 引擎 · 未设置接口 · 本地缓存 $jsCache 个"
+            jarSub.text = "DexClassLoader · 未设置接口 · jar 缓存 ${jarFiles.size} 个"
+            return
+        }
+        thread {
+            var py = 0; var js = 0; var jar = 0; var other = 0; var err: String? = null
+            try {
+                val cfg = JSONObject(String(
+                    SpiderManager.httpGetBytes(url, 15000), Charsets.UTF_8))
+                val sites = cfg.optJSONArray("sites") ?: JSONArray()
+                for (i in 0 until sites.length()) {
+                    val api = sites.optJSONObject(i)?.optString("api") ?: continue
+                    val a = api.substringBefore("?")
+                    when {
+                        a.endsWith(".py", true) -> py++
+                        a.endsWith(".js", true) -> js++
+                        a.startsWith("csp_") -> jar++
+                        else -> other++
+                    }
+                }
+            } catch (e: Exception) { err = e.message }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (err != null) {
+                    pySub.text = "Chaquopy 17.2.0 · 配置拉取失败 · 本地缓存 $pyCache 个"
+                    jsSub.text = "WebView JS 引擎 · 配置拉取失败 · 本地缓存 $jsCache 个"
+                    jarSub.text = "DexClassLoader · 配置拉取失败 · jar 缓存 ${jarFiles.size} 个"
+                } else {
+                    pySub.text = "Chaquopy 17.2.0 · Python 3.11 · 当前配置 py 源 $py 个 · 缓存 $pyCache 个"
+                    jsSub.text = "WebView JS 引擎 · 当前配置 js 源 $js 个 · 缓存 $jsCache 个"
+                    jarSub.text = "DexClassLoader · 当前配置 jar 源 $jar 个 · " +
+                        "jar 缓存 ${jarFiles.size} 个(${String.format("%.1f", jarMb)}MB)"
+                }
+            }
+        }
     }
 
     private fun section(t: String) = TextView(this).apply {
