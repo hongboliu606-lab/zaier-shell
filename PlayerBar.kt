@@ -13,8 +13,8 @@ class PlayerBar(
     ctx: Context,
     private val player: () -> ExoPlayer?,
     initialSpeed: Float = 1f,
-    private val onSpeed: (Float) -> Unit = {},
-    showSpeed: Boolean = true
+    showSpeed: Boolean = true,
+    private val onSpeed: (Float) -> Unit = {}
 ) : LinearLayout(ctx) {
 
     private val speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, 3f, 5f)
