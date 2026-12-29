@@ -80,7 +80,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(12), dp(10), dp(6))
         }
-        topBar.addView(Ui.logo(this, 42))
+        topBar.addView(Ui.logo(this, 32))
         siteNameTv = TextView(this).apply {
             text = "加载中…"; textSize = 19f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); maxLines = 1
