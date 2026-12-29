@@ -17,6 +17,7 @@ import android.widget.*
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -52,6 +53,7 @@ class PlayerActivity : Activity() {
     private var seekStartPos = 0L
     private var seekTarget = -1L
     private var landscape = true
+    private var manualOrientation = false
     private var controlsShown = true
     private var speed = 1f
     private var ratio = "裁剪"
@@ -121,6 +123,7 @@ class PlayerActivity : Activity() {
         topBar.addView(titleView)
         rotateBtn = menuText("竖屏", 15f).apply {
             setOnClickListener {
+                manualOrientation = true
                 landscape = !landscape
                 requestedOrientation = if (landscape)
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -159,7 +162,7 @@ class PlayerActivity : Activity() {
 
         // 底部:进度条(PlayerBar,含快进快退10s) + 菜单行
         bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bottomBox.addView(PlayerBar(this, { player }, speed, {}, false))
+        bottomBox.addView(PlayerBar(this, { player }, speed, false))
         val menuRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x99000000.toInt())
@@ -397,6 +400,7 @@ class PlayerActivity : Activity() {
 
     private fun resolveAndPlay(idx: Int, pos: Long, retried: Boolean = false) {
         val ep = episodes.getOrNull(idx) ?: return
+        if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
         hint.text = "正在解析 ${ep.first} …"
         hint.visibility = View.VISIBLE
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
@@ -454,6 +458,18 @@ class PlayerActivity : Activity() {
                     override fun onPlayerError(error: PlaybackException) {
                         Toast.makeText(this@PlayerActivity,
                             "播放失败: ${error.message}", Toast.LENGTH_LONG).show()
+                    }
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        if (manualOrientation) return
+                        var w = videoSize.width; var h = videoSize.height
+                        if (videoSize.unappliedRotationDegrees == 90 ||
+                            videoSize.unappliedRotationDegrees == 270) { val t = w; w = h; h = t }
+                        if (w <= 0 || h <= 0) return
+                        landscape = w >= h
+                        requestedOrientation = if (landscape)
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        rotateBtn.text = if (landscape) "竖屏" else "横屏"
                     }
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         refreshPlayBtn()
