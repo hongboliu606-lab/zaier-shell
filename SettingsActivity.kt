@@ -1023,7 +1023,7 @@ class SettingsActivity : Activity() {
                     val a = api.substringBefore("?")
                     when {
                         a.endsWith(".py", true) -> pyN++
-                        a.endsWith(".js", true) -> jsN++
+                        a.endsWith(".js", true) || a.endsWith(".hjs", true) -> jsN++
                         a.startsWith("csp_") -> jarN++
                     }
                 }
