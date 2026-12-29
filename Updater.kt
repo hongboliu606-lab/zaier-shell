@@ -40,7 +40,7 @@ object Updater {
     } catch (e: Exception) { "1.0" }
 
     private fun fetchText(url: String): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = ShellProxy.openConnection(url)
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("Accept", "application/vnd.github+json")
         conn.setRequestProperty("User-Agent", "zaier-shell")
@@ -126,7 +126,7 @@ object Updater {
                         dlg.setMessage(if (idx == 0) "连接中…"
                             else "换地址重试(${idx + 1}/${APK_MIRRORS.size})…")
                     }
-                    val conn = URL(prefix + url).openConnection() as HttpURLConnection
+                    val conn = ShellProxy.openConnection(prefix + url)
                     conn.instanceFollowRedirects = true
                     conn.setRequestProperty("User-Agent", "zaier-shell")
                     conn.connectTimeout = 10000; conn.readTimeout = 60000
