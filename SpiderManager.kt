@@ -19,6 +19,8 @@ object SpiderManager {
     private val bizExecutor = Executors.newSingleThreadExecutor()
     private val proxyExecutor = Executors.newFixedThreadPool(4)
     @Volatile private var started = false
+    private val jsKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val jarKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     fun ensurePython(ctx: Context) {
         if (!started) {
@@ -36,6 +38,23 @@ object SpiderManager {
     /** 下载 py(失败用缓存)并加载;回调在主线程,error 为 null 表示成功。 */
     fun loadSpider(ctx: Context, key: String, apiUrl: String, extend: String,
                    cb: (String?) -> Unit) {
+        if (JarSpider.isJarApi(apiUrl)) {
+            jarKeys.add(key); jsKeys.remove(key)
+            bizExecutor.execute {
+                var err: String? = null
+                try { JarSpider.load(ctx, key, apiUrl, extend) }
+                catch (e: Exception) { err = e.message ?: e.toString() }
+                val e2 = err; main.post { cb(e2) }
+            }
+            return
+        }
+        jarKeys.remove(key)
+        if (apiUrl.substringBefore('?').endsWith(".js", true)) {
+            jsKeys.add(key)
+            JsSpider.load(ctx, key, apiUrl, extend, cb)
+            return
+        }
+        jsKeys.remove(key)
         ensurePython(ctx)
         bizExecutor.execute {
             var err: String? = null
@@ -62,6 +81,16 @@ object SpiderManager {
     /** 调 Spider 方法,args 转 JSON 数组;回调主线程 (result, error)。 */
     fun call(key: String, method: String, args: JSONArray,
              cb: (JSONObject?, String?) -> Unit) {
+        if (jarKeys.contains(key)) {
+            bizExecutor.execute {
+                var result: JSONObject? = null; var err: String? = null
+                try { result = JarSpider.call(key, method, args) }
+                catch (e: Exception) { err = e.message ?: e.toString() }
+                val r2 = result; val e2 = err; main.post { cb(r2, e2) }
+            }
+            return
+        }
+        if (jsKeys.contains(key)) { JsSpider.call(key, method, args, cb); return }
         bizExecutor.execute {
             var result: JSONObject? = null
             var err: String? = null
@@ -86,6 +115,8 @@ object SpiderManager {
 
     /** 本地代理:同步阻塞调用,由 ProxyServer 的线程调用。返回 (status, ctype, body)。 */
     fun proxyCall(key: String, params: JSONObject): Triple<Int, String, ByteArray> {
+        if (jarKeys.contains(key)) return try { JarSpider.proxy(key, params) } catch (e: Exception) { Triple(502, "text/plain", ("jar proxy error: " + e.message).toByteArray()) }
+        if (jsKeys.contains(key)) return JsSpider.proxyCall(key, params)
         return try {
             val future = proxyExecutor.submit<Triple<Int, String, ByteArray>> {
                 val ret = runner().callAttr("proxy", key, params.toString()).toString()
