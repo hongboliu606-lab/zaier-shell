@@ -158,6 +158,7 @@ class MainActivity : Activity() {
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", true) { })
+        bottom.addView(navBtn("📺", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("▶", false) { Store.showList(this, "最近观看", "recents") })
         bottom.addView(navBtn("⚙", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bottom)
