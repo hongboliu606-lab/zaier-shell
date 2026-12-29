@@ -37,6 +37,8 @@ class MainActivity : Activity() {
     private var curTid: String? = null
     private var curPage = 1
     private var searching = false
+    private var globalSearch = true // 默认全局搜索全部站点,可切回本源
+    private var searchSeq = 0 // 丢弃过期搜索回调
     private var loadingPage = false // 防重复触发加载下一页
     private var hasMore = false // 当前分类是否还有下一页
     private var loadSeq = 0 // 丢弃过期分类请求回调
@@ -96,7 +98,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(2), dp(14), dp(4))
         }
         searchEdit = EditText(this).apply {
-            hint = "在当前源内搜索"; setSingleLine(true); textSize = 14f
+            hint = "全局搜索全部站点"; setSingleLine(true); textSize = 14f
             setTextColor(Color.WHITE); setHintTextColor(0xCCFFFFFF.toInt())
             background = Ui.round(0x55000000, 18, this@MainActivity)
             minHeight = 0; minimumHeight = 0
@@ -104,12 +106,22 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, _, _ -> doSearchFromBox(); true }
         }
+        val scopeBtn = Ui.chip(this, "全局", true).apply {
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
+            setOnClickListener {
+                globalSearch = !globalSearch
+                text = if (globalSearch) "全局" else "本源"
+                searchEdit.hint = if (globalSearch) "全局搜索全部站点" else "在当前源内搜索"
+            }
+        }
+        searchRow.addView(scopeBtn)
         val searchBtn = Ui.chip(this, "搜", true).apply {
             textSize = 14f
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
             setOnClickListener { doSearchFromBox() }
         }
-        searchRow.addView(searchEdit); searchRow.addView(searchBtn)
+        searchRow.addView(searchEdit, 0); searchRow.addView(searchBtn)
         root.addView(searchRow)
 
         // 分类胶囊
@@ -176,16 +188,32 @@ class MainActivity : Activity() {
 
         grid.setOnItemClickListener { _, _, pos, _ ->
             val vod = items.getOrNull(pos) ?: return@setOnItemClickListener
-            val site = curSite ?: return@setOnItemClickListener
-            startActivity(Intent(this, DetailActivity::class.java).apply {
-                putExtra("key", curKey)
-                putExtra("vodId", vod.optString("vod_id"))
-                putExtra("vodName", vod.optString("vod_name"))
-                putExtra("siteName", site.optString("name"))
-                putExtra("apiUrl", apiUrlOf(site))
-                putExtra("ext", extOf(site))
-                putExtra("pic", vod.optString("vod_pic"))
-            })
+            // 全局搜索结果带各自站点信息;普通列表用当前站
+            val itemKey = vod.optString("_siteKey").ifEmpty { curKey }
+            val itemSiteName = vod.optString("_siteName")
+                .ifEmpty { curSite?.optString("name") ?: "" }
+            val itemApi = vod.optString("_apiUrl")
+                .ifEmpty { curSite?.let { apiUrlOf(it) } ?: "" }
+            val itemExt = if (vod.has("_ext")) vod.optString("_ext")
+                          else curSite?.let { extOf(it) } ?: ""
+            fun openDetail() {
+                startActivity(Intent(this, DetailActivity::class.java).apply {
+                    putExtra("key", itemKey)
+                    putExtra("vodId", vod.optString("vod_id"))
+                    putExtra("vodName", vod.optString("vod_name"))
+                    putExtra("siteName", itemSiteName)
+                    putExtra("apiUrl", itemApi)
+                    putExtra("ext", itemExt)
+                    putExtra("pic", vod.optString("vod_pic"))
+                })
+            }
+            if (itemKey == curKey || itemApi.isEmpty()) openDetail()
+            else {
+                status.text = "正在加载源「$itemSiteName」…"
+                SpiderManager.loadSpider(this, itemKey, itemApi, itemExt) { err ->
+                    if (err != null) status.text = "源加载失败: $err" else openDetail()
+                }
+            }
         }
         if (configUrl.isEmpty()) {
             siteNameTv.text = "未设置接口"
@@ -371,7 +399,7 @@ class MainActivity : Activity() {
         prefs().edit().putString("lastSiteKey", curKey).apply()
         items.clear(); adapter.notifyDataSetChanged()
         catRow.removeAllViews()
-        loadingPage = false; hasMore = false; loadSeq++
+        loadingPage = false; hasMore = false; loadSeq++; searchSeq++
         moreBtn.visibility = View.GONE
         status.text = "正在加载源…"
         SpiderManager.loadSpider(this, curKey, apiUrlOf(site), extOf(site)) { err ->
@@ -573,16 +601,95 @@ class MainActivity : Activity() {
 
     private fun doSearchFromBox() {
         val kw = searchEdit.text.toString().trim()
-        if (kw.isEmpty() || curKey.isEmpty()) return
+        if (kw.isEmpty()) return
+        if (globalSearch && sites.length() > 0) doGlobalSearch(kw) else doLocalSearch(kw)
+    }
+
+    private fun doLocalSearch(kw: String) {
+        if (curKey.isEmpty()) return
         searching = true; hasMore = false; loadSeq++; loadingPage = false
+        val seq = ++searchSeq
         status.text = "正在搜索「$kw」…"
         SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
+            if (seq != searchSeq) return@call
             val list = result?.optJSONArray("list")
             if (list == null) { status.text = "搜索失败: $err"; return@call }
             showList(list, false)
             status.text = "搜索「$kw」· ${list.length()} 条"
             moreBtn.visibility = View.GONE
         }
+    }
+
+    /**
+     * 全局搜索:遍历接口全部 py/js/jar 站点 searchContent。
+     * 最多 4 站并发,逐站出结果先显示(按站成组,标题带站名);
+     * 单站 20 秒超时跳过(py/jar 底层串行队列无法强杀,超时后其结果丢弃)。
+     */
+    private fun doGlobalSearch(kw: String) {
+        val targets = mutableListOf<JSONObject>()
+        val seen = mutableSetOf<String>()
+        for (i in 0 until sites.length()) {
+            val site = sites.optJSONObject(i) ?: continue
+            val api = site.optString("api").substringBefore("?")
+            if (!api.endsWith(".py") && !api.endsWith(".js") && !api.startsWith("csp_")) continue
+            if (site.optInt("searchable", 1) == 0) continue
+            val key = site.optString("key", "site$i")
+            if (!seen.add(key)) continue
+            targets.add(site)
+        }
+        // 当前站排最前,结果先出
+        targets.sortByDescending { it.optString("key") == curKey }
+        if (targets.isEmpty()) { doLocalSearch(kw); return }
+        searching = true; hasMore = false; loadSeq++; loadingPage = false
+        val seq = ++searchSeq
+        items.clear(); adapter.notifyDataSetChanged()
+        moreBtn.visibility = View.GONE
+        val total = targets.size
+        var done = 0; var failed = 0; var inFlight = 0; var next = 0
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun progress() {
+            if (seq != searchSeq) return
+            status.text = if (done >= total)
+                "全局搜索「$kw」完成 · $total 站 · 共 ${items.size} 条" +
+                    if (failed > 0) "($failed 站无结果/超时)" else ""
+            else "全局搜索「$kw」· 已搜 $done/$total 站 · 共 ${items.size} 条"
+        }
+        fun launch() {
+            while (inFlight < 4 && next < total && seq == searchSeq) {
+                val site = targets[next++]
+                val key = site.optString("key", "site")
+                val siteName = site.optString("name", key)
+                val apiUrl = apiUrlOf(site); val ext = extOf(site)
+                inFlight++
+                var finished = false
+                fun finish(list: JSONArray?) {
+                    if (finished) return
+                    finished = true; inFlight--; done++
+                    if (seq != searchSeq) return
+                    if (list == null) failed++
+                    else {
+                        for (j in 0 until list.length()) {
+                            val vod = list.optJSONObject(j) ?: continue
+                            vod.put("_siteKey", key).put("_siteName", siteName)
+                                .put("_apiUrl", apiUrl).put("_ext", ext)
+                            items.add(vod)
+                        }
+                        if (list.length() > 0) adapter.notifyDataSetChanged()
+                    }
+                    progress(); launch()
+                }
+                handler.postDelayed({ finish(null) }, 20000) // 单站超时跳过
+                SpiderManager.loadSpider(this, key, apiUrl, ext) { err ->
+                    if (finished) return@loadSpider
+                    if (err != null) { finish(null); return@loadSpider }
+                    SpiderManager.call(key, "searchContent",
+                        JSONArray().put(kw).put(false)) { result, callErr ->
+                        finish(result?.optJSONArray("list"))
+                    }
+                }
+            }
+        }
+        progress(); launch()
     }
 
     private fun loadHome() {
@@ -669,7 +776,7 @@ class MainActivity : Activity() {
 
     private fun loadCategory(tid: String?, page: Int, append: Boolean) {
         if (tid == null || (append && loadingPage)) return
-        val seq = ++loadSeq
+        val seq = ++loadSeq; searchSeq++ // 打断未完成的全局搜索
         searching = false; curTid = tid
         if (!append) { hasMore = true; curPage = page }
         loadingPage = true
@@ -765,7 +872,9 @@ class MainActivity : Activity() {
             val remarks = vod.optString("vod_remarks")
             initial.text = name.trim().take(1).ifEmpty { "影" }
             initial.setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
-            titleBar.text = name + if (remarks.isNotEmpty()) " · $remarks" else ""
+            val siteTag = vod.optString("_siteName")
+            titleBar.text = (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name +
+                if (remarks.isNotEmpty()) " · $remarks" else ""
             ImageLoader.load(iv, vod.optString("vod_pic"))
             return cell
         }
