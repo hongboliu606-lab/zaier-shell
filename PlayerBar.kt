@@ -168,7 +168,7 @@ class PlayerBar(
 /** 自绘播放图标:半透明圆底+白色图形,避开 ⏸ 等 emoji 的橙色方块渲染。 */
 object PlayIcons {
     const val PLAY = 0; const val PAUSE = 1; const val PREV = 2; const val NEXT = 3
-    const val CAST = 4; const val INFO = 5
+    const val CAST = 4; const val INFO = 5; const val DOWNLOAD = 6
     fun drawable(ctx: Context, kind: Int, sizeDp: Int, circle: Boolean): Drawable {
         val s = Ui.dp(ctx, sizeDp).coerceAtLeast(8)
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
@@ -229,6 +229,27 @@ object PlayIcons {
                 val bw = s * 0.09f
                 c.drawRoundRect(cx - bw / 2, cy - s * 0.05f, cx + bw / 2, cy + s * 0.24f,
                     bw / 2, bw / 2, paint)
+            }
+            DOWNLOAD -> { // 向下箭头 + 托盘
+                val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; style = Paint.Style.STROKE
+                    strokeWidth = s * 0.09f; strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                c.drawLine(cx, s * 0.14f, cx, s * 0.58f, stroke)
+                val head = Path().apply {
+                    moveTo(cx - s * 0.20f, s * 0.40f)
+                    lineTo(cx, s * 0.62f)
+                    lineTo(cx + s * 0.20f, s * 0.40f)
+                }
+                c.drawPath(head, stroke)
+                val tray = Path().apply {
+                    moveTo(s * 0.16f, s * 0.66f)
+                    lineTo(s * 0.16f, s * 0.84f)
+                    lineTo(s * 0.84f, s * 0.84f)
+                    lineTo(s * 0.84f, s * 0.66f)
+                }
+                c.drawPath(tray, stroke)
             }
             NEXT -> {
                 tri(-s * 0.22f, s * 0.26f, s * 0.42f); tri(s * 0.02f, s * 0.26f, s * 0.42f)
