@@ -23,7 +23,16 @@ object SpiderManager {
     private val jsKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val jarKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    @Volatile private var appCtx: Context? = null
+    private val dohCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 记录 app Context 供 DoH 读设置;各页 onCreate 调一次。 */
+    fun initCtx(ctx: Context) { appCtx = ctx.applicationContext }
+
+    fun clearDohCache() { dohCache.clear() }
+
     fun ensurePython(ctx: Context) {
+        initCtx(ctx)
         if (!started) {
             synchronized(this) {
                 if (!started) {
@@ -228,12 +237,52 @@ object SpiderManager {
         return -1
     }
 
+    /**
+     * DoH 解析:http 地址且设置开了 DoH 时,先经腾讯/阿里 DoH 查 A 记录,
+     * 直连 IP 并带 Host 头,绕开运营商 DNS 污染。https 因证书/SNI 校验
+     * 不改连接方式(仍系统解析);解析失败静默回退原地址。
+     */
+    private fun dohUrl(raw: String): Pair<String, String?> {
+        val ctx = appCtx ?: return raw to null
+        val mode = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("doh", "off") ?: "off"
+        if (mode == "off") return raw to null
+        val u = try { URL(raw) } catch (e: Exception) { return raw to null }
+        if (u.protocol != "http") return raw to null
+        val host = u.host ?: return raw to null
+        if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) return raw to null
+        val ip = dohCache[host] ?: try {
+            val api = if (mode == "ali")
+                "https://dns.alidns.com/resolve?name=$host&type=A"
+            else "https://doh.pub/dns-query?name=$host&type=A"
+            val c = URL(api).openConnection() as HttpURLConnection
+            c.connectTimeout = 5000; c.readTimeout = 5000
+            c.setRequestProperty("Accept", "application/dns-json")
+            val text = try { String(c.inputStream.readBytes(), Charsets.UTF_8) }
+                       finally { c.disconnect() }
+            val ans = JSONObject(text).optJSONArray("Answer")
+            var found: String? = null
+            if (ans != null) for (i in 0 until ans.length()) {
+                val a = ans.optJSONObject(i) ?: continue
+                if (a.optInt("type") == 1) { found = a.optString("data"); break }
+            }
+            found?.also { dohCache[host] = it }
+        } catch (e: Exception) { null }
+        if (ip.isNullOrEmpty()) return raw to null
+        val port = if (u.port > 0) ":${u.port}" else ""
+        val path = if (u.path.isNullOrEmpty()) "/" else u.path
+        val query = if (u.query.isNullOrEmpty()) "" else "?${u.query}"
+        return "http://$ip$port$path$query" to host
+    }
+
     fun httpGetBytes(url: String, timeoutMs: Int): ByteArray {
-        val conn = URL(normalizeUrl(url)).openConnection() as HttpURLConnection
+        val (realUrl, hostHeader) = dohUrl(normalizeUrl(url))
+        val conn = URL(realUrl).openConnection() as HttpURLConnection
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
         // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
         conn.setRequestProperty("User-Agent", "okhttp/4.12.0")
+        if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
         conn.instanceFollowRedirects = true
         try {
             if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
