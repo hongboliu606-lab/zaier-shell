@@ -322,6 +322,7 @@ class DetailActivity : Activity() {
             val it = obj.keys()
             while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
         } catch (e: Exception) { }
+        ShellProxy.apply(this) // 小屏 EXO 同样走壳子代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
