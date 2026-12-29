@@ -38,7 +38,7 @@ class PlayerBar(
     private val onSpeed: (Float) -> Unit = {}
 ) : LinearLayout(ctx) {
 
-    private val speeds = floatArrayOf(1f, 1.25f, 1.5f, 2f, 3f, 5f)
+    private val speeds = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 5f)
     private var speedIdx = speeds.indexOfFirst { it == initialSpeed }.coerceAtLeast(0)
     private val playBtn: ImageView
     private val curText: TextView
@@ -125,6 +125,12 @@ class PlayerBar(
     }
 
     fun currentSpeed(): Float = speeds[speedIdx]
+
+    /** 外部(⋮ 菜单倍速行)改了倍速后同步按钮显示。 */
+    fun syncSpeed(s: Float) {
+        val i = speeds.indexOfFirst { it == s }
+        if (i >= 0) { speedIdx = i; speedBtn.text = speedLabel() }
+    }
 
     private fun seekBy(delta: Long) {
         val p = player() ?: return
