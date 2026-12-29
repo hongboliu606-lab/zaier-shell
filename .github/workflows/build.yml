@@ -21,6 +21,7 @@ jobs:
           mkdir -p app/src/main/res/xml; mv file_paths.xml app/src/main/res/xml/ 2>/dev/null || true
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do mkdir -p app/src/main/res/mipmap-$d; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher.png 2>/dev/null || true; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher_round.png 2>/dev/null || true; done
           printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\nkotlin.code.style=official\n' > gradle.properties
+          ls -l zaier.keystore
           find . -type f | sort
       - uses: actions/setup-java@v4
         with:
