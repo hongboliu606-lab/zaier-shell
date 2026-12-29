@@ -35,6 +35,7 @@ class DetailActivity : Activity() {
     private var curEp = -1
     private var curUrl = ""
     private var curHeader = "{}"
+    private var curFormat = ""
     private var wasPlaying = false
     private var speed = 1f
     private var loadingView: ProgressBar? = null
@@ -267,6 +268,7 @@ class DetailActivity : Activity() {
             }
             curUrl = url
             curHeader = result.optJSONObject("header")?.toString() ?: "{}"
+            curFormat = result.optString("format")
             status.text = "正在播放 ${ep.first}"
             Store.addRecent(this, Store.item(key,
                 intent.getStringExtra("vodId") ?: "", titleView.text.toString(),
@@ -318,7 +320,7 @@ class DetailActivity : Activity() {
         loadingView?.visibility = View.VISIBLE
         player?.apply {
             setPlaybackSpeed(speed)
-            setMediaItem(MediaItem.fromUri(url))
+            setMediaItem(Ui.mediaItem(url, curFormat))
             if (pendingPos > 0) { seekTo(pendingPos); pendingPos = 0L }
             prepare(); play()
         }
@@ -341,6 +343,7 @@ class DetailActivity : Activity() {
         startActivityForResult(Intent(this, PlayerActivity::class.java).apply {
             putExtra("url", curUrl)
             putExtra("header", curHeader)
+            putExtra("format", curFormat)
             putExtra("title", title.toString())
             putExtra("pos", pos)
             putExtra("speed", speed)
