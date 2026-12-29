@@ -96,6 +96,7 @@ class SiteActivity : Activity() {
         root.addView(topBar)
         root.addView(searchRow); root.addView(catScroll); root.addView(status)
         root.addView(grid); root.addView(moreBtn)
+        Ui.applyBarInsets(root)
         setContentView(root)
 
         searchBtn.setOnClickListener {
