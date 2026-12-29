@@ -37,6 +37,7 @@ chaquopy {
         version = '3.11'
         pip {
             install 'requests'
+            install 'PySocks' // py 源走 socks5 代理(requests[socks])
             install 'pycryptodome'
         }
     }
