@@ -1,7 +1,9 @@
 package com.zaier.shell
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
+import android.provider.OpenableColumns
 import android.os.Looper
 import android.util.Base64
 import com.chaquo.python.Python
@@ -557,7 +559,67 @@ object SpiderManager {
         return "http://$ip$port$path$query" to host
     }
 
+    /**
+     * 导入本地文件(json/txt/m3u):复制到壳子 files/imports 目录,
+     * 返回可保存的地址。kind="vod" 点播接口(校验能解析出配置,
+     * txt 里只有一个网址时直接用该网址);"live" 直播订阅(校验有
+     * 频道行,只有一个网址时直接用该网址)。失败抛 Exception 说明原因。
+     */
+    fun importLocalFile(ctx: Context, uri: Uri, kind: String): String {
+        var name = "import"
+        try {
+            ctx.contentResolver.query(uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) name = c.getString(0) ?: name }
+        } catch (e: Exception) { }
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext.isNotEmpty() && ext !in listOf("json", "txt", "m3u", "m3u8"))
+            throw Exception("只支持 json/txt/m3u 文件,这个是 .$ext")
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw Exception("无法读取所选文件")
+        if (bytes.isEmpty()) throw Exception("文件是空的")
+        if (bytes.size > 20 * 1024 * 1024) throw Exception("文件太大(超过20MB)")
+        val text = String(bytes, Charsets.UTF_8).trim()
+        // txt 里只放了一个网址:直接当在线地址用
+        val onlyUrl = text.lines().map { it.trim() }
+            .filter { it.isNotEmpty() }.singleOrNull()
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        if (kind == "vod") {
+            if (onlyUrl != null) return onlyUrl
+            try { parseConfig(bytes) } catch (e: Exception) {
+                throw Exception("这个文件不是有效的点播接口配置:${e.message}")
+            }
+        } else {
+            if (onlyUrl != null) return onlyUrl
+            val hasChannel = text.contains("#EXTINF") ||
+                text.lines().any { l ->
+                    val s = l.trim()
+                    (s.contains(",") || s.contains("，")) &&
+                        (s.contains("http://") || s.contains("https://") ||
+                            s.contains("#genre#"))
+                }
+            if (!hasChannel)
+                throw Exception("这个文件里没找到直播频道(m3u/txt 订阅)")
+        }
+        val safe = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+            .ifEmpty { "import" }.take(60)
+        val dir = File(ctx.filesDir, "imports").apply { mkdirs() }
+        val out = File(dir, "${kind}_${System.currentTimeMillis()}_$safe")
+        out.writeBytes(bytes)
+        return Uri.fromFile(out).toString()
+    }
+
     fun httpGetBytes(url: String, timeoutMs: Int, ua: String = ""): ByteArray {
+        // 本地导入文件:file:// 或绝对路径直接读(接口/订阅/相对 py 都走这里)
+        val trimmed = url.trim()
+        if (trimmed.startsWith("file://") || trimmed.startsWith("/")) {
+            val path = if (trimmed.startsWith("file://"))
+                Uri.parse(trimmed).path ?: trimmed.removePrefix("file://")
+            else trimmed
+            val f = File(path)
+            if (!f.exists()) throw Exception("本地文件不存在:$path")
+            return f.readBytes()
+        }
         // 手动跟随重定向:HttpURLConnection 不跟 http<->https 跨协议跳转,
         // 嗷呜等接口 302 到 https 就报 HTTP 302。相对 Location 按当前
         // 逻辑地址解析;每跳重新走 normalizeUrl(中文域名)+dohUrl。
