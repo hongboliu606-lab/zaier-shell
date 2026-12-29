@@ -2,44 +2,109 @@ package com.zaier.shell
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import org.json.JSONArray
 import org.json.JSONObject
 
 class DetailActivity : Activity() {
     private lateinit var key: String
     private lateinit var status: TextView
+    private lateinit var titleView: TextView
+    private lateinit var metaView: TextView
+    private lateinit var introView: TextView
     private lateinit var lineRow: LinearLayout
     private lateinit var epGrid: GridView
+    private var player: ExoPlayer? = null
+    private lateinit var playerView: PlayerView
     private var flags = listOf<String>()
-    private var episodes = listOf<List<Pair<String, String>>>() // 每条线路的 (集名, 地址)
+    private var episodes = listOf<List<Pair<String, String>>>()
     private var curLine = 0
+    private var curEp = -1
+    private var curUrl = ""
+    private var curHeader = "{}"
+    private var wasPlaying = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         key = intent.getStringExtra("key") ?: ""
         val vodId = intent.getStringExtra("vodId") ?: ""
-        title = intent.getStringExtra("vodName") ?: "详情"
+        val vodName = intent.getStringExtra("vodName") ?: "详情"
+        val siteName = intent.getStringExtra("siteName") ?: ""
+        title = vodName
+        val d = { v: Int -> Ui.dp(this, v) }
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        status = TextView(this).apply { text = "正在加载详情…" }
-        val lineScroll = HorizontalScrollView(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
+        }
+        // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
+        val playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        playerView = PlayerView(this)
+        val screenW = resources.displayMetrics.widthPixels
+        playerBox.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, screenW * 9 / 16)
+        playerBox.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+        val fullBtn = Button(this).apply {
+            text = "⛶ 全屏"; isAllCaps = false; textSize = 15f
+            setTextColor(Color.WHITE)
+            background = Ui.roundStroke(20, this@DetailActivity)
+            setPadding(d(18), d(6), d(18), d(6)); minHeight = 0; minimumHeight = 0
+            setOnClickListener { goFullscreen() }
+        }
+        playerBox.addView(fullBtn, FrameLayout.LayoutParams(-2, -2,
+            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, d(14), d(12)) })
+        root.addView(playerBox)
+
+        val pad = d(18)
+        titleView = Ui.label(this, vodName, 26f, true).apply {
+            setPadding(pad, d(16), pad, d(4))
+        }
+        metaView = Ui.label(this, if (siteName.isNotEmpty()) "站源：$siteName" else "", 16f)
+            .apply { setPadding(pad, 0, pad, d(6)) }
+        status = Ui.label(this, "正在加载详情…", 14f).apply {
+            setPadding(pad, 0, pad, d(6)); alpha = 0.85f
+        }
+        val lineLabel = Ui.label(this, "线路", 20f, true).apply {
+            setPadding(pad, d(8), pad, d(8))
+        }
+        val lineScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(pad, 0, pad, 0)
+        }
         lineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         lineScroll.addView(lineRow)
+        val epLabel = Ui.label(this, "选集", 20f, true).apply {
+            setPadding(pad, d(14), pad, d(8))
+        }
         epGrid = GridView(this).apply {
-            numColumns = 4
+            numColumns = 3
+            horizontalSpacing = d(10); verticalSpacing = d(10)
+            setPadding(pad, 0, pad, d(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        root.addView(status); root.addView(lineScroll); root.addView(epGrid)
+        introView = Ui.label(this, "", 15f).apply {
+            setPadding(pad, d(4), pad, d(16)); maxLines = 4
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        root.addView(titleView); root.addView(metaView); root.addView(status)
+        root.addView(lineLabel); root.addView(lineScroll)
+        root.addView(epLabel); root.addView(epGrid); root.addView(introView)
         setContentView(root)
 
-        epGrid.setOnItemClickListener { _, _, pos, _ ->
-            val ep = episodes.getOrNull(curLine)?.getOrNull(pos) ?: return@setOnItemClickListener
-            play(flags.getOrElse(curLine) { "" }, ep.second)
-        }
+        epGrid.setOnItemClickListener { _, _, pos, _ -> playEp(curLine, pos) }
 
         val args = JSONArray().put(JSONArray().put(vodId))
         SpiderManager.call(key, "detailContent", args) { result, err ->
@@ -48,66 +113,144 @@ class DetailActivity : Activity() {
                 status.text = "详情加载失败: $err"
                 return@call
             }
-            title = vod.optString("vod_name", title.toString())
+            titleView.text = vod.optString("vod_name", vodName)
+            title = titleView.text
+            val remarks = vod.optString("vod_remarks")
+            if (remarks.isNotEmpty() && siteName.isEmpty()) metaView.text = remarks
+            val intro = vod.optString("vod_content").trim()
+            introView.text = if (intro.isNotEmpty()) "简介\n$intro" else ""
             parseLines(vod)
         }
     }
 
     private fun parseLines(vod: JSONObject) {
-        val from = vod.optString("vod_play_from").split("\$\$\$")
-        val urls = vod.optString("vod_play_url").split("\$\$\$")
-        flags = from
-        episodes = urls.map { line ->
+        flags = vod.optString("vod_play_from").split("$$$")
+        episodes = vod.optString("vod_play_url").split("$$$").map { line ->
             line.split("#").filter { it.isNotEmpty() }.map { ep ->
-                val name = ep.substringBefore("$", ep)
-                val addr = ep.substringAfter("$", ep)
-                name to addr
+                ep.substringBefore("$", ep) to ep.substringAfter("$", ep)
             }
         }
         if (episodes.all { it.isEmpty() }) {
             status.text = "没有可播放的集数"
             return
         }
-        lineRow.removeAllViews()
-        flags.forEachIndexed { i, flag ->
-            val btn = Button(this).apply {
-                text = flag.ifEmpty { "线路${i + 1}" }
-                setOnClickListener { showLine(i) }
-            }
-            lineRow.addView(btn)
-        }
         showLine(0)
+        playEp(0, 0)
     }
 
     private fun showLine(i: Int) {
         curLine = i
+        lineRow.removeAllViews()
+        flags.forEachIndexed { idx, flag ->
+            val btn = Ui.chip(this, flag.ifEmpty { "线路${idx + 1}" }, idx == i)
+            btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, Ui.dp(this@DetailActivity, 10), 0)
+            }
+            btn.setOnClickListener { showLine(idx) }
+            lineRow.addView(btn)
+        }
         val eps = episodes.getOrElse(i) { emptyList() }
-        status.text = "${flags.getOrElse(i) { "" }} · 共 ${eps.size} 集,点一集播放"
-        epGrid.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1,
-            eps.map { it.first })
+        epGrid.adapter = object : BaseAdapter() {
+            override fun getCount() = eps.size
+            override fun getItem(p: Int) = eps[p]
+            override fun getItemId(p: Int) = p.toLong()
+            override fun getView(p: Int, cv: View?, parent: ViewGroup?): View {
+                val b = Ui.chip(this@DetailActivity, eps[p].first,
+                    i == curLine && p == curEp)
+                b.isClickable = false; b.isFocusable = false
+                return b
+            }
+        }
     }
 
-    private fun play(flag: String, epId: String) {
-        status.text = "正在解析播放地址…"
-        val args = JSONArray().put(flag).put(epId).put(JSONArray())
+    private fun playEp(line: Int, epIdx: Int) {
+        val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
+        curLine = line; curEp = epIdx
+        showLine(line)
+        status.text = "正在解析 ${ep.first} …"
+        val flag = flags.getOrElse(line) { "" }
+        val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, err ->
+            if (isFinishing || isDestroyed) return@call
             if (result == null) {
                 status.text = "解析失败: $err"
                 return@call
             }
-            val parse = result.optInt("parse", 0)
             val url = result.optString("url")
-            if (parse == 1 || url.isEmpty()) {
+            if (result.optInt("parse", 0) == 1 || url.isEmpty()) {
                 status.text = "这个源需要嗅探(parse=1),简易版暂不支持,换一集或换个站试试"
-                Toast.makeText(this, "暂不支持嗅探播放", Toast.LENGTH_LONG).show()
                 return@call
             }
-            val header = result.optJSONObject("header")?.toString() ?: "{}"
-            startActivity(Intent(this, PlayerActivity::class.java).apply {
-                putExtra("url", url)
-                putExtra("header", header)
-                putExtra("title", title.toString())
-            })
+            curUrl = url
+            curHeader = result.optJSONObject("header")?.toString() ?: "{}"
+            status.text = "正在播放 ${ep.first}"
+            startInline(url, curHeader)
         }
+    }
+
+    private fun startInline(url: String, headerJson: String) {
+        val headers = mutableMapOf<String, String>()
+        try {
+            val obj = JSONObject(headerJson)
+            val it = obj.keys()
+            while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
+        } catch (e: Exception) { }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
+        if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
+        if (player == null) {
+            player = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
+                .also { exo ->
+                    playerView.player = exo
+                    exo.addListener(object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            status.text = "播放失败: ${error.message}"
+                        }
+                    })
+                }
+        } else {
+            // 换集时重建数据源工厂以带上新 header
+            player?.release()
+            player = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
+                .also { playerView.player = it }
+        }
+        player?.apply {
+            setMediaItem(MediaItem.fromUri(url)); prepare(); play()
+        }
+    }
+
+    private fun goFullscreen() {
+        if (curUrl.isEmpty()) {
+            Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show()
+            return
+        }
+        wasPlaying = player?.isPlaying == true
+        val pos = player?.currentPosition ?: 0L
+        player?.pause()
+        startActivity(Intent(this, PlayerActivity::class.java).apply {
+            putExtra("url", curUrl)
+            putExtra("header", curHeader)
+            putExtra("title", title.toString())
+            putExtra("pos", pos)
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (wasPlaying) player?.play()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        wasPlaying = player?.isPlaying == true
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        player?.release(); player = null
+        super.onDestroy()
     }
 }
