@@ -39,6 +39,20 @@ class MainActivity : Activity() {
     private var searching = false
     private var globalSearch = true // 默认全局搜索全部站点,可切回本源
     private var searchSeq = 0 // 丢弃过期搜索回调
+    private var curCatIndex = -1 // 当前高亮的分类胶囊下标,-1=首页推荐/无
+    // 搜索前页面快照:搜索后按返回键先恢复它,再按返回才退出
+    private class SearchSnapshot(
+        val siteKey: String,
+        val items: List<JSONObject>,
+        val tid: String?,
+        val page: Int,
+        val hasMore: Boolean,
+        val statusText: String,
+        val catIndex: Int,
+        val scrollPos: Int,
+        val scrollOffset: Int
+    )
+    private var searchSnapshot: SearchSnapshot? = null
     private var loadingPage = false // 防重复触发加载下一页
     private var hasMore = false // 当前分类是否还有下一页
     private var loadSeq = 0 // 丢弃过期分类请求回调
@@ -399,6 +413,7 @@ class MainActivity : Activity() {
         prefs().edit().putString("lastSiteKey", curKey).apply()
         items.clear(); adapter.notifyDataSetChanged()
         catRow.removeAllViews()
+        searchSnapshot = null; searching = false; curCatIndex = -1; curTid = null; curPage = 1
         loadingPage = false; hasMore = false; loadSeq++; searchSeq++
         moreBtn.visibility = View.GONE
         status.text = "正在加载源…"
@@ -599,9 +614,79 @@ class MainActivity : Activity() {
         prefs().edit().putString("config_history", out.toString()).apply()
     }
 
+    /** 进入搜索前保存当前页面(分类/列表/页码/滚动位置);已在搜索中则保留最初快照。 */
+    private fun saveSearchSnapshot() {
+        if (searching || searchSnapshot != null) return
+        val firstChild = grid.getChildAt(0)
+        searchSnapshot = SearchSnapshot(
+            siteKey = curKey,
+            items = ArrayList(items),
+            tid = curTid,
+            page = curPage,
+            hasMore = hasMore,
+            statusText = status.text.toString(),
+            catIndex = curCatIndex,
+            scrollPos = grid.firstVisiblePosition,
+            scrollOffset = (firstChild?.top ?: 0) - grid.paddingTop
+        )
+    }
+
+    /** 恢复搜索前页面;无快照返回 false。 */
+    private fun restoreSearchSnapshot(): Boolean {
+        val snap = searchSnapshot ?: return false
+        searchSnapshot = null
+        searchSeq++; loadSeq++ // 作废未完成的搜索/加载回调
+        searching = false; loadingPage = false
+        curTid = snap.tid; curPage = snap.page; hasMore = snap.hasMore
+        curCatIndex = snap.catIndex
+        items.clear(); items.addAll(snap.items)
+        adapter.notifyDataSetChanged()
+        status.text = snap.statusText
+        highlightCat(snap.catIndex)
+        updateMoreBtn()
+        searchRow.visibility = View.GONE
+        hideKeyboard()
+        grid.post { grid.setSelectionFromTop(snap.scrollPos, snap.scrollOffset) }
+        return true
+    }
+
+    private fun highlightCat(idx: Int) {
+        for (j in 0 until catRow.childCount) {
+            val b = catRow.getChildAt(j) as? TextView ?: continue
+            if (j == idx) {
+                b.background = Ui.round(Color.WHITE, 20, this)
+                b.setTextColor(Ui.BG_DARK)
+            } else {
+                b.background = Ui.round(0x66000000, 20, this)
+                b.setTextColor(Color.WHITE)
+            }
+        }
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager
+        imm?.hideSoftInputFromWindow(searchEdit.windowToken, 0)
+        searchEdit.clearFocus()
+    }
+
+    /** 返回键:搜索后先回搜索前页面;搜索框开着先收起;否则退出。 */
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (restoreSearchSnapshot()) return
+        if (searchRow.visibility == View.VISIBLE) {
+            searchRow.visibility = View.GONE
+            hideKeyboard()
+            return
+        }
+        super.onBackPressed()
+    }
+
     private fun doSearchFromBox() {
         val kw = searchEdit.text.toString().trim()
         if (kw.isEmpty()) return
+        saveSearchSnapshot()
+        hideKeyboard()
         if (globalSearch && sites.length() > 0) doGlobalSearch(kw) else doLocalSearch(kw)
     }
 
@@ -716,13 +801,8 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                         setMargins(0, 0, dp(10), 0) }
                     setOnClickListener {
-                        for (j in 0 until catRow.childCount) {
-                            val b = catRow.getChildAt(j) as? TextView ?: continue
-                            b.background = Ui.round(0x66000000, 20, this@MainActivity)
-                            b.setTextColor(Color.WHITE)
-                        }
-                        background = Ui.round(Color.WHITE, 20, this@MainActivity)
-                        setTextColor(Ui.BG_DARK)
+                        curCatIndex = catRow.indexOfChild(this)
+                        highlightCat(curCatIndex)
                         loadCategory(tid, 1, false)
                     }
                 }
@@ -738,11 +818,14 @@ class MainActivity : Activity() {
             if (key != curKey) return@call
             val list = result?.optJSONArray("list")
             if (list != null && list.length() > 0) {
-                searching = false; curTid = null; curPage = 1; hasMore = false
+                searching = false; searchSnapshot = null
+                curTid = null; curPage = 1; hasMore = false; curCatIndex = -1
+                highlightCat(-1)
                 showList(list, false)
                 status.text = "首页推荐"
                 moreBtn.visibility = View.GONE
             } else if (fallbackTid != null) {
+                curCatIndex = 0; highlightCat(0)
                 loadCategory(fallbackTid, 1, false)
             } else {
                 status.text = "首页为空" + if (err != null) ": $err" else ""
@@ -778,6 +861,7 @@ class MainActivity : Activity() {
         if (tid == null || (append && loadingPage)) return
         val seq = ++loadSeq; searchSeq++ // 打断未完成的全局搜索
         searching = false; curTid = tid
+        if (!append) searchSnapshot = null // 主动进分类,搜索快照作废
         if (!append) { hasMore = true; curPage = page }
         loadingPage = true
         status.text = if (append) "正在加载第 $page 页…" else "正在加载第 $page 页…"
