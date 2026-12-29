@@ -61,6 +61,9 @@ object SpiderManager {
 
     fun clearDohCache() { dohCache.clear() }
 
+    /** 下拉刷新:清分类/推荐列表缓存,下次调用真重拉源站。 */
+    fun clearListCache() { resultCache.clear() }
+
 
     /** 完整异常链:类名+message+cause 链+首个业务帧,绝不只报 message(null 时没法查)。 */
     fun describeError(t: Throwable?): String {
