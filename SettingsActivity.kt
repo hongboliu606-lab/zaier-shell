@@ -218,8 +218,11 @@ class SettingsActivity : Activity() {
         "google" to "悠哉谷歌DNS")
 
     private fun dohName(): String =
-        dohOptions.firstOrNull { it.first == prefs().getString("doh", "off") }
-            ?.second ?: "关闭"
+        if (!prefs().contains("doh") &&
+            prefs().getBoolean("direct_first", true))
+            "悠哉v4v6腾讯DNS(直连默认)"
+        else dohOptions.firstOrNull {
+            it.first == prefs().getString("doh", "off") }?.second ?: "关闭"
 
     /** DoH 单选弹窗(参考图样式:圆角白卡+单选圈+取消)。 */
     private fun showDohDialog() {
@@ -276,6 +279,18 @@ class SettingsActivity : Activity() {
         menuRow("DoH", dohName()) { showDohDialog() }
         menuRow("代理", ShellProxy.summary(this)) {
             showPanel("代理") { panelProxy(it) } }
+        menuRow("直连优先",
+            if (prefs().getBoolean("direct_first", true)) "开" else "关") {
+            val now = !prefs().getBoolean("direct_first", true)
+            prefs().edit().putBoolean("direct_first", now).apply()
+            ShellProxy.apply(this)
+            SpiderManager.clearDohCache()
+            Toast.makeText(this,
+                if (now) "直连优先已开:不走系统代理,DoH 解析,重置自动重试换镜像"
+                else "直连优先已关:跟随系统代理设置",
+                Toast.LENGTH_LONG).show()
+            showMain()
+        }
         val dlN = Downloader.downloadingCount()
         menuRow("下载", if (dlN > 0) "$dlN 个下载中" else "") {
             showPanel("下载") { panelDownload(it) } }
@@ -985,8 +1000,11 @@ class SettingsActivity : Activity() {
             }
         })
         cardP.addView(btnRow)
-        cardP.addView(hintLabel("开代理时 DoH 不生效(域名交代理解析);" +
-            "IJK 内核只支持 http 代理,EXO 都支持。本地地址永远直连。").apply {
+        cardP.addView(hintLabel("不开壳子代理时默认直连优先:不走系统代理、" +
+            "DoH 解析、连接重置自动重试、GitHub 地址换国内镜像。" +
+            "开代理时 DoH 不生效(域名交代理解析);" +
+            "IJK 内核只支持 http 代理,EXO 都支持。本地地址永远直连。" +
+            "注意:全局 VPN 代理软件开着时流量仍走它,在代理软件里把崽儿壳子设直连/绕过才真直连。").apply {
             setPadding(0, dp(12), 0, 0) })
         body.addView(cardP)
     }
