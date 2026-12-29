@@ -267,7 +267,15 @@ class PlayerActivity : Activity() {
             isClickable = false
         }
         root.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyRatio() }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyRatio()
+            // 剧名跑马灯拉短:占屏宽约三成(110~210dp),横竖屏切换自动调整
+            if (::titleView.isInitialized && root.width > 0) {
+                val w = (root.width * 0.30f).toInt().coerceIn(d(110), d(210))
+                val lp = titleView.layoutParams as LinearLayout.LayoutParams
+                if (lp.width != w) { lp.width = w; titleView.layoutParams = lp }
+            }
+        }
 
         // 顶部:返回 + 片名集名 + 横竖屏
         topBar = LinearLayout(this).apply {
@@ -287,11 +295,15 @@ class PlayerActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
             marqueeRepeatLimit = -1
             isFocusable = true; isFocusableInTouchMode = true
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(d(160), -2).apply {
                 setMargins(d(6), 0, d(6), 0)
             }
         }
         topBar.addView(titleView)
+        // 弹性空位把右侧图标推到顶栏右边,剧名不再拉满
+        topBar.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
         fun topIcon(kind: Int, click: () -> Unit): ImageView = ImageView(this).apply {
             setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 22, false))
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -300,6 +312,7 @@ class PlayerActivity : Activity() {
             setOnClickListener { click(); poke() }
         }
         topBar.addView(topIcon(PlayIcons.CAST) { doCast() })
+        topBar.addView(topIcon(PlayIcons.DOWNLOAD) { doDownload() })
         topBar.addView(topIcon(PlayIcons.INFO) { showVideoInfo() })
         rotateBtn = menuText("竖屏", 14f).apply { setPadding(d(6), d(4), d(6), d(4)) }.apply {
             setOnClickListener {
@@ -1384,6 +1397,14 @@ class PlayerActivity : Activity() {
                 startActivity(Intent(this@PlayerActivity, SettingsActivity::class.java))
             }
         })
+    }
+
+    /** 顶栏下载图标:下载当前集,复用 ⋮ 菜单的 Downloader。 */
+    private fun doDownload() {
+        if (curUrl.isEmpty()) {
+            Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
+        }
+        Downloader.start(this, curUrl, curHeader, titleView.text.toString(), curFormat)
     }
 
     private fun doCast() {
