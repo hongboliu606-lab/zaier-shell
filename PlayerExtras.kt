@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -51,6 +53,55 @@ object Downloader {
     private val main = Handler(Looper.getMainLooper())
     private val active = ConcurrentHashMap.newKeySet<String>()
 
+    /** 下载任务登记:设置页「下载」栏实时读这里(正在下载进度%/完成/失败)。 */
+    class Task(val title: String, val url: String) {
+        @Volatile var pct: Int = -1
+        @Volatile var note: String = "准备中…"
+        @Volatile var state: String = "downloading" // downloading/done/failed
+        @Volatile var at: Long = System.currentTimeMillis()
+    }
+    private val taskMap = ConcurrentHashMap<String, Task>()
+    fun tasks(): List<Task> = taskMap.values.sortedByDescending { it.at }
+    fun downloadingCount(): Int = taskMap.values.count { it.state == "downloading" }
+
+    /**
+     * 优先交给外部下载器 1DM+/1DM(用户装的 base APK 实测:
+     * 包名 idm.internet.download.manager.plus,Downloader 活动导出,
+     * 收 VIEW http/https/magnet、SEND/SENDTO)。带上播放 header
+     * (HTTP_HEADERS Bundle + headers 数组,防盗链尽力而为)。
+     * 没装/本地代理地址/启动失败返回 false,走壳子内置下载兜底。
+     */
+    fun tryExternal(act: Activity, url: String, headerJson: String,
+                    title: String): Boolean {
+        if (url.contains("127.0.0.1") || url.contains("://localhost")) return false
+        if (!url.startsWith("http://") && !url.startsWith("https://") &&
+            !url.startsWith("magnet:")) return false
+        val pkgs = listOf("idm.internet.download.manager.plus",
+            "idm.internet.download.manager")
+        val pkg = pkgs.firstOrNull {
+            try { act.packageManager.getPackageInfo(it, 0); true }
+            catch (e: Exception) { false }
+        } ?: return false
+        return try {
+            val headers = parseHeaders(headerJson, url)
+            val bundle = Bundle()
+            headers.forEach { (k, v) -> bundle.putString(k, v) }
+            val arr = ArrayList<String>()
+            headers.forEach { (k, v) -> arr.add(k); arr.add(v) }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setClassName(pkg, "idm.internet.download.manager.Downloader")
+                putExtra("android.media.intent.extra.HTTP_HEADERS", bundle)
+                putExtra("headers", arr.toTypedArray())
+                putExtra(Intent.EXTRA_TITLE, title)
+                putExtra("title", title)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            act.startActivity(intent)
+            toast(act, "已交给 1DM 下载:$title", true)
+            true
+        } catch (e: Exception) { false }
+    }
+
     private fun toast(ctx: Context, msg: String, long: Boolean = false) {
         main.post {
             Toast.makeText(ctx.applicationContext, msg,
@@ -60,6 +111,8 @@ object Downloader {
 
     fun start(act: Activity, url: String, headerJson: String,
               title: String, format: String) {
+        // 装了 1DM 就优先交给它下,不行再走下面壳子内置下载
+        if (tryExternal(act, url, headerJson, title)) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             toast(act, "这个地址不能下载"); return
         }
@@ -67,6 +120,7 @@ object Downloader {
             toast(act, "本地代理地址不能直接下载,换个源试试", true); return
         }
         if (!active.add(url)) { toast(act, "这一集正在下载中"); return }
+        val task = Task(title, url); taskMap[url] = task
         if (Build.VERSION.SDK_INT >= 33 &&
             act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) {
@@ -95,6 +149,7 @@ object Downloader {
                 notify(appCtx, notifId, title, "准备中…", -1)
                 var lastPct = -1
                 val progress: (Int, String) -> Unit = { pct, note ->
+                    task.pct = pct; task.note = note
                     if (pct != lastPct) {
                         lastPct = pct
                         notify(appCtx, notifId, title, note, pct)
@@ -151,9 +206,11 @@ object Downloader {
                     }
                 }
                 sink?.finish()
+                task.state = "done"; task.pct = 100; task.note = "下载完成:$doneName"
                 notify(appCtx, notifId, title, "下载完成", 100, done = true)
                 toast(appCtx, "下载完成:下载/崽儿壳子/$doneName", true)
             } catch (e: Exception) {
+                task.state = "failed"; task.note = "下载失败:${e.message}"
                 try { sink?.abort() } catch (x: Exception) { }
                 notify(appCtx, notifId, title, "下载失败:${e.message}", -2, done = true)
                 toast(appCtx, "下载失败:${e.message ?: e.javaClass.simpleName}", true)
