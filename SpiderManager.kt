@@ -262,23 +262,82 @@ object SpiderManager {
     }
 
     /**
-     * DoH 解析:http 地址且设置开了 DoH 时,先经腾讯/阿里 DoH 查 A 记录,
+     * DoH 解析:http 地址且设置开了 DoH 时,先经所选 DNS 查 A 记录,
      * 直连 IP 并带 Host 头,绕开运营商 DNS 污染。https 因证书/SNI 校验
      * 不改连接方式(仍系统解析);解析失败静默回退原地址。
+     * 选项(参考图):阿里/腾讯v4v6/腾讯链接/360/谷歌走 DoH JSON 接口
+     * (已实测返回 JSON);一一四与 LNDL 移动无公开 DoH,走 UDP DNS 直查。
      */
-    private fun dohUrl(raw: String): Pair<String, String?> {
-        val ctx = appCtx ?: return raw to null
-        val mode = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
-            .getString("doh", "off") ?: "off"
-        if (mode == "off") return raw to null
-        val u = try { URL(raw) } catch (e: Exception) { return raw to null }
-        if (u.protocol != "http") return raw to null
-        val host = u.host ?: return raw to null
-        if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) return raw to null
-        val ip = dohCache[host] ?: try {
-            val api = if (mode == "ali")
-                "https://dns.alidns.com/resolve?name=$host&type=A"
-            else "https://doh.pub/dns-query?name=$host&type=A"
+    private fun dohEndpoint(mode: String, host: String): String? = when (mode) {
+        "ali" -> "https://dns.alidns.com/resolve?name=$host&type=A"
+        "tencent" -> "https://doh.pub/dns-query?name=$host&type=A"
+        "tencent_link" -> "https://1.12.12.12/dns-query?name=$host&type=A"
+        "dns360" -> "https://doh.360.cn/resolve?name=$host&type=A"
+        "google" -> "https://dns.google/resolve?name=$host&type=A"
+        else -> null
+    }
+
+    /** UDP DNS 直查 A 记录(114/LNDL移动);失败返回 null。 */
+    private fun udpDnsA(server: String, host: String): String? = try {
+        val tid = (System.nanoTime() and 0xFFFF).toInt()
+        val out = java.io.ByteArrayOutputStream()
+        fun u16(v: Int) { out.write(v shr 8); out.write(v and 0xFF) }
+        u16(tid); u16(0x0100); u16(1); u16(0); u16(0); u16(0)
+        host.split('.').forEach { p ->
+            val b = p.toByteArray(Charsets.UTF_8); out.write(b.size); out.write(b)
+        }
+        out.write(0); u16(1); u16(1)
+        val sock = java.net.DatagramSocket()
+        sock.soTimeout = 4000
+        try {
+            val q = out.toByteArray()
+            sock.send(java.net.DatagramPacket(q, q.size,
+                java.net.InetAddress.getByName(server), 53))
+            val buf = ByteArray(2048)
+            val pkt = java.net.DatagramPacket(buf, buf.size)
+            sock.receive(pkt)
+            val d = pkt.data
+            fun rd16(i: Int) = ((d[i].toInt() and 0xFF) shl 8) or (d[i + 1].toInt() and 0xFF)
+            if (pkt.length < 12 || rd16(0) != tid) null else {
+                var pos = 12
+                fun skipName() {
+                    while (pos < pkt.length) {
+                        val len = d[pos].toInt() and 0xFF
+                        if (len == 0) { pos++; return }
+                        if (len and 0xC0 == 0xC0) { pos += 2; return }
+                        pos += len + 1
+                    }
+                }
+                repeat(rd16(4)) { skipName(); pos += 4 }
+                var found: String? = null
+                repeat(rd16(6)) {
+                    if (found == null && pos + 10 <= pkt.length) {
+                        skipName()
+                        val type = rd16(pos); val rdlen = rd16(pos + 8)
+                        if (type == 1 && rdlen == 4 && pos + 14 <= pkt.length) {
+                            found = (0..3).joinToString(".") {
+                                (d[pos + 10 + it].toInt() and 0xFF).toString() }
+                        }
+                        pos += 10 + rdlen
+                    }
+                }
+                found
+            }
+        } finally { sock.close() }
+    } catch (e: Exception) { null }
+
+    private fun dohResolve(mode: String, host: String): String? {
+        val api = dohEndpoint(mode, host)
+        if (api == null) {
+            val servers = when (mode) {
+                "dns114" -> listOf("114.114.114.114", "114.114.115.115")
+                "lndl" -> listOf("211.137.32.178", "211.140.197.58")
+                else -> return null
+            }
+            for (s in servers) udpDnsA(s, host)?.let { return it }
+            return null
+        }
+        return try {
             val c = URL(api).openConnection() as HttpURLConnection
             c.connectTimeout = 5000; c.readTimeout = 5000
             c.setRequestProperty("Accept", "application/dns-json")
@@ -290,8 +349,22 @@ object SpiderManager {
                 val a = ans.optJSONObject(i) ?: continue
                 if (a.optInt("type") == 1) { found = a.optString("data"); break }
             }
-            found?.also { dohCache[host] = it }
+            found
         } catch (e: Exception) { null }
+    }
+
+    private fun dohUrl(raw: String): Pair<String, String?> {
+        val ctx = appCtx ?: return raw to null
+        val mode = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("doh", "off") ?: "off"
+        if (mode == "off") return raw to null
+        val u = try { URL(raw) } catch (e: Exception) { return raw to null }
+        if (u.protocol != "http") return raw to null
+        val host = u.host ?: return raw to null
+        if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) return raw to null
+        val cacheKey = "$mode|$host"
+        val ip = dohCache[cacheKey]
+            ?: dohResolve(mode, host)?.also { dohCache[cacheKey] = it }
         if (ip.isNullOrEmpty()) return raw to null
         val port = if (u.port > 0) ":${u.port}" else ""
         val path = if (u.path.isNullOrEmpty()) "/" else u.path
