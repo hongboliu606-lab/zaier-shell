@@ -55,6 +55,10 @@ object ShellProxy {
     @Volatile var current: Cfg? = null
         private set
 
+    /** 直连优先(默认开):没填壳子代理时强制 NO_PROXY 直连,不走系统代理设置。 */
+    @Volatile var directFirst: Boolean = true
+        private set
+
     private var origSelector: ProxySelector? = null
     private var selectorInstalled = false
 
@@ -126,24 +130,28 @@ object ShellProxy {
         val cfg = if (enabled) parse(prefs.getString("proxy_url", "") ?: "")
                   else null
         current = cfg
-        if (cfg != null) {
+        directFirst = prefs.getBoolean("direct_first", true)
+        if (cfg != null || directFirst) {
             if (!selectorInstalled) {
                 origSelector = ProxySelector.getDefault()
                 selectorInstalled = true
             }
+            // 有壳子代理走代理;没有且直连优先则全部 NO_PROXY,
+            // 绕开系统代理设置,国内源/接口直连(全局 VPN 仍由系统决定,App 绕不开)
             ProxySelector.setDefault(object : ProxySelector() {
                 override fun select(uri: URI?): MutableList<Proxy> {
                     val scheme = uri?.scheme?.lowercase()
-                    if ((scheme == "http" || scheme == "https" ||
+                    if (cfg != null &&
+                        (scheme == "http" || scheme == "https" ||
                          scheme == "ws" || scheme == "wss") &&
                         !isLocal(uri?.host))
                         return mutableListOf(cfg.javaProxy())
                     return mutableListOf(Proxy.NO_PROXY)
                 }
                 override fun connectFailed(uri: URI?, sa: SocketAddress?,
-                                           ioe: IOException?) { /* 不自动直连 */ }
+                                           ioe: IOException?) { /* 不自动切换 */ }
             })
-            if (cfg.user.isNotEmpty()) {
+            if (cfg != null && cfg.user.isNotEmpty()) {
                 Authenticator.setDefault(object : Authenticator() {
                     override fun getPasswordAuthentication(): PasswordAuthentication? =
                         if (requestorType == RequestorType.PROXY)
@@ -182,9 +190,13 @@ object ShellProxy {
     fun openConnection(url: String): HttpURLConnection {
         val u = URL(url)
         val cfg = current
-        val conn = if (cfg != null && !isLocal(u.host))
-            u.openConnection(cfg.javaProxy()) as HttpURLConnection
-        else u.openConnection() as HttpURLConnection
+        val conn = when {
+            cfg != null && !isLocal(u.host) ->
+                u.openConnection(cfg.javaProxy()) as HttpURLConnection
+            directFirst -> // 直连优先:显式 NO_PROXY,不走系统代理
+                u.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            else -> u.openConnection() as HttpURLConnection
+        }
         if (cfg != null && cfg.type == Proxy.Type.HTTP &&
             cfg.user.isNotEmpty() && !isLocal(u.host)) {
             val basic = Base64.encodeToString(
@@ -197,7 +209,10 @@ object ShellProxy {
 
     /** OkHttp builder 加代理(jar 源兼容层用);没开代理原样返回。 */
     fun applyOkHttp(b: OkHttpClient.Builder): OkHttpClient.Builder {
-        val cfg = current ?: return b
+        val cfg = current ?: run {
+            if (directFirst) b.proxy(Proxy.NO_PROXY) // 直连优先不走系统代理
+            return b
+        }
         b.proxy(cfg.javaProxy())
         if (cfg.type == Proxy.Type.HTTP && cfg.user.isNotEmpty()) {
             b.proxyAuthenticator { _, response ->
@@ -213,7 +228,7 @@ object ShellProxy {
     }
 
     /** 代理配置指纹:OkHttp 共享 client 靠它判断要不要按新代理重建。 */
-    fun fingerprint(): String = current?.url() ?: ""
+    fun fingerprint(): String = (current?.url() ?: "") + "|direct=$directFirst"
 
     /** IJK(FFmpeg)只认 http 代理;socks 返回空(直连)。 */
     fun ijkProxyUrl(): String =
