@@ -1,0 +1,78 @@
+# 崽儿壳子:CatVod base.spider 桩。源里实际用到的基类方法:fetch/log/getProxyUrl。
+# getProxyUrl 必须带 siteKey,壳子靠它把海报代理请求转回对应源(key 与配置登记一致)。
+class Spider(object):
+    _site_key = ""
+
+    def getProxyUrl(self):
+        url = "http://127.0.0.1:9978/proxy?do=py"
+        if getattr(self, "_site_key", ""):
+            url += "&siteKey=" + self._site_key
+        return url
+
+    def fetch(self, url, headers=None, **kw):
+        # 返回带 .text/.content/.status_code/.url 的对象,兼容 requests 风格调用
+        try:
+            import requests
+            timeout = kw.pop("timeout", 10)
+            return requests.get(url, headers=headers or {}, timeout=timeout, **kw)
+        except Exception:
+            import urllib.request
+            req = urllib.request.Request(url, headers=headers or {})
+            with urllib.request.urlopen(req, timeout=kw.get("timeout", 10)) as r:
+                class R(object):
+                    pass
+                o = R()
+                o.content = r.read()
+                o.text = o.content.decode("utf-8", "ignore")
+                o.url = r.geturl()
+                o.status_code = r.status
+                o.headers = dict(r.headers)
+                return o
+
+    def post(self, url, data=None, headers=None, **kw):
+        import requests
+        return requests.post(url, data=data, headers=headers or {},
+                             timeout=kw.pop("timeout", 10), **kw)
+
+    def log(self, *a):
+        print("[spider]", *a)
+
+    # 协议默认实现,源没写也不报错
+    def getName(self):
+        return "spider"
+
+    def init(self, extend=""):
+        pass
+
+    def getDependence(self):
+        return []
+
+    def isVideoFormat(self, url):
+        return False
+
+    def manualVideoCheck(self):
+        return False
+
+    def destroy(self):
+        pass
+
+    def homeContent(self, filter):
+        return {"class": []}
+
+    def homeVideoContent(self):
+        return {"list": []}
+
+    def categoryContent(self, tid, pg, filter, extend):
+        return {"list": []}
+
+    def detailContent(self, ids):
+        return {"list": []}
+
+    def searchContent(self, key, quick, pg="1"):
+        return {"list": []}
+
+    def playerContent(self, flag, id, vipFlags):
+        return {"parse": 0, "url": id}
+
+    def localProxy(self, param):
+        return [502, "text/plain", "no proxy"]
