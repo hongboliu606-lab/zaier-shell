@@ -1226,8 +1226,8 @@ class PlayerActivity : Activity() {
         stopMpv()
         try {
             ShellProxy.apply(this)
-            val p = MPVLib.create(applicationContext)
-                ?: throw Exception("MPVLib.create 返回空")
+            val p = MPVLib()
+            p.create(applicationContext)
             mpv = p
             p.setOptionString("gpu-context", "android")
             p.setOptionString("hwdec", if (decodeMode == "软解") "no" else "mediacodec")
@@ -1254,13 +1254,12 @@ class PlayerActivity : Activity() {
             if (ijkSurface.holder.surface?.isValid == true)
                 p.attachSurface(ijkSurface.holder.surface)
             p.addObserver(object : MPVLib.EventObserver {
-                override fun event(eventId: Int) { }
-                override fun eventEndFile(reason: Int, error: Int) {
-                    // mpv end-file reason: 0=EOF 4=error
-                    handler.post {
-                        if (reason == 0) { refreshPlayBtn(); onEnded() }
-                        else if (reason == 4) Toast.makeText(this@PlayerActivity,
-                            "MPV播放失败: error=$error", Toast.LENGTH_LONG).show()
+                override fun event(eventId: Int) {
+                    // MPV_EVENT_END_FILE = 7;eof-reached 为真才是播完
+                    if (eventId == 7) handler.post {
+                        val eof = try { p.getPropertyBoolean("eof-reached") == true }
+                            catch (e: Exception) { false }
+                        if (eof) { refreshPlayBtn(); onEnded() }
                     }
                 }
             })
