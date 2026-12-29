@@ -10,6 +10,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.os.Build
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 
 /** 全局配色与圆角控件:深青绿底 + 浅蓝灰按钮,仿参考详情页。 */
 object Ui {
@@ -102,4 +104,22 @@ object Ui {
             setTextColor(Color.WHITE)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
+
+    /**
+     * 按 format/URL 判断流类型建 MediaItem。
+     * 很多源的 m3u8 是代理地址(如 .../m3u8/proxy?path=xx.m3u8),路径段没有 .m3u8 后缀,
+     * MediaItem.fromUri 会误判成普通文件导致播放失败,必须显式给 mimeType。
+     */
+    fun mediaItem(url: String, format: String = ""): MediaItem {
+        val f = format.lowercase()
+        val u = url.lowercase()
+        val mime = when {
+            f == "hls" || f == "m3u8" || u.contains(".m3u8") || u.contains("/m3u8/") ->
+                MimeTypes.APPLICATION_M3U8
+            f == "dash" || f == "mpd" || u.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
+        return if (mime == null) MediaItem.fromUri(url)
+        else MediaItem.Builder().setUri(url).setMimeType(mime).build()
+    }
 }
