@@ -19,11 +19,15 @@ open class Spider {
 
     open fun init(context: Context, extend: String) {
         this.context = context
+        appContext = context.applicationContext ?: context
     }
 
     open fun init(context: Context) {
         this.context = context
+        appContext = context.applicationContext ?: context
     }
+
+    open fun getContext(): Context? = context ?: appContext
 
     open fun getName(): String = ""
 
@@ -59,6 +63,10 @@ open class Spider {
     open fun safeDns(): Dns = Dns.SYSTEM
 
     companion object {
+        /** 壳子 applicationContext(JarSpider 加载 jar 前注入,防 jar 内 Init/context 为 null)。 */
+        @JvmField
+        var appContext: Context? = null
+
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
