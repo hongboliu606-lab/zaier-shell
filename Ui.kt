@@ -59,6 +59,29 @@ object Ui {
         intArrayOf(Color.parseColor(theme.top), Color.parseColor(theme.mid),
             Color.parseColor(theme.bottom)))
 
+    /** 壁纸文件(壁纸页下载保存),存在则各页背景用它。 */
+    fun wallpaperFile(ctx: Context) = java.io.File(ctx.filesDir, "wallpaper.jpg")
+
+    /** 根布局背景:有壁纸用壁纸图(铺满裁切),否则主题渐变。 */
+    fun applyBackground(ctx: Context, root: View) {
+        val f = wallpaperFile(ctx)
+        val use = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getBoolean("wallpaper_on", false)
+        if (use && f.exists() && f.length() > 0) {
+            try {
+                val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+                if (bmp != null) {
+                    root.background = android.graphics.drawable.BitmapDrawable(
+                        ctx.resources, bmp).apply {
+                        gravity = android.view.Gravity.FILL
+                    }
+                    return
+                }
+            } catch (e: Exception) { }
+        }
+        root.background = bgGradient()
+    }
+
     /** 详情页背景渐变:主题中色到深色。 */
     fun detailGradient(): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
