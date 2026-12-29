@@ -325,10 +325,11 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0x99000000.toInt())
-            setPadding(d(6), d(4), d(6), d(4))
+            setPadding(d(2), d(2), d(2), d(2))
         }
-        topBar.addView(menuText("‹返回", 15f).apply {
-            setPadding(d(6), d(4), d(6), d(4))
+        topBar.addView(menuText("‹返回", 14f).apply {
+            setPadding(d(4), d(8), d(2), d(8))
+            maxLines = 1
             setOnClickListener { finish() }
         })
         // 剧名+集数跑马灯滚动,长了自动滚,不占满顶栏
@@ -339,8 +340,9 @@ class PlayerActivity : Activity() {
             marqueeRepeatLimit = -1
             isFocusable = true; isFocusableInTouchMode = true
             maxWidth = d(210)
+            minWidth = 0
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                setMargins(d(6), 0, d(6), 0)
+                setMargins(d(4), 0, d(2), 0)
             }
         }
         topBar.addView(titleView)
@@ -349,15 +351,15 @@ class PlayerActivity : Activity() {
                 setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 24, false))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = desc
-                setPadding(d(10), d(10), d(10), d(10))
-                layoutParams = LinearLayout.LayoutParams(d(44), d(44))
+                setPadding(d(8), d(8), d(8), d(8))
+                layoutParams = LinearLayout.LayoutParams(d(40), d(44))
                 setOnClickListener { click(); poke() }
             }
         // 顺序:投屏 -> 下载 -> 视频数据 -> 横竖屏 -> ⋮
         topBar.addView(topIcon(PlayIcons.CAST, "投屏") { doCast() })
         topBar.addView(topIcon(PlayIcons.DOWNLOAD, "下载") { doDownload() })
         topBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showVideoInfo() })
-        rotateBtn = menuText("竖屏", 14f).apply { setPadding(d(6), d(4), d(6), d(4)) }.apply {
+        rotateBtn = menuText("竖屏", 13f).apply { setPadding(d(3), d(8), d(3), d(8)); maxLines = 1 }.apply {
             setOnClickListener {
                 manualOrientation = true
                 landscape = !landscape
@@ -369,8 +371,10 @@ class PlayerActivity : Activity() {
             }
         }
         topBar.addView(rotateBtn)
-        topBar.addView(menuText("⋮", 18f).apply {
-            setPadding(d(8), d(2), d(8), d(2))
+        topBar.addView(menuText("⋮", 20f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, d(6), 0, d(6))
+            layoutParams = LinearLayout.LayoutParams(d(36), d(44))
             setOnClickListener { showMenu(); poke() }
         })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
