@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
+    private fun posterColumns() = when (prefs().getString("poster_size", "medium")) {
+        "small" -> 4; "large" -> 2; else -> 3 }
     private fun dp(v: Int) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,13 +85,13 @@ class MainActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(12), dp(10), dp(6))
+            setPadding(dp(12), dp(6), dp(8), dp(2))
         }
-        topBar.addView(Ui.logo(this, 32).apply {
+        topBar.addView(Ui.logo(this, 28).apply {
             setOnClickListener { showHistoryPicker() } // 点图标弹历史接口切换
         })
         siteNameTv = TextView(this).apply {
-            text = "加载中…"; textSize = 19f; setTextColor(Color.WHITE)
+            text = "加载中…"; textSize = 17f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
@@ -98,9 +100,9 @@ class MainActivity : Activity() {
         }
         topBar.addView(siteNameTv)
         fun iconBtn(sym: String, act: () -> Unit) = TextView(this).apply {
-            text = sym; textSize = 21f; setTextColor(Color.WHITE)
+            text = sym; textSize = 19f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(7), dp(4), dp(7), dp(4))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
             setOnClickListener { act() }
         }
         topBar.addView(iconBtn("🔍") {
@@ -149,20 +151,20 @@ class MainActivity : Activity() {
         // 分类胶囊
         val catScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(12), dp(3), dp(12), dp(3))
         }
         catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         catScroll.addView(catRow)
         root.addView(catScroll)
 
         status = TextView(this).apply {
-            text = "正在加载配置…"; textSize = 13f; setTextColor(0xE6FFFFFF.toInt())
-            setPadding(dp(16), dp(2), dp(16), dp(4))
+            text = "正在加载配置…"; textSize = 12f; setTextColor(0xE6FFFFFF.toInt())
+            setPadding(dp(16), dp(1), dp(16), dp(2))
         }
         root.addView(status)
 
         grid = GridView(this).apply {
-            numColumns = 3
+            numColumns = posterColumns()
             horizontalSpacing = dp(10); verticalSpacing = dp(12)
             setPadding(dp(12), dp(4), dp(12), dp(8))
             clipToPadding = false
@@ -190,19 +192,19 @@ class MainActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(10))
+            setPadding(dp(16), dp(3), dp(16), dp(6))
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
                 text = android.text.SpannableString("$sym\n$label").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(18, true), 0, sym.length, 0)
-                    setSpan(android.text.style.AbsoluteSizeSpan(12, true), sym.length + 1, length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(11, true), sym.length + 1, length, 0)
                 }
                 gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
                 setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
-                if (selected) background = Ui.round(Color.WHITE, 18, this@MainActivity)
-                setPadding(0, dp(4), 0, dp(4))
-                layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(dp(14), 0, dp(14), 0) }
+                if (selected) background = Ui.round(Color.WHITE, 16, this@MainActivity)
+                setPadding(0, dp(3), 0, dp(3))
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", "影视", true) { })
@@ -278,6 +280,7 @@ class MainActivity : Activity() {
         val themeKey = prefs().getString("theme", "teal")
         if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
+        if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 海报大小设置
         val saved = prefs().getString("config_url", "") ?: ""
         if (saved != configUrl) {
             configUrl = saved
