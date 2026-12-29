@@ -267,7 +267,9 @@ class DetailActivity : Activity() {
         loadingView?.visibility = View.VISIBLE
         player?.apply {
             setPlaybackSpeed(speed)
-            setMediaItem(MediaItem.fromUri(url)); prepare(); play()
+            setMediaItem(MediaItem.fromUri(url))
+            if (pendingPos > 0) { seekTo(pendingPos); pendingPos = 0L }
+            prepare(); play()
         }
     }
 
@@ -279,13 +281,42 @@ class DetailActivity : Activity() {
         wasPlaying = player?.isPlaying == true
         val pos = player?.currentPosition ?: 0L
         player?.pause()
-        startActivity(Intent(this, PlayerActivity::class.java).apply {
+        val epsJson = JSONArray().apply {
+            episodes.getOrElse(curLine) { emptyList() }.forEach { ep ->
+                put(JSONArray().put(ep.first).put(ep.second))
+            }
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, PlayerActivity::class.java).apply {
             putExtra("url", curUrl)
             putExtra("header", curHeader)
             putExtra("title", title.toString())
             putExtra("pos", pos)
             putExtra("speed", speed)
-        })
+            putExtra("key", key)
+            putExtra("apiUrl", intent.getStringExtra("apiUrl") ?: "")
+            putExtra("ext", intent.getStringExtra("ext") ?: "")
+            putExtra("flag", flags.getOrElse(curLine) { "" })
+            putExtra("episodes", epsJson.toString())
+            putExtra("epIndex", curEp)
+        }, 1)
+    }
+
+    private var pendingPos = 0L
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 1 || data == null) return
+        speed = data.getFloatExtra("speed", speed)
+        val ep = data.getIntExtra("epIndex", curEp)
+        val pos = data.getLongExtra("pos", 0L)
+        if (ep != curEp && ep >= 0) {
+            pendingPos = pos
+            playEp(curLine, ep)
+        } else if (pos > 0) {
+            player?.seekTo(pos)
+        }
     }
 
     override fun onResume() {
