@@ -1,0 +1,55 @@
+package com.zaier.shell
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.widget.Button
+import android.widget.TextView
+
+/** 全局配色与圆角控件:深青绿底 + 浅蓝灰按钮,仿参考详情页。 */
+object Ui {
+    val BG = Color.parseColor("#2E8B74")        // 详情页深青绿
+    val BG_DARK = Color.parseColor("#1B4D3E")   // 列表页深色底
+    val CARD = Color.parseColor("#256F5C")
+    val BTN = Color.parseColor("#C7D8E8")       // 浅蓝灰按钮
+    val BTN_TEXT = Color.parseColor("#33475B")
+    val ACCENT = Color.parseColor("#FFD166")
+
+    fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
+
+    fun round(color: Int, radiusDp: Int, ctx: Context): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
+
+    fun roundStroke(radiusDp: Int, ctx: Context): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(Color.TRANSPARENT)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+            setStroke(dp(ctx, 1), Color.WHITE)
+        }
+
+    /** 浅色圆角按钮,selected 时高亮描边+加粗色。 */
+    fun chip(ctx: Context, text: String, selected: Boolean = false): Button =
+        Button(ctx).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(if (selected) Color.parseColor("#0B3D2E") else BTN_TEXT)
+            background = if (selected) GradientDrawable().apply {
+                setColor(ACCENT); cornerRadius = dp(ctx, 10).toFloat()
+            } else round(BTN, 10, ctx)
+            val p = dp(ctx, 6)
+            setPadding(dp(ctx, 16), p, dp(ctx, 16), p)
+            minHeight = 0; minimumHeight = 0
+        }
+
+    fun label(ctx: Context, text: String, size: Float, bold: Boolean = false): TextView =
+        TextView(ctx).apply {
+            this.text = text
+            textSize = size
+            setTextColor(Color.WHITE)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+}
