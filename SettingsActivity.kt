@@ -202,6 +202,37 @@ class SettingsActivity : Activity() {
             }
         })
         card2.addView(autoRow)
+        val histRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        val histLabel = TextView(this).apply {
+            text = "记录观看历史(最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条)"
+            textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        histRow.addView(histLabel)
+        histRow.addView(Switch(this).apply {
+            isChecked = prefs().getBoolean("history_enabled", true)
+            setOnCheckedChangeListener { _, on ->
+                prefs().edit().putBoolean("history_enabled", on).apply()
+            }
+        })
+        card2.addView(histRow)
+        val clearRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        clearRow.addView(Ui.chip(this, "清空观看历史").apply {
+            setOnClickListener {
+                Store.clearRecent(this@SettingsActivity)
+                histLabel.text = "记录观看历史(最多30条,当前 0 条)"
+                Toast.makeText(this@SettingsActivity, "观看历史已清空", Toast.LENGTH_SHORT).show()
+            }
+        })
+        card2.addView(clearRow)
         body.addView(card2)
 
         // ---- 插件 ----
