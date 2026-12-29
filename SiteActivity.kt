@@ -25,6 +25,7 @@ class SiteActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.loadTheme(this)
         key = intent.getStringExtra("key") ?: ""
         title = intent.getStringExtra("name") ?: "站点"
         val apiUrl = intent.getStringExtra("apiUrl") ?: ""
@@ -72,10 +73,7 @@ class SiteActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(android.graphics.Color.parseColor("#7FC8BC"),
-                    android.graphics.Color.parseColor("#2E8B74")))
+            background = Ui.bgGradient()
             setPadding(Ui.dp(this@SiteActivity, 12), Ui.dp(this@SiteActivity, 8),
                 Ui.dp(this@SiteActivity, 12), Ui.dp(this@SiteActivity, 8))
         }
