@@ -337,11 +337,6 @@ class OkHttpUtil {
             OkHttp.string(url, header)
 
         @JvmStatic
-        fun string(url: String, header: Map<String, String>?,
-                   respHeader: MutableMap<String, List<String>>?): String =
-            OkHttp.string(url, header, respHeader)
-
-        @JvmStatic
         fun string(url: String, params: Map<String, String>?,
                    header: Map<String, String>?): String =
             OkHttp.get(url, params, header)
