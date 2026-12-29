@@ -543,6 +543,7 @@ class LiveActivity : Activity() {
         headers["User-Agent"] = ch.ua.ifEmpty {
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" }
         headers.putAll(ch.headers)
+        ShellProxy.apply(this) // 直播 EXO 同样走壳子代理
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
