@@ -43,6 +43,8 @@ chaquopy {
 }
 dependencies {
     implementation 'androidx.core:core:1.13.1'
+    // jar 源(嗷呜/饭太硬 guard)依赖 okhttp3 3.x API(Headers.of(Map) 等),4.x 已移除
+    implementation 'com.squareup.okhttp3:okhttp:3.12.13'
     implementation 'androidx.media3:media3-exoplayer:1.8.0'
     implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
     implementation 'androidx.media3:media3-exoplayer-dash:1.8.0'
