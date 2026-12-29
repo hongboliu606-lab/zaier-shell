@@ -86,6 +86,7 @@ class PlayerActivity : Activity() {
     private var curUrl = ""
     private var curHeader = "{}"
     private var curFormat = ""
+    private var resolving = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable {
@@ -129,6 +130,7 @@ class PlayerActivity : Activity() {
                 val o = arr.getJSONArray(it); o.optString(0) to o.optString(1)
             }
         } catch (e: Exception) { }
+        if (epIndex !in episodes.indices && episodes.isNotEmpty()) epIndex = 0
         ratio = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("player_ratio", "裁剪") ?: "裁剪"
         kernel = getSharedPreferences("zaier", MODE_PRIVATE)
@@ -217,19 +219,21 @@ class PlayerActivity : Activity() {
             setPadding(d(6), d(4), d(6), d(8))
         }
         fun menu(label: String, click: () -> Unit): TextView =
-            menuText(label, 16f).apply {
+            menuText(label, 15f).apply {
                 gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(d(2), d(8), d(2), d(8))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 setOnClickListener { click(); poke() }
             }
         menuRow.addView(menu("选集") { togglePanel("ep") })
-        kernelMenuBtn = menu("内核 ${kernel.uppercase()}") { togglePanel("kernel") }
+        kernelMenuBtn = menu("内核${kernel.uppercase()}") { togglePanel("kernel") }
         menuRow.addView(kernelMenuBtn)
         infoMenuBtn = menu(kernel.uppercase()) { togglePanel("exo") }
         menuRow.addView(infoMenuBtn)
-        speedMenuBtn = menu("倍速 ${speedLabel(speed)}") { togglePanel("speed") }
+        speedMenuBtn = menu("倍速${speedLabel(speed)}") { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
-        ratioMenuBtn = menu("屏显 $ratio") { togglePanel("ratio") }
+        ratioMenuBtn = menu("屏显$ratio") { togglePanel("ratio") }
         menuRow.addView(ratioMenuBtn)
         menuRow.addView(menu("刷新") { refreshCurrent() })
         bottomBox.addView(menuRow)
@@ -244,6 +248,22 @@ class PlayerActivity : Activity() {
             bottomMargin = d(96)
         })
 
+        // 控制层让出状态栏/导航栏,视频本身保持全屏
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int; val bottom: Int
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                top = bars.top; bottom = bars.bottom
+            } else {
+                @Suppress("DEPRECATION") top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION") bottom = insets.systemWindowInsetBottom
+            }
+            topBar.setPadding(d(10), d(8) + top, d(10), d(8))
+            bottomBox.setPadding(0, 0, 0, bottom)
+            (panel.layoutParams as FrameLayout.LayoutParams).bottomMargin = d(96) + bottom
+            panel.requestLayout()
+            insets
+        }
         hint = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 20f
             setBackgroundColor(0x88000000.toInt())
@@ -362,6 +382,10 @@ class PlayerActivity : Activity() {
     private fun refreshEpBtns() {
         prevBtn.alpha = if (epIndex > 0) 1f else 0.35f
         nextBtn.alpha = if (epIndex in 0 until episodes.size - 1) 1f else 0.35f
+        // 选集面板开着时同步高亮
+        if (::panel.isInitialized && panelKind == "ep" && panel.visibility == View.VISIBLE) {
+            panelKind = ""; togglePanel("ep")
+        }
     }
 
     private fun setControls(show: Boolean) {
@@ -419,7 +443,7 @@ class PlayerActivity : Activity() {
                 addChip(speedLabel(s), s == speed) {
                     speed = s
                     ctl()?.setPlaybackSpeed(s)
-                    speedMenuBtn.text = "倍速 ${speedLabel(s)}"
+                    speedMenuBtn.text = "倍速${speedLabel(s)}"
                     panel.visibility = View.GONE; panelKind = ""
                 }
             }
@@ -428,7 +452,7 @@ class PlayerActivity : Activity() {
                     ratio = r
                     getSharedPreferences("zaier", MODE_PRIVATE).edit()
                         .putString("player_ratio", r).apply()
-                    ratioMenuBtn.text = "屏显 $r"
+                    ratioMenuBtn.text = "屏显$r"
                     applyRatio()
                     panel.visibility = View.GONE; panelKind = ""
                 }
@@ -560,7 +584,7 @@ class PlayerActivity : Activity() {
         kernel = k
         getSharedPreferences("zaier", MODE_PRIVATE).edit()
             .putString("default_player", k).apply()
-        kernelMenuBtn.text = "内核 ${k.uppercase()}"
+        kernelMenuBtn.text = "内核${k.uppercase()}"
         infoMenuBtn.text = k.uppercase()
         Toast.makeText(this, "已切换到 ${k.uppercase()} 内核", Toast.LENGTH_SHORT).show()
         if (curUrl.isNotEmpty()) startPlay(curUrl, curHeader, pos)
@@ -622,9 +646,19 @@ class PlayerActivity : Activity() {
     }
 
     private fun switchEp(idx: Int) {
-        if (idx == epIndex || idx !in episodes.indices) { poke(); return }
-        resolveAndPlay(idx, 0L)
         poke()
+        if (resolving) return
+        if (episodes.isEmpty()) {
+            Toast.makeText(this, "没有选集数据", Toast.LENGTH_SHORT).show(); return
+        }
+        if (idx < 0) {
+            Toast.makeText(this, "已经是第一集", Toast.LENGTH_SHORT).show(); return
+        }
+        if (idx >= episodes.size) {
+            Toast.makeText(this, "已经是最后一集", Toast.LENGTH_SHORT).show(); return
+        }
+        if (idx == epIndex) return
+        resolveAndPlay(idx, 0L)
     }
 
     private fun refreshCurrent() {
@@ -637,9 +671,11 @@ class PlayerActivity : Activity() {
 
     private fun resolveAndPlay(idx: Int, pos: Long, retried: Boolean = false) {
         val ep = episodes.getOrNull(idx) ?: return
+        resolving = true
         if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
         // 直播换台:集 id 本身就是播放地址,无需源解析
         if (key.isEmpty() && (ep.second.startsWith("http://") || ep.second.startsWith("https://"))) {
+            resolving = false
             epIndex = idx; curUrl = ep.second; curHeader = "{}"
             if (curFormat.isEmpty()) curFormat = "hls"
             updateTitle(); refreshEpBtns()
@@ -658,21 +694,25 @@ class PlayerActivity : Activity() {
                     SpiderManager.loadSpider(this, key, apiUrl, ext) { loadErr ->
                         if (loadErr == null) resolveAndPlay(idx, pos, true)
                         else {
+                            resolving = false
                             hint.visibility = View.GONE
                             Toast.makeText(this, "解析失败: $err", Toast.LENGTH_LONG).show()
                         }
                     }
                 } else {
+                    resolving = false
                     hint.visibility = View.GONE
                     Toast.makeText(this, "解析失败: $err", Toast.LENGTH_LONG).show()
                 }
                 return@call
             }
             if (result.optInt("parse", 0) == 1) {
+                resolving = false
                 hint.visibility = View.GONE
                 Toast.makeText(this, "这个源需要嗅探(parse=1),暂不支持", Toast.LENGTH_LONG).show()
                 return@call
             }
+            resolving = false
             hint.visibility = View.GONE
             epIndex = idx
             curUrl = url
