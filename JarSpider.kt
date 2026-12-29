@@ -43,19 +43,34 @@ object JarSpider {
             DexClassLoader(jarFile.absolutePath, optDir.absolutePath, null,
                 JarSpider::class.java.classLoader)
         }
-        val fullNames = listOf(
-            "com.github.catvod.spider.$clsName",
-            "com.github.catvod.spider.$clsName\$Companion",
-            clsName
-        )
+        // 候选类名:原名及 Guard/Amns 后缀变体(配置 csp_Xxx 与 jar 内类名常差后缀)
+        val simpleCandidates = linkedSetOf(
+            clsName, clsName + "Guard", clsName + "Amns",
+            clsName.removeSuffix("Guard"), clsName.removeSuffix("Amns"))
         var cls: Class<*>? = null
-        var lastErr: Exception? = null
-        for (n in fullNames) {
-            try { cls = loader.loadClass(n); break } catch (e: Exception) { lastErr = e }
+        var lastErr: Throwable? = null
+        for (n in simpleCandidates) {
+            for (full in listOf("com.github.catvod.spider.$n", n)) {
+                try { cls = loader.loadClass(full); break }
+                catch (e: Throwable) { lastErr = e }
+            }
+            if (cls != null) break
         }
-        val clazz = cls ?: throw Exception(
-            "jar 里找不到类 com.github.catvod.spider.$clsName" +
-                (lastErr?.message?.let { ": $it" } ?: ""))
+        if (cls == null) {
+            // 枚举 dex 全部类名,按简单类名匹配(任意包名)
+            val all = dexClassNames(jarFile)
+            val hit = all.filter { it.substringAfterLast('.') in simpleCandidates }
+                .sortedBy { if (it.startsWith("com.github.catvod.spider.")) 0 else 1 }
+                .firstOrNull()
+            if (hit != null) {
+                try { cls = loader.loadClass(hit) } catch (e: Throwable) { lastErr = e }
+            }
+            if (cls == null) throw Exception(
+                "jar 里找不到类 com.github.catvod.spider.$clsName" +
+                    (if (hit != null) "(dex 里有 $hit 但加载失败)" else "") +
+                    (lastErr?.let { ": ${it.javaClass.simpleName} ${it.message}" } ?: ""))
+        }
+        val clazz = cls!!
         val obj = try {
             clazz.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
         } catch (e: Exception) {
@@ -73,19 +88,75 @@ object JarSpider {
         entries[key] = Entry(obj, clazz)
     }
 
+    /** 枚举 jar 内 dex 的全部类名(解析 classes*.dex 的 class_defs,不依赖 DexFile)。 */
+    private fun dexClassNames(jarFile: File): List<String> {
+        val out = ArrayList<String>()
+        try {
+            java.util.zip.ZipFile(jarFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val e = entries.nextElement()
+                    if (!e.name.matches(Regex("classes\\d*\\.dex"))) continue
+                    val dex = zip.getInputStream(e).readBytes()
+                    out.addAll(parseDexClassNames(dex))
+                }
+            }
+        } catch (e: Exception) { /* 枚举失败不挡主流程 */ }
+        return out
+    }
+
+    private fun parseDexClassNames(dex: ByteArray): List<String> {
+        fun u32(o: Int) = (dex[o].toInt() and 0xff) or
+            ((dex[o + 1].toInt() and 0xff) shl 8) or
+            ((dex[o + 2].toInt() and 0xff) shl 16) or
+            ((dex[o + 3].toInt() and 0xff) shl 24)
+        fun uleb(o0: Int): Pair<Int, Int> {
+            var r = 0; var s = 0; var o = o0
+            while (true) {
+                val b = dex[o].toInt() and 0xff; o++
+                r = r or ((b and 0x7f) shl s)
+                if (b and 0x80 == 0) break
+                s += 7
+            }
+            return r to o
+        }
+        if (dex.size < 112) return emptyList()
+        val stringSize = u32(56); val stringOff = u32(60)
+        val typeSize = u32(64); val typeOff = u32(68)
+        val classSize = u32(96); val classOff = u32(100)
+        val strings = ArrayList<String>(stringSize)
+        for (i in 0 until stringSize) {
+            val (_, o) = uleb(u32(stringOff + i * 4))
+            var end = o
+            while (end < dex.size && dex[end].toInt() != 0) end++
+            strings.add(String(dex, o, end - o, Charsets.UTF_8))
+        }
+        val types = (0 until typeSize).map { strings[u32(typeOff + it * 4)] }
+        return (0 until classSize).map {
+            types[u32(classOff + it * 32)]
+                .removePrefix("L").removeSuffix(";").replace('/', '.')
+        }
+    }
+
     private fun downloadJar(ctx: Context, jarUrl: String): File {
-        // spider 字段格式: url;md5=xxx 或 url;md5值
+        // spider 字段格式: url;md5;hash值 或 url;md5=hash值
         val parts = jarUrl.split(";")
         val url = parts[0].trim()
-        val md5Want = parts.getOrNull(1)?.trim()?.removePrefix("md5=")?.lowercase() ?: ""
+        val md5Want = parts.drop(1).map { it.trim().removePrefix("md5=").lowercase() }
+            .firstOrNull { it.matches(Regex("[0-9a-f]{32}")) } ?: ""
         val dir = File(ctx.filesDir, "jars").apply { mkdirs() }
         val name = md5(url.toByteArray()) + ".jar"
         val file = File(dir, name)
         if (file.exists() && file.length() > 0 &&
             (md5Want.isEmpty() || md5(file.readBytes()) == md5Want)) return file
         try {
-            val bytes = SpiderManager.httpGetBytes(url, 30000)
+            var bytes = SpiderManager.httpGetBytes(url, 30000)
             if (bytes.isEmpty()) throw Exception("jar 下载为空")
+            // jar 伪装成图片/尾巴藏 zip 时,从 PK 头处截取
+            if (!(bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte())) {
+                val pk = bytes.indexOfSub(byteArrayOf(0x50, 0x4b, 0x03, 0x04))
+                if (pk > 0) bytes = bytes.copyOfRange(pk, bytes.size)
+            }
             if (md5Want.isNotEmpty() && md5(bytes) != md5Want && file.exists())
                 return file // md5 不符但有旧缓存先用旧的
             val tmp = File(dir, "$name.tmp")
@@ -96,6 +167,14 @@ object JarSpider {
             if (!file.exists()) throw Exception("jar 下载失败: ${e.message}")
         }
         return file
+    }
+
+    private fun ByteArray.indexOfSub(sub: ByteArray): Int {
+        outer@ for (i in 0..size - sub.size) {
+            for (j in sub.indices) if (this[i + j] != sub[j]) continue@outer
+            return i
+        }
+        return -1
     }
 
     private fun md5(bytes: ByteArray): String =
@@ -159,8 +238,13 @@ object JarSpider {
             "jar spider not loaded".toByteArray())
         val map = HashMap<String, String>()
         params.keys().forEach { k -> map[k] = params.optString(k) }
-        val ret = invokeAny(e.obj, "localProxy", listOf(arrayOf<Any?>(map)))
-            ?: return Triple(502, "text/plain", "empty proxy".toByteArray())
+        // 嗷呜/饭太硬 guard 用 proxyLocal,普通 jar 用 localProxy,个别用 proxy
+        var ret: Any? = null
+        for (name in listOf("localProxy", "proxyLocal", "proxy")) {
+            ret = invokeAny(e.obj, name, listOf(arrayOf<Any?>(map)), required = false)
+            if (ret != null) break
+        }
+        ret ?: return Triple(502, "text/plain", "empty proxy".toByteArray())
         return when (ret) {
             is Array<*> -> {
                 val status = (ret.getOrNull(0) as? Number)?.toInt() ?: 200
@@ -186,16 +270,17 @@ object JarSpider {
     private fun invokeAny(obj: Any, name: String,
                           candidates: List<Array<Any?>>,
                           required: Boolean = true): Any? {
-        var lastErr: Exception? = null
+        var lastErr: Throwable? = null
         for (params in candidates) {
             val m = findMethod(obj.javaClass, name, params) ?: continue
             try {
                 m.isAccessible = true
                 return m.invoke(obj, *params)
             } catch (e: InvocationTargetException) {
-                throw Exception(e.targetException?.message
-                    ?: e.targetException?.toString() ?: "$name 调用失败")
-            } catch (e: Exception) {
+                val t = e.targetException
+                throw Exception((t?.message ?: t?.toString() ?: "$name 调用失败") +
+                    (t?.cause?.message?.let { " (cause: $it)" } ?: ""))
+            } catch (e: Throwable) {
                 lastErr = e
             }
         }
