@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
 import kotlin.math.abs
@@ -50,8 +51,14 @@ class PlayerActivity : Activity() {
 
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
-        val view = PlayerView(this)
+        val view = PlayerView(this).apply {
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            useController = false
+        }
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        root.addView(PlayerBar(this, { player },
+            intent.getFloatExtra("speed", 1f)),
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         hint = TextView(this)
         hint.setTextColor(Color.WHITE)
@@ -132,6 +139,7 @@ class PlayerActivity : Activity() {
                             "播放失败: ${error.message}", Toast.LENGTH_LONG).show()
                     }
                 })
+                exo.setPlaybackSpeed(intent.getFloatExtra("speed", 1f))
                 exo.setMediaItem(MediaItem.fromUri(url))
                 val pos = intent.getLongExtra("pos", 0L)
                 if (pos > 0) exo.seekTo(pos)
