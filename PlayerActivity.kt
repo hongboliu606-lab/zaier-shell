@@ -18,6 +18,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.MediaLibraryInfo
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -48,7 +50,9 @@ class PlayerActivity : Activity() {
     private lateinit var speedMenuBtn: TextView
     private lateinit var ratioMenuBtn: TextView
     private lateinit var panel: FrameLayout
-    private var panelKind = ""   // ep / speed / ratio / ""
+    private var panelKind = ""   // ep / exo / speed / ratio / ""
+    private var videoDecoder = ""
+    private var audioDecoder = ""
 
     private var seekStartPos = 0L
     private var seekTarget = -1L
@@ -177,6 +181,7 @@ class PlayerActivity : Activity() {
                 setOnClickListener { click(); poke() }
             }
         menuRow.addView(menu("选集") { togglePanel("ep") })
+        menuRow.addView(menu("EXO") { togglePanel("exo") })
         speedMenuBtn = menu("倍速 ${speedLabel(speed)}") { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
         ratioMenuBtn = menu("屏显 $ratio") { togglePanel("ratio") }
@@ -363,9 +368,71 @@ class PlayerActivity : Activity() {
                 }
             }
         }
-        scroll.addView(row)
-        panel.addView(scroll)
+        if (kind == "exo") {
+            panel.addView(exoInfoView())
+        } else {
+            scroll.addView(row)
+            panel.addView(scroll)
+        }
         panel.visibility = View.VISIBLE
+    }
+
+    /** EXO 播放信息:内核/解码/视频音频参数。 */
+    private fun exoInfoView(): View {
+        val d = { v: Int -> Ui.dp(this, v) }
+        val vf = player?.videoFormat
+        val af = player?.audioFormat
+        fun decodeType(name: String): String = when {
+            name.isEmpty() -> "未知"
+            name.startsWith("OMX.google") || name.startsWith("c2.android") -> "软解"
+            name.startsWith("OMX.") || name.startsWith("c2.") -> "硬解"
+            else -> "未知"
+        }
+        fun codec(codecs: String?, mime: String?): String {
+            val c = (codecs ?: "").lowercase()
+            return when {
+                c.startsWith("avc") || c.startsWith("h264") -> "H.264"
+                c.startsWith("hev") || c.startsWith("hvc") || c.startsWith("h265") -> "H.265"
+                c.startsWith("av01") -> "AV1"
+                c.startsWith("vp9") || c.startsWith("vp09") -> "VP9"
+                c.startsWith("mp4a") -> "AAC"
+                c.isNotEmpty() -> codecs!!
+                else -> mime ?: "未知"
+            }
+        }
+        fun bitrate(b: Int): String = if (b > 0) "%.2f Mbps".format(b / 1_000_000f) else "未知"
+        val lines = mutableListOf<String>()
+        lines.add("内核: ExoPlayer (Media3 ${MediaLibraryInfo.VERSION})")
+        if (vf != null) {
+            lines.add("视频: ${vf.width}×${vf.height}" +
+                (if (vf.frameRate > 0) "  ${"%.0f".format(vf.frameRate)}fps" else "") +
+                "  ${codec(vf.codecs, vf.sampleMimeType)}  ${bitrate(vf.bitrate)}")
+        } else lines.add("视频: 未知")
+        lines.add("视频解码: ${decodeType(videoDecoder)}" +
+            (if (videoDecoder.isNotEmpty()) " ($videoDecoder)" else ""))
+        if (af != null) {
+            lines.add("音频: ${codec(af.codecs, af.sampleMimeType)}" +
+                (if (af.channelCount > 0) "  ${af.channelCount}声道" else "") +
+                (if (af.sampleRate > 0) "  ${af.sampleRate}Hz" else "") +
+                "  ${bitrate(af.bitrate)}")
+        } else lines.add("音频: 未知")
+        lines.add("音频解码: ${decodeType(audioDecoder)}" +
+            (if (audioDecoder.isNotEmpty()) " ($audioDecoder)" else ""))
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(12), d(16), d(12))
+        }
+        lines.forEach { line ->
+            box.addView(TextView(this).apply {
+                text = line; textSize = 15f; setTextColor(Color.WHITE)
+                setPadding(0, d(3), 0, d(3))
+            })
+        }
+        box.addView(Ui.chip(this, "关闭", false).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(8) }
+            setOnClickListener { panel.visibility = View.GONE; panelKind = ""; poke() }
+        })
+        return box
     }
 
     /** 屏显比例:9:16 居中定框 / 原屏 FIT / 裁剪 ZOOM / 铺满 FILL。 */
@@ -469,6 +536,19 @@ class PlayerActivity : Activity() {
             .build()
             .also { exo ->
                 playerView.player = exo
+                videoDecoder = ""; audioDecoder = ""
+                exo.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime, decoderName: String,
+                        initializedTimestampMs: Long, initializationDurationMs: Long) {
+                        videoDecoder = decoderName
+                    }
+                    override fun onAudioDecoderInitialized(
+                        eventTime: AnalyticsListener.EventTime, decoderName: String,
+                        initializedTimestampMs: Long, initializationDurationMs: Long) {
+                        audioDecoder = decoderName
+                    }
+                })
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         Toast.makeText(this@PlayerActivity,
