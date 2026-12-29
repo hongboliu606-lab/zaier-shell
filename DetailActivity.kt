@@ -44,6 +44,7 @@ class DetailActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.loadTheme(this)
         speed = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("default_speed", 1f)
         key = intent.getStringExtra("key") ?: ""
         val vodId = intent.getStringExtra("vodId") ?: ""
@@ -54,10 +55,7 @@ class DetailActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(android.graphics.Color.parseColor("#35A184"),
-                    android.graphics.Color.parseColor("#1E6B57")))
+            background = Ui.detailGradient()
         }
         // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
         playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -219,7 +217,7 @@ class DetailActivity : Activity() {
         flags.forEachIndexed { idx, flag ->
             val btn = Ui.chip(this, flag.ifEmpty { "线路${idx + 1}" })
             if (idx == i) {
-                btn.background = Ui.round(android.graphics.Color.parseColor("#14473A"), 10, this)
+                btn.background = Ui.round(Ui.BG_DARK, 10, this)
                 btn.setTextColor(Ui.ACCENT)
             }
             btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
@@ -233,7 +231,7 @@ class DetailActivity : Activity() {
         eps.forEachIndexed { idx, ep ->
             val btn = Ui.chip(this, ep.first)
             if (i == curLine && idx == curEp) {
-                btn.background = Ui.round(android.graphics.Color.parseColor("#14473A"), 10, this)
+                btn.background = Ui.round(Ui.BG_DARK, 10, this)
                 btn.setTextColor(Ui.ACCENT)
             }
             btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
