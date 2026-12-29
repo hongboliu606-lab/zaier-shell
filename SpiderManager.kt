@@ -18,12 +18,35 @@ import java.util.concurrent.Executors
 object SpiderManager {
     private val main = Handler(Looper.getMainLooper())
     private val bizExecutor = Executors.newSingleThreadExecutor()
-    private val proxyExecutor = Executors.newFixedThreadPool(4)
+    private val proxyExecutor = Executors.newFixedThreadPool(8) // 海报代理并发
     @Volatile private var started = false
     private val jsKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val jarKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     @Volatile private var appCtx: Context? = null
+    // 已加载源指纹(key|api|ext):重复进站/全局搜索直接复用,不再排队重下重载
+    private val loadedSpiders = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    // 分类/推荐列表缓存(5分钟):切站回来/重进秒开,后台刷新
+    private data class CachedResult(val at: Long, val json: String)
+    private val resultCache = java.util.concurrent.ConcurrentHashMap<String, CachedResult>()
+    private fun spiderFingerprint(key: String, apiUrl: String, extend: String) =
+        "$key|$apiUrl|${extend.hashCode()}"
+
+    /** 配置本地缓存:秒开先用缓存,后台刷新写回。 */
+    fun configCacheFile(ctx: Context, url: String): File {
+        val dir = File(ctx.filesDir, "config_cache").apply { mkdirs() }
+        val name = java.security.MessageDigest.getInstance("MD5")
+            .digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(dir, "$name.bin")
+    }
+    fun readConfigCache(ctx: Context, url: String): ByteArray? = try {
+        val f = configCacheFile(ctx, url)
+        if (f.exists() && f.length() > 0) f.readBytes() else null
+    } catch (e: Exception) { null }
+    fun writeConfigCache(ctx: Context, url: String, bytes: ByteArray) {
+        try { if (bytes.isNotEmpty()) configCacheFile(ctx, url).writeBytes(bytes) }
+        catch (e: Exception) { }
+    }
     private val dohCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** 记录 app Context 供 DoH 读设置;各页 onCreate 调一次。 */
@@ -101,11 +124,13 @@ object SpiderManager {
     /** 下载 py(失败用缓存)并加载;回调在主线程,error 为 null 表示成功。 */
     fun loadSpider(ctx: Context, key: String, apiUrl: String, extend: String,
                    cb: (String?) -> Unit) {
+        val fingerprint = spiderFingerprint(key, apiUrl, extend)
+        if (loadedSpiders.contains(fingerprint)) { cb(null); return } // 已加载秒回
         if (JarSpider.isJarApi(apiUrl)) {
             jarKeys.add(key); jsKeys.remove(key)
             bizExecutor.execute {
                 var err: String? = null
-                try { JarSpider.load(ctx, key, apiUrl, extend) }
+                try { JarSpider.load(ctx, key, apiUrl, extend); loadedSpiders.add(fingerprint) }
                 catch (e: Throwable) { err = describeError(e) }
                 val e2 = err; main.post { cb(e2) }
             }
@@ -115,7 +140,10 @@ object SpiderManager {
         val apiPath = apiUrl.substringBefore('?')
         if (apiPath.endsWith(".js", true) || apiPath.endsWith(".hjs", true)) {
             jsKeys.add(key)
-            JsSpider.load(ctx, key, apiUrl, extend, cb)
+            JsSpider.load(ctx, key, apiUrl, extend) { err ->
+                if (err == null) loadedSpiders.add(fingerprint)
+                cb(err)
+            }
             return
         }
         jsKeys.remove(key)
@@ -125,15 +153,23 @@ object SpiderManager {
             try {
                 val dir = File(ctx.filesDir, "spiders").apply { mkdirs() }
                 val file = File(dir, key.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".py")
-                try {
+                if (file.exists() && file.length() > 0) {
+                    // 缓存优先秒开;后台刷新源文件,下次进站用新版
+                    proxyExecutor.execute {
+                        try {
+                            val bytes = httpGetBytes(apiUrl, 15000)
+                            if (bytes.isNotEmpty() &&
+                                !bytes.contentEquals(file.readBytes())) file.writeBytes(bytes)
+                        } catch (e: Exception) { }
+                    }
+                } else {
                     val bytes = httpGetBytes(apiUrl, 15000)
                     if (bytes.isNotEmpty()) file.writeBytes(bytes)
-                } catch (e: Exception) {
-                    if (!file.exists()) throw e
                 }
                 val ret = runner().callAttr("load", key, file.absolutePath, extend).toString()
                 val obj = JSONObject(ret)
                 if (!obj.optBoolean("ok")) err = resultError(obj, obj.optString("error", ""), "加载失败")
+                else loadedSpiders.add(fingerprint)
             } catch (e: Exception) {
                 err = describeError(e)
             }
@@ -142,8 +178,36 @@ object SpiderManager {
         }
     }
 
-    /** 调 Spider 方法,args 转 JSON 数组;回调主线程 (result, error)。 */
+    /**
+     * 调 Spider 方法。分类/推荐(homeContent/homeVideoContent/categoryContent)
+     * 5分钟内命中缓存秒回,同时后台真调刷新缓存;详情/搜索/播放不缓存。
+     */
     fun call(key: String, method: String, args: JSONArray,
+             cb: (JSONObject?, String?) -> Unit) {
+        val cacheable = method == "homeContent" || method == "homeVideoContent" ||
+            method == "categoryContent"
+        if (!cacheable) { callInternal(key, method, args, cb); return }
+        val cacheKey = "$key|$method|$args"
+        val hit = resultCache[cacheKey]
+        if (hit != null && System.currentTimeMillis() - hit.at < 5 * 60 * 1000) {
+            val cached = try { JSONObject(hit.json) } catch (e: Exception) { null }
+            if (cached != null) {
+                main.post { cb(cached, null) }
+                callInternal(key, method, args) { result, _ ->
+                    if (result != null) resultCache[cacheKey] =
+                        CachedResult(System.currentTimeMillis(), result.toString())
+                }
+                return
+            }
+        }
+        callInternal(key, method, args) { result, err ->
+            if (result != null) resultCache[cacheKey] =
+                CachedResult(System.currentTimeMillis(), result.toString())
+            cb(result, err)
+        }
+    }
+
+    private fun callInternal(key: String, method: String, args: JSONArray,
              cb: (JSONObject?, String?) -> Unit) {
         if (jarKeys.contains(key)) {
             bizExecutor.execute {
@@ -506,6 +570,8 @@ object SpiderManager {
             conn.readTimeout = timeoutMs
             // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
             conn.setRequestProperty("User-Agent", ua.ifEmpty { "okhttp/4.12.0" })
+            conn.setRequestProperty("Accept-Encoding", "gzip")
+            conn.setRequestProperty("Connection", "keep-alive")
             if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
             conn.instanceFollowRedirects = false
             try {
@@ -520,7 +586,11 @@ object SpiderManager {
                     continue
                 }
                 if (code !in 200..299) throw Exception("HTTP " + code)
-                return conn.inputStream.readBytes()
+                val raw = conn.inputStream
+                val stream = if ((conn.contentEncoding ?: "")
+                        .contains("gzip", true))
+                    java.util.zip.GZIPInputStream(raw) else raw
+                return stream.readBytes()
             } finally {
                 conn.disconnect()
             }
