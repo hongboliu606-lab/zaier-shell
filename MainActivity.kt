@@ -451,6 +451,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Ui.releaseHanded() // 已回主页:交接播放器若还残留就是后台声音源,停掉
         val themeKey = prefs().getString("theme", "teal")
         if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
