@@ -105,6 +105,37 @@ object ImageLoader {
         }
     }
 
+    /** 异步拿海报 Bitmap(大图主页背景交叉淡入用):命中缓存立即回,回调在主线程。 */
+    fun loadAsync(url: String?, cb: (Bitmap?) -> Unit) {
+        if (url.isNullOrEmpty()) { cb(null); return }
+        var u = url.trim()
+        if (u.startsWith("//")) u = "https:$u"
+        cache.get(u)?.let { cb(it); return }
+        pool.execute {
+            var bmp: Bitmap? = null
+            for (attempt in 0..1) {
+                try {
+                    val bytes = if (u.startsWith("data:")) {
+                        Base64.decode(u.substringAfter("base64,", ""), Base64.DEFAULT)
+                    } else {
+                        val f = diskFile(u)
+                        if (attempt == 0 && f != null && f.exists() && f.length() > 0)
+                            f.readBytes()
+                        else fetch(u).also {
+                            if (it.isNotEmpty()) try { f?.writeBytes(it); maybeTrim() }
+                            catch (e: Exception) { } }
+                    }
+                    bmp = decode(bytes)
+                } catch (e: Exception) { bmp = null }
+                if (bmp != null) break
+                try { Thread.sleep(150) } catch (e: Exception) { }
+            }
+            val b = bmp
+            if (b != null) cache.put(u, b)
+            main.post { cb(b) }
+        }
+    }
+
     private fun fetch(u: String): ByteArray {
         val conn = ShellProxy.openConnection(u)
         conn.connectTimeout = 8000
