@@ -160,10 +160,10 @@ class MainActivity : Activity() {
         CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
-        // 大图主页默认开:老用户升级后也默认进大屏(只迁一次,之后尊重设置开关)
-        if (!prefs().getBoolean("big_home_default_on_v1", false)) {
-            prefs().edit().putBoolean("big_home", true)
-                .putBoolean("big_home_default_on_v1", true).apply()
+        // 爸爸不要大屏页面了:强制关大图主页,主页就是普通网格(只迁一次)
+        if (!prefs().getBoolean("big_home_removed_v1", false)) {
+            prefs().edit().putBoolean("big_home", false)
+                .putBoolean("big_home_removed_v1", true).apply()
         }
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
 
@@ -418,10 +418,7 @@ class MainActivity : Activity() {
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", "影视", true) {
-            // 网格主页点影视:开了大图就无缝切回大图,没开就停在网格
-            if (prefs().getBoolean("big_home", true) && items.isNotEmpty()) {
-                bigManualGrid = false; bigSuppressed = false; syncBigHome()
-            }
+            // 普通网格主页,不再跳大屏页
         })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
@@ -570,11 +567,8 @@ class MainActivity : Activity() {
         setContentView(frame)
 
         grid.setOnItemClickListener { _, _, pos, _ ->
-            // 主页点一个出大屏(开了大图时定位到点的那张);没开大图/搜索结果直接进详情
-            if (prefs().getBoolean("big_home", true) && !searching) {
-                bigManualGrid = false; bigSuppressed = false
-                syncBigHome(); bigHome.selectIndex(pos)
-            } else openVod(pos)
+            // 点哪个海报直接进哪个详情,不再跳大屏页
+            openVod(pos)
         }
         if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
             siteNameTv.text = "未设置接口"
@@ -634,20 +628,8 @@ class MainActivity : Activity() {
     }
 
     private fun syncBigHome() {
-        if (!::bigHome.isInitialized || bigExiting) return
-        val on = prefs().getBoolean("big_home", true) && !bigSuppressed && !bigManualGrid &&
-            !searching && items.isNotEmpty() && setupBox?.visibility != View.VISIBLE
-        val wasVisible = bigHome.visibility == View.VISIBLE
-        bigHome.visibility = if (on) View.VISIBLE else View.GONE
-        if (on && !wasVisible) { // 网格切大图:淡入放大,无缝衔接
-            bigHome.animate().cancel()
-            bigHome.alpha = 0f; bigHome.scaleX = 1.04f; bigHome.scaleY = 1.04f
-            bigHome.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-        }
-        if (on) bigHome.setItems(items,
-            curSite?.optString("name")?.ifEmpty { siteNameTv.text.toString() }
-                ?: siteNameTv.text.toString())
+        // 大屏页面已取消:永远隐藏,主页就是普通网格
+        if (::bigHome.isInitialized) bigHome.visibility = View.GONE
         updateFilterBtn()
     }
 
@@ -676,12 +658,7 @@ class MainActivity : Activity() {
                 loadConfig()
             }
         }
-        val bigPref = prefs().getBoolean("big_home", true)
-        if (bigPref && !searching) {
-            bigManualGrid = false; bigSuppressed = false // 回主页就是大屏效果
-        }
-        lastBigPref = bigPref
-        syncBigHome() // 设置里开关大图主页,回主页立即生效
+        syncBigHome() // 回主页就是普通网格,不进大屏
     }
 
     /** 空壳默认启动页:崽壳图标+名字+填接口入口,背景随主题渐变。 */
