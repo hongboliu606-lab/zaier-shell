@@ -1,19 +1,113 @@
 # 崽儿壳子:CatVod base.spider 桩。源里实际用到的基类方法:fetch/log/getProxyUrl。
 # getProxyUrl 必须带 siteKey,壳子靠它把海报代理请求转回对应源(key 与配置登记一致)。
+# 兼容 FongMi 基类:net.req/json/cached/batch/map/clearCache/getCookie/setCookie/sleep,local.get/set/delete。
+# requests 已自动解压 gzip/deflate,返回头里去掉 Content-Encoding,防源二次解压报错。
+class _Local(object):
+    """FongMi 基类 local 存储:进程内字典(域名缓存等),get/set/delete。"""
+    _store = {}
+
+    def get(self, key, default=None):
+        return self._store.get(key, default)
+
+    def set(self, key, value):
+        self._store[key] = value
+
+    def delete(self, key):
+        self._store.pop(key, None)
+
+    remove = delete
+
+
 class _Net(object):
-    """FongMi 基类自带的 net 工具:net.req(url, options)->dict, net.sleep(ms)。"""
+    """FongMi 基类自带的 net 工具。"""
+    _cache = {}
+    _cookies = {}
+
     def req(self, url, options=None):
         options = options or {}
         try:
             import requests
             method = str(options.get("method") or "GET").upper()
             timeout = float(options.get("timeout") or 10000) / 1000.0
-            r = requests.request(method, url, headers=options.get("headers") or {},
-                                 data=options.get("data"), timeout=timeout)
+            headers = dict(options.get("headers") or {})
+            data = options.get("data")
+            kw = {}
+            if str(options.get("postType") or "").lower() == "json" and data is not None:
+                kw["json"] = data
+            elif data is not None:
+                kw["data"] = data
+            cookie = self._cookies.get(self._host(url))
+            if cookie and not any(k.lower() == "cookie" for k in headers):
+                headers["Cookie"] = cookie
+            r = requests.request(method, url, headers=headers, timeout=timeout, **kw)
+            resp_headers = {k: v for k, v in r.headers.items()
+                            if k.lower() != "content-encoding"}
             return {"code": r.status_code, "content": r.content,
-                    "headers": dict(r.headers), "url": r.url}
+                    "headers": resp_headers, "url": r.url}
         except Exception as e:
             return {"error": str(e), "code": 0, "content": b"", "headers": {}}
+
+    def _host(self, url):
+        try:
+            import urllib.parse
+            return urllib.parse.urlsplit(str(url)).netloc
+        except Exception:
+            return str(url)
+
+    def json(self, url, options=None):
+        import json as _json
+        resp = self.req(url, options)
+        raw = resp.get("content") or b""
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "ignore")
+        try:
+            return _json.loads(raw)
+        except Exception:
+            return {}
+
+    def cached(self, key, options, fn):
+        import time
+        ttl = float((options or {}).get("ttl") or 60000) / 1000.0
+        hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        value = fn()
+        self._cache[key] = (time.time(), value)
+        return value
+
+    def clearCache(self, key=None):
+        if key is None:
+            self._cache.clear()
+        else:
+            self._cache.pop(key, None)
+
+    def batch(self, items, concurrency=4):
+        def one(item):
+            if isinstance(item, dict):
+                return self.req(item.get("url"), item.get("options"))
+            return self.req(item)
+        return self.map(list(items or []), lambda item, i: one(item), concurrency)
+
+    def map(self, items, fn, concurrency=4):
+        items = list(items or [])
+        if not items:
+            return []
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            workers = max(1, min(int(concurrency or 4), len(items)))
+            with ThreadPoolExecutor(workers) as ex:
+                return list(ex.map(lambda pair: fn(pair[1], pair[0]),
+                                   list(enumerate(items))))
+        except Exception:
+            return [fn(item, i) for i, item in enumerate(items)]
+
+    def getCookie(self, url):
+        return self._cookies.get(self._host(url), "")
+
+    def setCookie(self, url, cookie):
+        pair = str(cookie or "").split(";")[0].strip()
+        if pair:
+            self._cookies[self._host(url)] = pair
 
     def sleep(self, ms):
         import time
@@ -22,9 +116,13 @@ class _Net(object):
 
 class Spider(object):
     _site_key = ""
+    # 类属性兜底:个别源 __init__ 不调 super,照样有 net/local
+    net = _Net()
+    local = _Local()
 
     def __init__(self):
         self.net = _Net()
+        self.local = _Local()
 
     def getProxyUrl(self):
         url = "http://127.0.0.1:9978/proxy?do=py"
