@@ -33,8 +33,15 @@ class _Net(object):
             except Exception:
                 pass
             method = str(options.get("method") or "GET").upper()
-            timeout = float(options.get("timeout") or 10000) / 1000.0
+            timeout = min(float(options.get("timeout") or 10000) / 1000.0, 15.0)
             headers = dict(options.get("headers") or {})
+            # 没给 UA 时补浏览器 UA:python-requests UA 直连常被 WAF 404/403
+            if not any(k.lower() == "user-agent" for k in headers):
+                headers["User-Agent"] = ("Mozilla/5.0 (Linux; Android 13) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0 Mobile Safari/537.36")
+            if not any(k.lower() == "accept-language" for k in headers):
+                headers["Accept-Language"] = "zh-CN,zh;q=0.9"
             data = options.get("data")
             if data is None:
                 data = options.get("body")
@@ -152,7 +159,13 @@ class Spider(object):
         try:
             import requests
             timeout = kw.pop("timeout", 10)
-            return requests.get(url, headers=headers or {}, timeout=timeout, **kw)
+            kw.setdefault("verify", False)
+            hdrs = dict(headers or {})
+            if not any(k.lower() == "user-agent" for k in hdrs):
+                hdrs["User-Agent"] = ("Mozilla/5.0 (Linux; Android 13) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0 Mobile Safari/537.36")
+            return requests.get(url, headers=hdrs, timeout=timeout, **kw)
         except Exception:
             import urllib.request
             req = urllib.request.Request(url, headers=headers or {})
@@ -169,7 +182,13 @@ class Spider(object):
 
     def post(self, url, data=None, headers=None, **kw):
         import requests
-        return requests.post(url, data=data, headers=headers or {},
+        kw.setdefault("verify", False)
+        hdrs = dict(headers or {})
+        if not any(k.lower() == "user-agent" for k in hdrs):
+            hdrs["User-Agent"] = ("Mozilla/5.0 (Linux; Android 13) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0 Mobile Safari/537.36")
+        return requests.post(url, data=data, headers=hdrs,
                              timeout=kw.pop("timeout", 10), **kw)
 
     def log(self, *a):
