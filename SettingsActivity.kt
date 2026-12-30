@@ -1212,8 +1212,7 @@ class SettingsActivity : Activity() {
                                 Toast.makeText(this@SettingsActivity,
                                     "已清除缓存 ${fmtSize(freed)}",
                                     Toast.LENGTH_SHORT).show()
-                                refreshCacheInfo()
-                                loadPluginStats()
+                                showMain() // 清完自动回到上一页(设置主页)
                             }
                         }
                     }
