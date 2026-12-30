@@ -16,7 +16,7 @@
         <package android:name="idm.internet.download.manager" />
     </queries>
     <application
-        android:label="崽儿壳子"
+        android:label="崽播"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true"
