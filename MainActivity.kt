@@ -441,6 +441,41 @@ class MainActivity : Activity() {
             override fun onMenu() = showTopMenu()
             override fun onNearEnd() = loadMore()
             override fun onHome() = exitBigHome() // 返回网格主页面
+            override fun onNav(label: String) {
+                when (label) {
+                    "综合" -> Unit // 已在大屏主页
+                    "直播" -> startActivity(Intent(this@MainActivity, LiveActivity::class.java))
+                    "刷刷" -> { // 切到下一个分类刷
+                        if (catRow.childCount > 0) {
+                            val next = ((if (curCatIndex >= 0) curCatIndex else 0) + 1) % catRow.childCount
+                            catRow.getChildAt(next).performClick()
+                        } else Toast.makeText(this@MainActivity, "分类还没加载好", Toast.LENGTH_SHORT).show()
+                    }
+                    "服务", "设置" ->
+                        startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+                    "音乐", "短剧" -> {
+                        var hit = -1
+                        for (i in 0 until catRow.childCount) {
+                            val n = (catRow.getChildAt(i) as? TextView)?.text?.toString() ?: ""
+                            if (n.contains(label)) { hit = i; break }
+                        }
+                        if (hit >= 0) catRow.getChildAt(hit).performClick()
+                        else {
+                            searchEdit.setText(label)
+                            bigSuppressed = true; syncBigHome()
+                            doSearchFromBox()
+                        }
+                    }
+                    "影视" -> exitBigHome()
+                    "分类" -> showCategoryPanel()
+                    "收藏" -> Store.showList(this@MainActivity, "收藏", "favs")
+                    "搜索" -> {
+                        bigSuppressed = true; syncBigHome()
+                        searchRow.visibility = View.VISIBLE
+                        searchEdit.requestFocus()
+                    }
+                }
+            }
         }).apply {
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(-1, -1)
