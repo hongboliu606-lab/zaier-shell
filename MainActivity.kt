@@ -1293,8 +1293,8 @@ class MainActivity : Activity() {
 
     /**
      * 全局搜索:遍历接口全部 py/js/jar 站点 searchContent。
-     * 最多 4 站并发,逐站出结果先显示(按站成组,标题带站名);
-     * 单站 20 秒超时跳过(py/jar 底层串行队列无法强杀,超时后其结果丢弃)。
+     * 最多 12 站并发(底层业务线程池并行,同站串行),逐站出结果先显示;
+     * 单站 12 秒超时跳过(超时后其结果丢弃);quick=true 快速搜索少翻页。
      */
     private fun doGlobalSearch(kw: String) {
         val targets = mutableListOf<JSONObject>()
@@ -1318,6 +1318,21 @@ class MainActivity : Activity() {
         moreBtn.visibility = View.GONE
         val total = targets.size
         var done = 0; var failed = 0; var inFlight = 0; var next = 0
+        var lastNotify = 0L; var notifyPending = false
+        fun notifyThrottled() {
+            val now = System.currentTimeMillis()
+            if (now - lastNotify > 400) {
+                lastNotify = now; adapter.notifyDataSetChanged()
+            } else if (!notifyPending) {
+                notifyPending = true
+                android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed({ notifyPending = false
+                        if (seq == searchSeq) {
+                            lastNotify = System.currentTimeMillis()
+                            adapter.notifyDataSetChanged()
+                        } }, 420)
+            }
+        }
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun progress() {
             if (seq != searchSeq) return
@@ -1327,7 +1342,7 @@ class MainActivity : Activity() {
             else "全局搜索「$kw」· 已搜 $done/$total 站 · 共 ${items.size} 条"
         }
         fun launch() {
-            while (inFlight < 4 && next < total && seq == searchSeq) {
+            while (inFlight < 12 && next < total && seq == searchSeq) {
                 val site = targets[next++]
                 val key = site.optString("key", "site")
                 val siteName = site.optString("name", key)
@@ -1346,16 +1361,16 @@ class MainActivity : Activity() {
                                 .put("_apiUrl", apiUrl).put("_ext", ext)
                             items.add(vod)
                         }
-                        if (list.length() > 0) adapter.notifyDataSetChanged()
+                        if (list.length() > 0) notifyThrottled()
                     }
                     progress(); launch()
                 }
-                handler.postDelayed({ finish(null) }, 20000) // 单站超时跳过
+                handler.postDelayed({ finish(null) }, 12000) // 单站超时跳过
                 SpiderManager.loadSpider(this, key, apiUrl, ext) { err ->
                     if (finished) return@loadSpider
                     if (err != null) { finish(null); return@loadSpider }
                     SpiderManager.call(key, "searchContent",
-                        JSONArray().put(kw).put(false)) { result, callErr ->
+                        JSONArray().put(kw).put(true)) { result, callErr ->
                         finish(result?.optJSONArray("list"))
                     }
                 }
