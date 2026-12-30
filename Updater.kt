@@ -175,7 +175,7 @@ object Updater {
     private fun install(act: Activity, apk: File) {
         if (Build.VERSION.SDK_INT >= 26 &&
             !act.packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(act, "请允许崽儿壳子安装应用,然后再点检查更新",
+            Toast.makeText(act, "请允许崽播安装应用,然后再点检查更新",
                 Toast.LENGTH_LONG).show()
             try {
                 act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
