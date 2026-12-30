@@ -17,7 +17,7 @@ import org.json.JSONObject
 
 /**
  * 独立搜索页面(照爸爸截图):← 返回 | 关键字 | ⌂ 主页 | ✨崽搜Ai搜胶囊;
- * 🎤语音/🎤Ai语音大胶囊(系统语音识别);没搜时历史胶囊+热搜胶囊;
+ * 没搜时历史胶囊+热搜胶囊(再次打开清上次结果);
  * 搜索结果页:左列源筛选(全部+各站带条数),右列卡片(海报+标题+来源),
  * 一边搜一边流式显示,顶部进度条;返回键/←/⌂ 回主页,主页列表不动。
  */
@@ -64,21 +64,11 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         setStroke(dp(2), Color.parseColor("#FFD54F"))
     }
 
-    private fun bigCapsule(text: String, onClick: () -> Unit) = Button(context).apply {
-        this.text = text; isAllCaps = false
-        textSize = 19f; setTextColor(Color.WHITE)
-        setTypeface(typeface, Typeface.BOLD)
-        background = gradientCapsule(27)
-        minHeight = 0; minimumHeight = 0
-        layoutParams = LayoutParams(0, dp(54), 1f)
-        setOnClickListener { onClick() }
-    }
-
     init {
         orientation = VERTICAL
         Ui.applyBackground(context, this)
         isClickable = true // 吃掉触摸,不穿透到主页
-        setPadding(dp(14), dp(10), dp(14), dp(8))
+        setPadding(dp(14), dp(24), dp(14), dp(8)) // 搜索框下拉一点,不贴顶
 
         // 顶栏:← 返回 | 关键字 | ⌂ 主页 | ✨崽搜Ai搜
         val top = LinearLayout(context).apply {
@@ -135,17 +125,6 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             }
         })
         addView(top)
-
-        // 语音大胶囊:🎤语音 | 🎤Ai语音(系统语音识别)
-        val voiceRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            setPadding(0, dp(12), 0, dp(4))
-        }
-        voiceRow.addView(bigCapsule("🎤语音") { cb.onVoice(false) })
-        voiceRow.addView(View(context).apply {
-            layoutParams = LayoutParams(dp(14), dp(1)) })
-        voiceRow.addView(bigCapsule("🎤Ai语音") { cb.onVoice(true) })
-        addView(voiceRow)
 
         // 进度行:状态文案 + 全局/本源 + 停止钮
         val progRow = LinearLayout(context).apply {
@@ -249,14 +228,20 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         submit()
     }
 
-    /** 打开搜索页:预填词(可自动搜),聚焦弹键盘。 */
+    /** 打开搜索页:清掉上次结果只显历史/热搜,预填词(可自动搜),聚焦弹键盘。 */
     fun open(prefill: String = "", autoSearch: Boolean = false) {
         visibility = VISIBLE
-        if (prefill.isNotEmpty()) {
-            suppressWatch = true; edit.setText(prefill)
-            edit.setSelection(edit.text.length); suppressWatch = false
-        }
-        if (edit.text.toString().isBlank() && !searchingNow) showIdle()
+        // 再次打开不显示上次结果:结果/左列筛选/进度/状态全清
+        pendingSearch?.let { handler.removeCallbacks(it) }
+        searchingNow = false
+        items.clear(); filtered = emptyList(); filterSite = null
+        filterViews.clear(); filterBox.removeAllViews()
+        adapter.notifyDataSetChanged()
+        stopBtn.visibility = GONE; progress.visibility = GONE
+        statusTv.text = "输入片名开始搜索"
+        suppressWatch = true; edit.setText(prefill)
+        edit.setSelection(edit.text.length); suppressWatch = false
+        showIdle()
         edit.requestFocus()
         handler.postDelayed({
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
