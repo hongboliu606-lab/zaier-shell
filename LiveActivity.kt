@@ -558,6 +558,7 @@ class LiveActivity : Activity() {
             .setDefaultRequestProperties(headers)
         player?.release()
         player = ExoPlayer.Builder(this)
+            .setAudioAttributes(Ui.audioAttributes(), true)
             .setLoadControl(Ui.loadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .build()
@@ -643,7 +644,7 @@ class LiveActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (curIndex >= 0) player?.play()
+        if (curIndex >= 0 && !isFinishing) player?.play()
     }
 
     override fun onPause() {
@@ -652,7 +653,8 @@ class LiveActivity : Activity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(hideRunnable)
+        handler.removeCallbacksAndMessages(null)
+        try { player?.stop() } catch (e: Exception) { }
         player?.release(); player = null
         super.onDestroy()
     }
