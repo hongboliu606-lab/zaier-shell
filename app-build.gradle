@@ -47,9 +47,9 @@ dependencies {
     // jar 源(嗷呜/饭太硬 guard)依赖 okhttp3 3.x API(Headers.of(Map) 等),4.x 已移除
     implementation 'com.squareup.okhttp3:okhttp:3.12.13'
     // jar 源解密载荷常用库(壳子提供):bean 序列化 gson、HTML 解析 jsoup、StringUtils lang3
-    implementation 'com.google.code.gson:gson:2.10.1'
-    implementation 'org.jsoup:jsoup:1.17.2'
-    implementation 'org.apache.commons:commons-lang3:3.14.0'
+    implementation 'com.google.code.gson:gson:2.15.0'
+    implementation 'org.jsoup:jsoup:1.23.2'
+    implementation 'org.apache.commons:commons-lang3:3.22.0'
     implementation 'androidx.media3:media3-exoplayer:1.8.0'
     implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
     implementation 'androidx.media3:media3-exoplayer-dash:1.8.0'
