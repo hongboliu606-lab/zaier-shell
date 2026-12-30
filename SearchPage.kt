@@ -16,12 +16,16 @@ import android.widget.*
 import org.json.JSONObject
 
 /**
- * 独立搜索页面:盖在主页之上,输入即搜(防抖),结果一边搜一边流式显示,
- * 顶部进度条+已搜站数/条数;返回键/← 回主页,主页列表不动。
+ * 独立搜索页面(照爸爸截图):← 返回 | 关键字 | ⌂ 主页 | ✨崽搜Ai搜胶囊;
+ * 🎤语音/🎤Ai语音大胶囊(系统语音识别);没搜时历史胶囊+热搜胶囊;
+ * 搜索结果页:左列源筛选(全部+各站带条数),右列卡片(海报+标题+来源),
+ * 一边搜一边流式显示,顶部进度条;返回键/←/⌂ 回主页,主页列表不动。
  */
 class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx) {
     interface Callbacks {
         fun onBack()
+        fun onHome()
+        fun onVoice(ai: Boolean)
         fun onSearch(kw: String, global: Boolean)
         fun onStop()
         fun onOpen(vod: JSONObject)
@@ -30,43 +34,68 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     private fun dp(v: Int) = Ui.dp(context, v)
     private val handler = Handler(Looper.getMainLooper())
     val items = mutableListOf<JSONObject>()
+    private var filtered: List<JSONObject> = emptyList()
+    private var filterSite: String? = null // null=全部
     private lateinit var adapter: SearchAdapter
     private lateinit var edit: EditText
     private lateinit var scopeBtn: Button
     private lateinit var stopBtn: Button
     private lateinit var statusTv: TextView
     private lateinit var progress: ProgressBar
-    private lateinit var grid: GridView
+    private lateinit var idleScroll: ScrollView
+    private lateinit var idleBox: LinearLayout
+    private lateinit var resultRow: LinearLayout
+    private lateinit var filterScroll: ScrollView
+    private lateinit var filterBox: LinearLayout
+    private lateinit var list: ListView
     private lateinit var emptyTv: TextView
-    private lateinit var historyBox: LinearLayout
+    private val filterViews = LinkedHashMap<String, TextView>() // ""=全部
     var global = true
         private set
     private var suppressWatch = false
     private var pendingSearch: Runnable? = null
     private var searchingNow = false
 
+    /** 紫粉渐变+金边胶囊(照截图 Ai搜/语音钮)。 */
+    private fun gradientCapsule(radiusDp: Int) = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(Color.parseColor("#6A3DF0"), Color.parseColor("#E84393"))).apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setStroke(dp(2), Color.parseColor("#FFD54F"))
+    }
+
+    private fun bigCapsule(text: String, onClick: () -> Unit) = Button(context).apply {
+        this.text = text; isAllCaps = false
+        textSize = 19f; setTextColor(Color.WHITE)
+        setTypeface(typeface, Typeface.BOLD)
+        background = gradientCapsule(27)
+        minHeight = 0; minimumHeight = 0
+        layoutParams = LayoutParams(0, dp(54), 1f)
+        setOnClickListener { onClick() }
+    }
+
     init {
         orientation = VERTICAL
         Ui.applyBackground(context, this)
         isClickable = true // 吃掉触摸,不穿透到主页
-        setPadding(dp(12), dp(10), dp(12), dp(8))
+        setPadding(dp(14), dp(10), dp(14), dp(8))
 
-        // 顶栏:← 返回 | 输入框 | 全局/本源 | 搜
+        // 顶栏:← 返回 | 关键字 | ⌂ 主页 | ✨崽搜Ai搜
         val top = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
         top.addView(TextView(context).apply {
-            text = "←"; textSize = 22f; setTextColor(Color.WHITE)
+            text = "←"; textSize = 26f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER; includeFontPadding = false
-            layoutParams = LayoutParams(dp(40), dp(42))
+            layoutParams = LayoutParams(dp(42), dp(46))
             setOnClickListener { cb.onBack() }
         })
         edit = EditText(context).apply {
-            hint = "输入片名,边打边搜"; setSingleLine(true); textSize = 15f
-            setTextColor(Color.WHITE); setHintTextColor(0xCCFFFFFF.toInt())
-            background = Ui.round(0x55000000, 20, context)
+            hint = "关键字..."; setSingleLine(true); textSize = 20f
+            setTextColor(Color.WHITE); setHintTextColor(0xB3FFFFFF.toInt())
+            background = null
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setPadding(dp(6), dp(8), dp(6), dp(8))
             layoutParams = LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, _, _ -> submit(); true }
             addTextChangedListener(object : TextWatcher {
@@ -77,7 +106,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                     // 边打边搜:停手 800ms 自动搜,打字中不轰炸 151 站
                     pendingSearch?.let { handler.removeCallbacks(it) }
                     val kw = s?.toString()?.trim().orEmpty()
-                    if (kw.isEmpty()) { showHistory(); return }
+                    if (kw.isEmpty()) { showIdle(); return }
                     val r = Runnable { cb.onSearch(kw, global) }
                     pendingSearch = r
                     handler.postDelayed(r, 800)
@@ -85,25 +114,40 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             })
         }
         top.addView(edit)
-        scopeBtn = Ui.chip(context, "全局", true).apply {
-            textSize = 14f; setPadding(dp(13), dp(7), dp(13), dp(7))
-            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
+        top.addView(TextView(context).apply {
+            text = "⌂"; textSize = 26f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER; includeFontPadding = false
+            layoutParams = LayoutParams(dp(42), dp(46))
+            setOnClickListener { cb.onHome() }
+        })
+        top.addView(Button(context).apply {
+            text = "✨崽搜Ai搜"; isAllCaps = false
+            textSize = 16f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            background = gradientCapsule(22)
+            minHeight = 0; minimumHeight = 0
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            layoutParams = LayoutParams(-2, -2)
             setOnClickListener {
-                global = !global
-                text = if (global) "全局" else "本源"
-                edit.hint = if (global) "输入片名,边打边搜(全部站点)" else "在当前源内搜索"
-                submit() // 切范围立即按新范围重搜
+                // Ai搜=全部站点一起搜
+                if (!global) { global = true; scopeBtn.text = "全局" }
+                submit()
             }
-        }
-        top.addView(scopeBtn)
-        top.addView(Ui.chip(context, "搜", true).apply {
-            textSize = 14f; setPadding(dp(13), dp(7), dp(13), dp(7))
-            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
-            setOnClickListener { submit() }
         })
         addView(top)
 
-        // 进度行:状态文案 + 停止钮
+        // 语音大胶囊:🎤语音 | 🎤Ai语音(系统语音识别)
+        val voiceRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        voiceRow.addView(bigCapsule("🎤语音") { cb.onVoice(false) })
+        voiceRow.addView(View(context).apply {
+            layoutParams = LayoutParams(dp(14), dp(1)) })
+        voiceRow.addView(bigCapsule("🎤Ai语音") { cb.onVoice(true) })
+        addView(voiceRow)
+
+        // 进度行:状态文案 + 全局/本源 + 停止钮
         val progRow = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(8), dp(0), dp(2))
@@ -115,9 +159,20 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             layoutParams = LayoutParams(0, -2, 1f)
         }
         progRow.addView(statusTv)
+        scopeBtn = Ui.chip(context, "全局", true).apply {
+            textSize = 13f; setPadding(dp(12), dp(5), dp(12), dp(5))
+            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
+            setOnClickListener {
+                global = !global
+                text = if (global) "全局" else "本源"
+                submit() // 切范围立即按新范围重搜
+            }
+        }
+        progRow.addView(scopeBtn)
         stopBtn = Ui.chip(context, "停止").apply {
             textSize = 13f; setPadding(dp(12), dp(5), dp(12), dp(5))
             visibility = GONE
+            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
             setOnClickListener { cb.onStop() }
         }
         progRow.addView(stopBtn)
@@ -128,38 +183,70 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         }
         addView(progress)
 
-        // 搜索历史(没输入时显示,点一下直接搜)
-        historyBox = LinearLayout(context).apply { orientation = VERTICAL }
-        addView(historyBox)
+        // 没搜时:历史胶囊 + 热搜胶囊(可滚动)
+        idleBox = LinearLayout(context).apply { orientation = VERTICAL }
+        idleScroll = ScrollView(context).apply {
+            isFillViewport = true
+            layoutParams = LayoutParams(-1, 0, 1f)
+            addView(idleBox)
+        }
+        addView(idleScroll)
 
-        // 结果网格:边搜边往里加
-        grid = GridView(context).apply {
-            numColumns = when (context.getSharedPreferences("zaier", Context.MODE_PRIVATE)
-                .getString("poster_size", "medium")) {
-                "small" -> 4; "large" -> 2; else -> 3 }
-            horizontalSpacing = dp(12); verticalSpacing = dp(12)
-            setPadding(dp(0), dp(6), dp(0), dp(6))
-            clipToPadding = false
+        // 结果页:左列源筛选 | 右列卡片列表
+        resultRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL; visibility = GONE
             layoutParams = LayoutParams(-1, 0, 1f)
         }
-        adapter = SearchAdapter(); grid.adapter = adapter
-        grid.setOnItemClickListener { _, _, pos, _ ->
-            items.getOrNull(pos)?.let { cb.onOpen(it) }
+        filterBox = LinearLayout(context).apply { orientation = VERTICAL }
+        filterScroll = ScrollView(context).apply {
+            layoutParams = LayoutParams(dp(92), -1)
+            setPadding(0, dp(4), dp(6), dp(4))
+            addView(filterBox)
         }
-        addView(grid)
+        resultRow.addView(filterScroll)
+        list = ListView(context).apply {
+            divider = null; dividerHeight = dp(10)
+            setPadding(dp(2), dp(6), dp(2), dp(6))
+            clipToPadding = false
+            layoutParams = LayoutParams(0, -1, 1f)
+        }
+        adapter = SearchAdapter(); list.adapter = adapter
+        list.setOnItemClickListener { _, _, pos, _ ->
+            filtered.getOrNull(pos)?.let { cb.onOpen(it) }
+        }
+        resultRow.addView(list)
+        addView(resultRow)
+
         emptyTv = TextView(context).apply {
             text = ""; textSize = 14f; gravity = Gravity.CENTER
             setTextColor(0xCCFFFFFF.toInt()); visibility = GONE
             layoutParams = LayoutParams(-1, 0, 1f)
         }
         addView(emptyTv)
-        showHistory()
+        showIdle()
     }
 
     private fun submit() {
         pendingSearch?.let { handler.removeCallbacks(it) }
         val kw = edit.text.toString().trim()
         if (kw.isNotEmpty()) cb.onSearch(kw, global)
+        else edit.requestFocus()
+    }
+
+    /** 语音识别结果回来:填进搜索框直接搜;Ai语音顺手去掉口头禅。 */
+    fun voiceResult(text: String, ai: Boolean) {
+        var kw = text.trim().trim('。', '！', '？', '，', ' ')
+        if (ai) {
+            for (p in listOf("帮我搜一下", "帮我搜", "我想看", "我想找", "搜一下",
+                    "找一下", "搜索", "搜", "找"))
+                if (kw.startsWith(p) && kw.length > p.length) {
+                    kw = kw.removePrefix(p).trim(); break
+                }
+        }
+        if (kw.isEmpty()) return
+        suppressWatch = true; edit.setText(kw)
+        edit.setSelection(edit.text.length); suppressWatch = false
+        submit()
     }
 
     /** 打开搜索页:预填词(可自动搜),聚焦弹键盘。 */
@@ -169,7 +256,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             suppressWatch = true; edit.setText(prefill)
             edit.setSelection(edit.text.length); suppressWatch = false
         }
-        if (edit.text.toString().isBlank()) showHistory()
+        if (edit.text.toString().isBlank() && !searchingNow) showIdle()
         edit.requestFocus()
         handler.postDelayed({
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
@@ -188,26 +275,75 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         edit.clearFocus()
     }
 
-    /** 开始一轮搜索:清旧结果,进度归零。 */
+    /** 开始一轮搜索:清旧结果,进度归零,切到结果页。 */
     fun beginSearch(kw: String) {
-        items.clear(); adapter.notifyDataSetChanged()
-        historyBox.visibility = GONE
-        emptyTv.visibility = GONE; grid.visibility = VISIBLE
+        items.clear(); filtered = emptyList(); filterSite = null
+        filterViews.clear(); filterBox.removeAllViews()
+        adapter.notifyDataSetChanged()
+        idleScroll.visibility = GONE
+        emptyTv.visibility = GONE; resultRow.visibility = VISIBLE
         searchingNow = true
         stopBtn.visibility = VISIBLE
         progress.visibility = VISIBLE; progress.isIndeterminate = true
         statusTv.text = "正在搜索「$kw」…"
         saveHistory(kw)
+        updateFilters()
     }
 
     /** 流式追加一批结果(某个站刚搜完)。 */
-    fun addResults(list: List<JSONObject>) {
-        if (list.isEmpty()) return
-        items.addAll(list)
+    fun addResults(listIn: List<JSONObject>) {
+        if (listIn.isEmpty()) return
+        items.addAll(listIn)
+        refreshFiltered(); updateFilters()
         adapter.notifyDataSetChanged()
     }
 
-    fun notifyResults() = adapter.notifyDataSetChanged()
+    fun notifyResults() {
+        refreshFiltered(); updateFilters()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun siteOf(vod: JSONObject) =
+        vod.optString("_siteName").ifEmpty { "本源" }
+
+    private fun refreshFiltered() {
+        filtered = if (filterSite == null) items.toList()
+            else items.filter { siteOf(it) == filterSite }
+    }
+
+    /** 左列源筛选:全部+各站(带条数),边搜边长,点选只看该站。 */
+    private fun updateFilters() {
+        val counts = LinkedHashMap<String, Int>()
+        for (v in items) counts[siteOf(v)] = (counts[siteOf(v)] ?: 0) + 1
+        fun ensure(key: String): TextView = filterViews.getOrPut(key) {
+            TextView(context).apply {
+                textSize = 13f; maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(10), dp(9), dp(8), dp(9))
+                layoutParams = LayoutParams(-1, -2).apply {
+                    setMargins(0, dp(3), 0, dp(3)) }
+                setOnClickListener {
+                    filterSite = if (key.isEmpty()) null else key
+                    refreshFiltered(); updateFilters()
+                    adapter.notifyDataSetChanged()
+                    list.setSelection(0)
+                }
+            }.also { filterBox.addView(it) }
+        }
+        ensure("").text = "全部 (${items.size})"
+        for ((site, n) in counts) ensure(site).text = "$site ($n)"
+        // 旧站不在本轮结果里就藏起来
+        for ((key, tv) in filterViews) {
+            tv.visibility = if (key.isEmpty() || counts.containsKey(key))
+                VISIBLE else GONE
+            val selected = (key.isEmpty() && filterSite == null) || key == filterSite
+            tv.background = if (selected) Ui.round(0xE6FFFFFF.toInt(), 12, context) else null
+            tv.setTextColor(if (selected) Color.parseColor("#263238") else Color.WHITE)
+            tv.setTypeface(tv.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+        // 只有一个源(本源搜索)时左列没必要占地方
+        filterScroll.visibility = if (counts.size > 1) VISIBLE else GONE
+    }
 
     /** 进度:已搜 done/total 站,共 count 条。 */
     fun setProgress(kw: String, done: Int, total: Int, count: Int, failed: Int) {
@@ -219,7 +355,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             searchingNow = false; stopBtn.visibility = GONE
             progress.visibility = GONE
             if (count == 0) {
-                grid.visibility = GONE; emptyTv.visibility = VISIBLE
+                resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
                 emptyTv.text = "没搜到「$kw」\n换个词试试,或切到本源搜"
             }
             "搜索「$kw」完成 · $total 站 · 共 $count 条" +
@@ -232,12 +368,12 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         searchingNow = false; stopBtn.visibility = GONE; progress.visibility = GONE
         if (error != null) {
             statusTv.text = "搜索失败: $error"
-            grid.visibility = GONE; emptyTv.visibility = VISIBLE
+            resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
             emptyTv.text = "搜索失败\n$error"
         } else {
             statusTv.text = "搜索「$kw」· $count 条"
             if (count == 0) {
-                grid.visibility = GONE; emptyTv.visibility = VISIBLE
+                resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
                 emptyTv.text = "本源没搜到「$kw」\n切到全局再试试"
             }
         }
@@ -248,7 +384,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         statusTv.text = "已停止 · 共 ${items.size} 条"
     }
 
-    // ---------- 搜索历史 ----------
+    // ---------- 历史 + 热搜胶囊 ----------
     private fun prefs() = context.getSharedPreferences("zaier", Context.MODE_PRIVATE)
     private fun historyList(): MutableList<String> =
         (prefs().getString("search_history", "") ?: "")
@@ -259,47 +395,43 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         prefs().edit().putString("search_history", list.take(12).joinToString("\n")).apply()
     }
 
-    private fun showHistory() {
-        if (searchingNow) return
-        val list = historyList()
-        historyBox.removeAllViews()
-        if (list.isEmpty()) {
-            historyBox.visibility = GONE
-            if (items.isEmpty()) {
-                grid.visibility = GONE; emptyTv.visibility = VISIBLE
-                emptyTv.text = "输入片名,全部站点一起搜\n结果边搜边显示"
-            }
-            return
-        }
-        emptyTv.visibility = GONE
-        if (items.isEmpty()) grid.visibility = GONE
-        historyBox.visibility = VISIBLE
+    private fun sectionTitle(text: String, action: String? = null,
+                             onAction: (() -> Unit)? = null) {
         val head = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(6), dp(4), dp(4))
+            setPadding(dp(2), dp(18), dp(2), dp(6))
         }
         head.addView(TextView(context).apply {
-            text = "搜索历史"; textSize = 13f; setTextColor(0xCCFFFFFF.toInt())
+            this.text = text; textSize = 22f; setTextColor(Color.WHITE)
             layoutParams = LayoutParams(0, -2, 1f)
         })
-        head.addView(TextView(context).apply {
-            text = "清空"; textSize = 13f; setTextColor(0xCCFFFFFF.toInt())
-            setPadding(dp(10), dp(4), dp(4), dp(4))
-            setOnClickListener {
-                prefs().edit().remove("search_history").apply(); showHistory()
-            }
+        if (action != null) head.addView(TextView(context).apply {
+            this.text = action; textSize = 13f; setTextColor(0xCCFFFFFF.toInt())
+            setPadding(dp(10), dp(6), dp(4), dp(6))
+            setOnClickListener { onAction?.invoke() }
         })
-        historyBox.addView(head)
+        idleBox.addView(head)
+    }
+
+    /** 胶囊流式排布:一行放不下自动换行(照截图)。 */
+    private fun addCapsules(words: List<String>) {
+        val maxW = resources.displayMetrics.widthPixels - dp(28)
         var row: LinearLayout? = null
-        list.forEachIndexed { i, kw ->
-            if (i % 4 == 0) {
+        var rowW = 0
+        for (kw in words) {
+            val w = dp(46) + (kw.length * dp(16)).coerceAtMost(maxW - dp(10))
+            if (row == null || rowW + w > maxW) {
                 row = LinearLayout(context).apply { orientation = HORIZONTAL }
-                historyBox.addView(row)
+                idleBox.addView(row); rowW = 0
             }
-            row?.addView(Ui.chip(context, kw).apply {
-                textSize = 13f; setPadding(dp(14), dp(6), dp(14), dp(6))
+            rowW += w
+            row.addView(TextView(context).apply {
+                text = kw; textSize = 16f; setTextColor(Color.WHITE)
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                background = Ui.round(0x55000000, 22, context)
+                setPadding(dp(18), dp(10), dp(18), dp(10))
                 layoutParams = LayoutParams(-2, -2).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4)) }
+                    setMargins(dp(5), dp(5), dp(5), dp(5)) }
                 setOnClickListener {
                     suppressWatch = true; edit.setText(kw)
                     edit.setSelection(edit.text.length); suppressWatch = false
@@ -309,65 +441,108 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         }
     }
 
+    private fun showIdle() {
+        if (searchingNow) return
+        resultRow.visibility = GONE; emptyTv.visibility = GONE
+        idleScroll.visibility = VISIBLE
+        idleBox.removeAllViews()
+        val history = historyList()
+        if (history.isNotEmpty()) {
+            sectionTitle("历史", "清空") {
+                prefs().edit().remove("search_history").apply(); showIdle()
+            }
+            addCapsules(history)
+        }
+        sectionTitle("热搜")
+        addCapsules(listOf("开心锤锤", "战狼2", "小猪佩奇全集", "欢迎来龙餐馆",
+            "新猫和老鼠 第四季", "斗罗大陆", "庆余年", "繁花"))
+    }
+
     inner class SearchAdapter : BaseAdapter() {
         private val palette = intArrayOf(
             Color.parseColor("#66BB6A"), Color.parseColor("#FFEE58"),
             Color.parseColor("#5C6BC0"), Color.parseColor("#8D6E63"),
             Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
             Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
-        override fun getCount() = items.size
-        override fun getItem(pos: Int) = items[pos]
+
+        private class Holder(val initial: TextView, val iv: ImageView,
+                             val title: TextView, val sub: TextView,
+                             val remarks: TextView)
+
+        override fun getCount() = filtered.size
+        override fun getItem(pos: Int) = filtered[pos]
         override fun getItemId(pos: Int) = pos.toLong()
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
-            val cell: FrameLayout; val iv: ImageView
-            val initial: TextView; val titleBar: TextView
-            if (convertView is FrameLayout) {
-                cell = convertView
-                initial = cell.getChildAt(0) as TextView
-                iv = cell.getChildAt(1) as ImageView
-                titleBar = cell.getChildAt(2) as TextView
+            val card: LinearLayout; val h: Holder
+            if (convertView is LinearLayout && convertView.tag is Holder) {
+                card = convertView; h = convertView.tag as Holder
             } else {
-                val colW = resources.displayMetrics.widthPixels / 3
-                cell = FrameLayout(context).apply {
-                    layoutParams = AbsListView.LayoutParams(-1, colW * 4 / 3)
-                    background = Ui.round(Color.WHITE, 14, context)
+                card = LinearLayout(context).apply {
+                    orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = Ui.round(0x33FFFFFF, 14, context)
+                    setPadding(dp(10), dp(10), dp(12), dp(10))
+                    layoutParams = AbsListView.LayoutParams(-1, -2)
+                }
+                val poster = FrameLayout(context).apply {
+                    layoutParams = LayoutParams(dp(72), dp(96))
+                    background = Ui.round(Color.WHITE, 10, context)
                     clipToOutline = true
                     outlineProvider = object : android.view.ViewOutlineProvider() {
                         override fun getOutline(v: View, o: android.graphics.Outline) {
-                            o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat())
+                            o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat())
                         }
                     }
                 }
-                initial = TextView(context).apply {
-                    gravity = Gravity.CENTER; textSize = 44f
+                val initial = TextView(context).apply {
+                    gravity = Gravity.CENTER; textSize = 34f
                     setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
                     layoutParams = FrameLayout.LayoutParams(-1, -1)
                 }
-                iv = ImageView(context).apply {
+                val iv = ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     layoutParams = FrameLayout.LayoutParams(-1, -1)
                 }
-                titleBar = TextView(context).apply {
-                    maxLines = 1; textSize = 13f; setTextColor(Color.WHITE)
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(Color.TRANSPARENT, 0xB3000000.toInt()))
-                    setPadding(dp(10), dp(16), dp(10), dp(8))
-                    layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+                poster.addView(initial); poster.addView(iv)
+                card.addView(poster)
+                val texts = LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    setPadding(dp(14), 0, 0, 0)
+                    layoutParams = LayoutParams(0, -2, 1f)
                 }
-                cell.addView(initial); cell.addView(iv); cell.addView(titleBar)
+                val title = TextView(context).apply {
+                    textSize = 16f; setTextColor(Color.WHITE); maxLines = 2
+                    setTypeface(typeface, Typeface.BOLD)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val sub = TextView(context).apply {
+                    textSize = 13f; setTextColor(0xCCFFFFFF.toInt()); maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(6), 0, 0)
+                }
+                val remarks = TextView(context).apply {
+                    textSize = 13f; setTextColor(0xB3FFFFFF.toInt()); maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(4), 0, 0)
+                }
+                texts.addView(title); texts.addView(sub); texts.addView(remarks)
+                card.addView(texts)
+                h = Holder(initial, iv, title, sub, remarks)
+                card.tag = h
             }
-            val vod = items[pos]
+            val vod = filtered[pos]
             val name = vod.optString("vod_name")
-            val remarks = vod.optString("vod_remarks")
-            initial.text = name.trim().take(1).ifEmpty { "影" }
-            initial.setBackgroundColor(palette[kotlin.math.abs(name.hashCode()) % palette.size])
-            val siteTag = vod.optString("_siteName")
-            titleBar.text = (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name +
-                if (remarks.isNotEmpty()) " · $remarks" else ""
-            ImageLoader.load(iv, vod.optString("vod_pic"))
-            return cell
+            h.initial.text = name.trim().take(1).ifEmpty { "影" }
+            h.initial.setBackgroundColor(
+                palette[kotlin.math.abs(name.hashCode()) % palette.size])
+            h.title.text = name
+            h.sub.text = "来源:${siteOf(vod)}"
+            val extra = listOf(vod.optString("vod_remarks"),
+                vod.optString("vod_year"), vod.optString("vod_area"))
+                .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            h.remarks.text = extra
+            h.remarks.visibility = if (extra.isEmpty()) GONE else VISIBLE
+            ImageLoader.load(h.iv, vod.optString("vod_pic"))
+            return card
         }
     }
 }
