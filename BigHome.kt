@@ -349,8 +349,9 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         renderedFirstId = firstId
         if (selected >= items.size) selected = minOf(1, items.size - 1)
         post {
-            scrollToIndex(selected, false)
-            applyTransforms((selected / 3).toFloat())
+            // 追加下一页时不抢滚动位置,定格在用户滑到的地方;换新列表才回第一张
+            if (!append) scrollToIndex(selected, false)
+            applyTransforms(strip.scrollX.toFloat() / pitch)
             updateInfo(selected, animate = false)
             updateBorders()
         }
@@ -436,9 +437,12 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
 
     private fun snapToNearest() {
         if (items.isEmpty()) return
-        val nearest = (strip.scrollX.toFloat() / pitch).roundToInt()
+        // 松手定格在滑动到的位置:只吸附到离当前位置最近的一列,绝不回原位置。
+        // 注意 nearest 是列号,不能传给 scrollToIndex(它按条目号再除以3,会跳回靠前处)。
+        val nearestCol = (strip.scrollX.toFloat() / pitch).roundToInt()
             .coerceIn(0, (items.size - 1) / 3)
-        if (abs(strip.scrollX - nearest * pitch) > dp(2)) scrollToIndex(nearest, true)
+        val targetX = nearestCol * pitch
+        if (abs(strip.scrollX - targetX) > dp(2)) strip.smoothScrollTo(targetX, 0)
     }
 
     /** 滑动中实时联动:海报缩放/透明随离中心距离连续变化,跨过半张即换大图标题。 */
