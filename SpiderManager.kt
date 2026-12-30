@@ -19,7 +19,11 @@ import java.util.concurrent.Executors
 /** 统一管理 Chaquopy 与 Spider 调用:业务调用单线程串行,代理调用独立线程池。 */
 object SpiderManager {
     private val main = Handler(Looper.getMainLooper())
-    private val bizExecutor = Executors.newSingleThreadExecutor()
+    // 业务调用线程池:不同站并行(全局搜索 151 站串行排队是搜索慢的根因),
+    // 同站靠 keyLocks 串行,防源内部状态并发冲突
+    private val bizExecutor = Executors.newFixedThreadPool(12)
+    private val keyLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private fun lockFor(key: String): Any = keyLocks.computeIfAbsent(key) { Any() }
     private val proxyExecutor = Executors.newFixedThreadPool(8) // 海报代理并发
     @Volatile private var started = false
     private val jsKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -134,10 +138,12 @@ object SpiderManager {
         if (JarSpider.isJarApi(apiUrl)) {
             jarKeys.add(key); jsKeys.remove(key)
             bizExecutor.execute {
+              synchronized(lockFor(key)) {
                 var err: String? = null
                 try { JarSpider.load(ctx, key, apiUrl, extend); loadedSpiders.add(fingerprint) }
                 catch (e: Throwable) { err = describeError(e) }
                 val e2 = err; main.post { cb(e2) }
+              }
             }
             return
         }
@@ -154,6 +160,7 @@ object SpiderManager {
         jsKeys.remove(key)
         ensurePython(ctx)
         bizExecutor.execute {
+          synchronized(lockFor(key)) {
             var err: String? = null
             try {
                 val dir = File(ctx.filesDir, "spiders").apply { mkdirs() }
@@ -186,6 +193,7 @@ object SpiderManager {
             }
             val e2 = err
             main.post { cb(e2) }
+          }
         }
     }
 
@@ -222,15 +230,18 @@ object SpiderManager {
              cb: (JSONObject?, String?) -> Unit) {
         if (jarKeys.contains(key)) {
             bizExecutor.execute {
+              synchronized(lockFor(key)) {
                 var result: JSONObject? = null; var err: String? = null
                 try { result = JarSpider.call(key, method, args) }
                 catch (e: Throwable) { err = describeError(e) }
                 val r2 = result; val e2 = err; main.post { cb(r2, e2) }
+              }
             }
             return
         }
         if (jsKeys.contains(key)) { JsSpider.call(key, method, args, cb); return }
         bizExecutor.execute {
+          synchronized(lockFor(key)) {
             var result: JSONObject? = null
             var err: String? = null
             try {
@@ -249,6 +260,7 @@ object SpiderManager {
             }
             val r2 = result; val e2 = err
             main.post { cb(r2, e2) }
+          }
         }
     }
 
@@ -310,7 +322,9 @@ object SpiderManager {
         // 路径里的中文等非 ASCII 字符百分号编码(hawk 的 .hjs 地址带中文文件名)
         val encodedRest = buildString {
             for (c in rest) {
-                if (c.code < 128) append(c)
+                if (c.code < 128 && c !in " \"<>\\^`{|}") append(c)
+                else if (c.code < 128)
+                    append(String.format("%%%02X", c.code))
                 else for (b in c.toString().toByteArray(Charsets.UTF_8))
                     append(String.format("%%%02X", b.toInt() and 0xFF))
             }
@@ -638,26 +652,35 @@ object SpiderManager {
         // 国内直连优化:连接重置/超时自动重试(第二次不用 DoH 直连 IP,
         // 排除解析到坏 IP);GitHub 地址失败自动换 jsDelivr/gh-proxy
         // 国内镜像;都失败给开代理提示,不只甩 SocketException。
-        val attempts = mutableListOf<Pair<String, Boolean>>()
+        // 尝试序列:(地址, 是否DoH直连IP, UA)。DoH 把域名换成 IP+Host 头,
+        // 共享主机/CDN 按虚拟主机分流时直连 IP 会 404(别的壳子走系统 DNS
+        // 就能开),所以 404 不能直接放弃,要换系统 DNS 再试;okhttp UA 被
+        // WAF 按 UA 分流 404 时,最后换浏览器 UA 兜底。
+        data class Att(val u: String, val doh: Boolean, val ua: String)
+        val attempts = mutableListOf<Att>()
         val cands = cdnCandidates(normalizeUrl(url))
-        attempts.add(cands[0] to true)
-        attempts.add(cands[0] to false) // 重置重试:换解析方式再直连一次
-        cands.drop(1).forEach { attempts.add(it to true) }
+        attempts.add(Att(cands[0], true, ua))
+        attempts.add(Att(cands[0], false, ua)) // 换系统 DNS 直连
+        cands.drop(1).forEach { attempts.add(Att(it, true, ua)) }
+        if (ua.isEmpty()) attempts.add(Att(cands[0], false,
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"))
         var lastErr: Exception? = null
         for ((i, att) in attempts.withIndex()) {
             try {
                 // 非最后一次尝试收短超时,坏地址不长时间卡住
                 val t = if (i < attempts.size - 1)
                     minOf(timeoutMs, 10000) else timeoutMs
-                return httpGetOnce(att.first, t, ua, att.second)
+                return httpGetOnce(att.u, t, att.ua, att.doh)
             } catch (e: Exception) {
                 lastErr = e
                 val msg = e.message ?: ""
                 val httpCode = Regex("^HTTP (\\d+)").find(msg)
                     ?.groupValues?.get(1)?.toIntOrNull()
-                // 明确的 HTTP 4xx(404 等)重试/换镜像没用,直接报;
-                // 网络异常与 5xx 才继续下一次尝试
-                if (httpCode != null && httpCode in 400..499) throw e
+                // 4xx 也继续下一次尝试:DoH 直连 IP 的 404 换系统 DNS 可能就好,
+                // okhttp UA 的 404 换浏览器 UA 可能就好;都试完才报最后一个错误
+                if (httpCode != null && httpCode in 400..499 &&
+                    i >= attempts.size - 1) throw e
                 if (i < attempts.size - 1) {
                     try { Thread.sleep(if (i == 0) 400 else 900) }
                     catch (ie: InterruptedException) {
