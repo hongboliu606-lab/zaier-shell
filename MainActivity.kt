@@ -178,7 +178,11 @@ class MainActivity : Activity() {
             if (searchRow.visibility == View.VISIBLE) searchEdit.requestFocus()
         })
         topBar.addView(iconBtn("☆") { Store.showList(this, "收藏", "favs") })
-        topBar.addView(iconBtn("☰") { showSitePicker() })
+        // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
+        topBar.addView(iconBtn("☰") { showCategoryPanel() }.apply {
+            contentDescription = "小分类"
+            setOnLongClickListener { showSitePicker(); true }
+        })
         topBar.addView(iconBtn("🕐") { Store.showList(this, "最近观看", "recents") })
         topBar.addView(iconBtn("⋮") { showTopMenu() }) // ⋮ 开功能菜单,设置入口在菜单里
         root.addView(topBar)
@@ -829,6 +833,114 @@ class MainActivity : Activity() {
             val w = (resources.displayMetrics.widthPixels * 0.96).toInt()
             setLayout(w, android.view.WindowManager.LayoutParams.WRAP_CONTENT)
         }
+    }
+
+    /**
+     * 小分类面板:点顶栏 ☰ 从底部升起,占屏高三分之一,
+     * 全部分类三列胶囊排开(不用左右滑),点选复用胶囊的切换逻辑。
+     */
+    private fun showCategoryPanel() {
+        if (catRow.childCount == 0) {
+            Toast.makeText(this, "分类还没加载好", Toast.LENGTH_SHORT).show(); return
+        }
+        val panelH = resources.displayMetrics.heightPixels / 3
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xF2F5F5F5.toInt())
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        // 标题行:小分类 + 当前源名 + 关闭
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(this).apply {
+            text = "小分类"; textSize = 17f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        titleRow.addView(TextView(this).apply {
+            text = siteNameTv.text; textSize = 13f; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(Color.parseColor("#888888"))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(10), 0, dp(6), 0) }
+        })
+        titleRow.addView(TextView(this).apply {
+            text = "✕"; textSize = 18f; gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#666666"))
+            setPadding(dp(10), dp(2), dp(4), dp(2))
+            contentDescription = "关闭小分类"
+            setOnClickListener { dlg.dismiss() }
+        })
+        box.addView(titleRow)
+        // 分类三列排开,可上下滑
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            setPadding(0, dp(12), 0, 0)
+            isVerticalScrollBarEnabled = false
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(listBox); box.addView(scroll)
+        var row: LinearLayout? = null
+        for (i in 0 until catRow.childCount) {
+            if (i % 3 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                        setMargins(0, 0, 0, dp(10)) }
+                }
+                listBox.addView(row)
+            }
+            val name = (catRow.getChildAt(i) as? TextView)?.text?.toString() ?: "分类${i + 1}"
+            val isCur = i == curCatIndex
+            row?.addView(TextView(this).apply {
+                text = name; textSize = 15f; gravity = Gravity.CENTER
+                setSingleLine(true)
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(if (isCur) Color.parseColor("#5E35B1")
+                    else Color.parseColor("#333333"))
+                if (isCur) setTypeface(typeface, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    setColor(if (isCur) 0xFFFFFFFF.toInt() else 0xD9FFFFFF.toInt())
+                    cornerRadius = dp(24).toFloat()
+                    if (isCur) setStroke(dp(1), Color.parseColor("#B39DDB"))
+                }
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(if (i % 3 == 0) 0 else dp(8), 0, 0, 0) }
+                setOnClickListener {
+                    dlg.dismiss()
+                    // 复用顶部胶囊的加载/高亮/回顶部逻辑
+                    if (i in 0 until catRow.childCount)
+                        catRow.getChildAt(i).performClick()
+                }
+            })
+        }
+        // 最后一行不满三列时补空位,胶囊宽度保持一致
+        val rem = catRow.childCount % 3
+        if (rem != 0) repeat(3 - rem) {
+            row?.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(dp(8), 0, 0, 0) }
+            })
+        }
+        dlg.show()
+        dlg.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setDimAmount(0.25f)
+            setGravity(Gravity.BOTTOM)
+            setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, panelH)
+        }
+        // 从底部升起动画
+        box.translationY = panelH.toFloat()
+        box.animate().translationY(0f).setDuration(260)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
 
     /** 设置:配置地址改/保存/清空/历史。 */
