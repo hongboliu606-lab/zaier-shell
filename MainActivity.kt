@@ -685,32 +685,42 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 源列表弹窗:搜索框 + 圆角条列表,当前源蓝字。 */
+    /** 源列表弹窗:透明底透出海报,半透明白胶囊条+右侧刷新圆钮,当前源紫字。 */
     private fun showSitePicker() {
         if (sites.length() == 0) {
             Toast.makeText(this, "源列表还没加载好", Toast.LENGTH_SHORT).show(); return
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.round(Color.parseColor("#F2F2F2"), 22, this@MainActivity)
-            setPadding(dp(18), dp(16), dp(18), dp(12))
+            setPadding(dp(14), dp(10), dp(14), dp(8))
         }
         val kw = EditText(this).apply {
-            hint = "输入关键字搜索"; setSingleLine(true); textSize = 15f
+            hint = "关键字…  🔍"; setSingleLine(true); textSize = 15f
             setTextColor(Color.parseColor("#222222"))
-            setHintTextColor(Color.parseColor("#999999"))
-            background = Ui.round(Color.WHITE, 20, this@MainActivity)
-            setPadding(dp(18), dp(9), dp(18), dp(9))
+            setHintTextColor(Color.parseColor("#888888"))
+            background = Ui.round(0xE6FFFFFF.toInt(), 26, this@MainActivity)
+            setPadding(dp(20), dp(11), dp(20), dp(11))
             minHeight = 0; minimumHeight = 0
         }
         box.addView(kw)
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, dp(380))
-            setPadding(0, dp(10), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(460))
+            setPadding(0, dp(12), 0, 0)
+            isVerticalScrollBarEnabled = false
         }
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(listBox); box.addView(scroll)
         val dlg = AlertDialog.Builder(this).setView(box).create()
+        fun openSite(s: JSONObject, refresh: Boolean) {
+            val api1 = s.optString("api").substringBefore("?")
+            if (!api1.endsWith(".py") && !api1.endsWith(".js") && !api1.endsWith(".hjs") && !api1.startsWith("csp_")) {
+                Toast.makeText(this@MainActivity,
+                    "只支持 py/js/jar 源,这个站暂不支持", Toast.LENGTH_LONG).show()
+            } else {
+                if (refresh) SpiderManager.clearListCache()
+                dlg.dismiss(); switchSite(s)
+            }
+        }
         fun render(filter: String) {
             listBox.removeAllViews()
             for (i in 0 until sites.length()) {
@@ -718,27 +728,40 @@ class MainActivity : Activity() {
                 val name = s.optString("name", "?")
                 if (filter.isNotEmpty() && !name.contains(filter, true)) continue
                 val isCur = s.optString("key") == curKey
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                        setMargins(0, 0, 0, dp(10)) }
+                }
                 val tv = TextView(this).apply {
                     text = name; textSize = 16f; gravity = Gravity.CENTER
-                    setTextColor(if (isCur) Color.parseColor("#1565C0") else Color.parseColor("#333333"))
+                    setSingleLine(true); ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(if (isCur) Color.parseColor("#5E35B1")
+                        else Color.parseColor("#333333"))
                     if (isCur) setTypeface(typeface, Typeface.BOLD)
                     background = GradientDrawable().apply {
-                        setColor(Color.WHITE); cornerRadius = dp(20).toFloat()
-                        setStroke(dp(1), Color.parseColor("#DDDDDD"))
+                        setColor(0xD9FFFFFF.toInt()); cornerRadius = dp(26).toFloat()
+                        if (isCur) setStroke(dp(1), Color.parseColor("#B39DDB"))
                     }
-                    setPadding(dp(16), dp(11), dp(16), dp(11))
-                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                        setMargins(0, 0, 0, dp(9)) }
-                    setOnClickListener {
-                        val api1 = s.optString("api").substringBefore("?"); if (!api1.endsWith(".py") && !api1.endsWith(".js") && !api1.endsWith(".hjs") && !api1.startsWith("csp_")) {
-                            Toast.makeText(this@MainActivity,
-                                "只支持 py/js/jar 源,这个站暂不支持", Toast.LENGTH_LONG).show()
-                        } else {
-                            dlg.dismiss(); switchSite(s)
-                        }
-                    }
+                    setPadding(dp(16), dp(13), dp(16), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    setOnClickListener { openSite(s, false) }
                 }
-                listBox.addView(tv)
+                val refreshBtn = TextView(this).apply {
+                    text = "⟳"; textSize = 20f; gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#333333"))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0xE6FFFFFF.toInt())
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply {
+                        setMargins(dp(8), 0, 0, 0) }
+                    contentDescription = "刷新这个源"
+                    setOnClickListener { openSite(s, true) }
+                }
+                row.addView(tv); row.addView(refreshBtn)
+                listBox.addView(row)
             }
         }
         render("")
@@ -748,7 +771,12 @@ class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         dlg.show()
-        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setDimAmount(0.25f)
+            val w = (resources.displayMetrics.widthPixels * 0.96).toInt()
+            setLayout(w, android.view.WindowManager.LayoutParams.WRAP_CONTENT)
+        }
     }
 
     /** 设置:配置地址改/保存/清空/历史。 */
@@ -1008,11 +1036,13 @@ class MainActivity : Activity() {
         for (j in 0 until catRow.childCount) {
             val b = catRow.getChildAt(j) as? TextView ?: continue
             if (j == idx) {
-                b.background = Ui.round(Color.WHITE, 20, this)
-                b.setTextColor(Ui.BG_DARK)
+                b.background = Ui.round(0xF2FFFFFF.toInt(), 22, this)
+                b.setTextColor(Color.parseColor("#5E35B1"))
+                b.setTypeface(b.typeface, Typeface.BOLD)
             } else {
-                b.background = Ui.round(0x66000000, 20, this)
-                b.setTextColor(Color.WHITE)
+                b.background = Ui.round(0xB3FFFFFF.toInt(), 22, this)
+                b.setTextColor(Color.parseColor("#333333"))
+                b.setTypeface(b.typeface, Typeface.NORMAL)
             }
         }
         // 胶囊同步滚动到可见区(左右滑切分类时跟上)
@@ -1283,8 +1313,8 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = name; textSize = 15f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = Ui.round(0x66000000, 20, this@MainActivity)
+            setTextColor(Color.parseColor("#333333"))
+            background = Ui.round(0xB3FFFFFF.toInt(), 22, this@MainActivity)
             setPadding(dp(20), dp(8), dp(20), dp(8))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(0, 0, dp(10), 0) }
