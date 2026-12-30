@@ -482,7 +482,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             val mid = i % 3 == 1
             val s = (1.14f - d * 0.22f) * if (mid) 1f else 0.94f
             cells[i].scaleX = s; cells[i].scaleY = s
-            cells[i].alpha = (1f - d * 0.45f) * if (mid) 1f else 0.55f
+            cells[i].alpha = (1f - d * 0.18f) * if (mid) 1f else 0.92f
             cells[i].translationY = if (mid) d * dp(7) else 0f
         }
     }
