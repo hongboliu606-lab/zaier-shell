@@ -100,6 +100,7 @@ class DetailActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.detailAlive = true
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
         speed = getSharedPreferences("zaier", MODE_PRIVATE).getFloat("default_speed", 1f)
@@ -550,6 +551,7 @@ class DetailActivity : Activity() {
         player?.release()
         lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
+            .setAudioAttributes(Ui.audioAttributes(), true)
             .setLoadControl(Ui.loadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(
                 Ui.cachedFactory(this, httpFactory))).build()
@@ -982,7 +984,10 @@ class DetailActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (wasPlaying) player?.play()
+        Ui.detailAlive = true
+        // wasPlaying 只用一次:退主页后旧标记残留会让下次进来自己出声
+        val resume = wasPlaying; wasPlaying = false
+        if (resume && !isFinishing) player?.play()
         player?.let { syncPlaybackUi(it) } // 回小屏藏残留转圈/缓冲中
         saveHandler.removeCallbacks(saveRunnable)
         saveHandler.postDelayed(saveRunnable, 5000)
@@ -992,6 +997,11 @@ class DetailActivity : Activity() {
         super.onStop()
         saveProgress()
         saveHandler.removeCallbacks(saveRunnable)
+        if (isFinishing) { // 退主页/小窗点关闭:停干净,不留声音
+            wasPlaying = false
+            try { player?.stop() } catch (e: Exception) { }
+            return
+        }
         wasPlaying = player?.isPlaying == true
         if (android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode) return
         player?.pause()
@@ -1030,7 +1040,11 @@ class DetailActivity : Activity() {
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         saveProgress()
         saveHandler.removeCallbacks(saveRunnable)
+        wasPlaying = false
+        Ui.detailAlive = false
+        try { player?.stop() } catch (e: Exception) { }
         player?.release(); player = null
+        Ui.releaseHanded() // 交接中没人接管的也停掉,免得退主页还有声音
         super.onDestroy()
     }
 }
