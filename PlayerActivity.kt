@@ -82,8 +82,9 @@ class PlayerActivity : Activity() {
     private lateinit var lockBtn: TextView // 🔒锁定后右下角浮动解锁键
     private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
     private lateinit var favMenuBtn: TextView  // ☆/★收藏当前剧
-    private lateinit var loopMenuBtn: TextView // 🔂单集循环 / 🔁顺序下一集
-    private var loopOne = false  // true=单集循环,false=顺序播放,设置 loop_one 记住
+    private lateinit var loopMenuBtn: TextView // 播放模式三合一图标,点一下换一个
+    // order顺序(下一集,末集停)/loop_all循环(末集回第1集)/loop_one重播(单集循环)
+    private var playMode = "order"
     private var panelKind = ""   // ep / exo / speed / ratio / quality / ""
     private var lines = listOf<Pair<String, List<Pair<String, String>>>>() // 全部线路(详情页传入)
     private var curLine = 0
@@ -220,19 +221,35 @@ class PlayerActivity : Activity() {
         val id = curProgressId()
         if (id.isNotEmpty()) Store.clearProgress(this, id)
         if (key.isEmpty()) return // 直播流结束不自动换台
-        if (loopOne) { // 🔂单集循环:重播当前集,不走下一集
-            Toast.makeText(this, "单集循环", Toast.LENGTH_SHORT).show()
-            if (epIndex in episodes.indices) resolveAndPlay(epIndex, 0L)
-            else { endedHandled = false; ctl()?.seekTo(0L); ctl()?.play() }
-            return
-        }
-        val autoNext = getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_next", true)
-        if (autoNext && epIndex + 1 < episodes.size) {
-            Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
-            resolveAndPlay(epIndex + 1, 0L)
-        } else {
-            Toast.makeText(this, "已经是最后一集,播放完毕", Toast.LENGTH_SHORT).show()
-            setControls(true)
+        when (playMode) {
+            "loop_one" -> { // 🔂重播:单集循环,不走下一集
+                Toast.makeText(this, "重播这一集", Toast.LENGTH_SHORT).show()
+                if (epIndex in episodes.indices) resolveAndPlay(epIndex, 0L)
+                else { endedHandled = false; ctl()?.seekTo(0L); ctl()?.play() }
+            }
+            "loop_all" -> { // 🔁循环:下一集,末集回第1集
+                if (episodes.isEmpty()) {
+                    endedHandled = false; ctl()?.seekTo(0L); ctl()?.play()
+                } else if (epIndex + 1 < episodes.size) {
+                    Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
+                    resolveAndPlay(epIndex + 1, 0L)
+                } else {
+                    Toast.makeText(this, "循环播放:回到第1集", Toast.LENGTH_SHORT).show()
+                    resolveAndPlay(0, 0L)
+                }
+            }
+            else -> { // ➡️顺序:下一集,末集停(受设置自动下一集开关管)
+                val autoNext = getSharedPreferences("zaier", MODE_PRIVATE)
+                    .getBoolean("auto_next", true)
+                if (autoNext && epIndex + 1 < episodes.size) {
+                    Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
+                    resolveAndPlay(epIndex + 1, 0L)
+                } else {
+                    Toast.makeText(this, "已经是最后一集,播放完毕",
+                        Toast.LENGTH_SHORT).show()
+                    setControls(true)
+                }
+            }
         }
     }
 
@@ -325,8 +342,10 @@ class PlayerActivity : Activity() {
         if (curLine !in lines.indices) curLine = 0
         danmakuOn = getSharedPreferences("zaier", MODE_PRIVATE)
             .getBoolean("danmaku_on", false)
-        loopOne = getSharedPreferences("zaier", MODE_PRIVATE)
-            .getBoolean("loop_one", false)
+        playMode = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getString("play_mode", null)
+            ?: if (getSharedPreferences("zaier", MODE_PRIVATE)
+                    .getBoolean("loop_one", false)) "loop_one" else "order"
         ratio = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("player_ratio", "裁剪") ?: "裁剪"
         kernel = getSharedPreferences("zaier", MODE_PRIVATE)
@@ -474,14 +493,21 @@ class PlayerActivity : Activity() {
             toggleFav()
         }.apply { textSize = 17f }
         menuRow.addView(favMenuBtn)
-        loopMenuBtn = menu(if (loopOne) "🔂" else "🔁", 0.7f) {
-            loopOne = !loopOne
+        // 三模式折叠一个图标:点一下顺序➡️→循环🔁→重播🔂→顺序,图标提示跟着变
+        loopMenuBtn = menu(playModeIcon(), 0.7f) {
+            playMode = when (playMode) {
+                "order" -> "loop_all"
+                "loop_all" -> "loop_one"
+                else -> "order"
+            }
             getSharedPreferences("zaier", MODE_PRIVATE).edit()
-                .putBoolean("loop_one", loopOne).apply()
-            loopMenuBtn.text = if (loopOne) "🔂" else "🔁"
-            Toast.makeText(this,
-                if (loopOne) "单集循环:播完重播这一集" else "顺序播放:播完自动下一集",
-                Toast.LENGTH_SHORT).show()
+                .putString("play_mode", playMode).apply()
+            loopMenuBtn.text = playModeIcon()
+            Toast.makeText(this, when (playMode) {
+                "loop_all" -> "🔁 循环播放:播完下一集,最后一集回第1集"
+                "loop_one" -> "🔂 重播:播完重播这一集"
+                else -> "➡️ 顺序播放:播完自动下一集,最后一集停"
+            }, Toast.LENGTH_SHORT).show()
         }.apply { textSize = 15f }
         menuRow.addView(loopMenuBtn)
         // 原「刷新」位换锁定:🔓点按进🔒沉浸锁定(解锁键是右下角浮动🔒)
@@ -715,6 +741,12 @@ class PlayerActivity : Activity() {
         if (::panel.isInitialized && panelKind == "ep" && panel.visibility == View.VISIBLE) {
             panelKind = ""; togglePanel("ep")
         }
+    }
+
+    private fun playModeIcon(): String = when (playMode) {
+        "loop_all" -> "🔁"
+        "loop_one" -> "🔂"
+        else -> "➡️"
     }
 
     /** ☆/★收藏当前剧:已收藏再点取消。 */
