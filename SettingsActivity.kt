@@ -889,7 +889,7 @@ class SettingsActivity : Activity() {
             load("zaier", root.optJSONObject("zaier"))
             load("zaier_store", root.optJSONObject("zaier_store"))
         } else {
-            throw Exception("不是崽儿壳子备份文件")
+            throw Exception("不是崽播备份文件")
         }
     }
 
@@ -998,7 +998,7 @@ class SettingsActivity : Activity() {
             "DoH 解析、连接重置自动重试、GitHub 地址换国内镜像。" +
             "开代理时 DoH 不生效(域名交代理解析);" +
             "IJK 内核只支持 http 代理,EXO 都支持。本地地址永远直连。" +
-            "注意:全局 VPN 代理软件开着时流量仍走它,在代理软件里把崽儿壳子设直连/绕过才真直连。").apply {
+            "注意:全局 VPN 代理软件开着时流量仍走它,在代理软件里把崽播设直连/绕过才真直连。").apply {
             setPadding(0, dp(12), 0, 0) })
         body.addView(cardP)
     }
@@ -1219,7 +1219,7 @@ class SettingsActivity : Activity() {
     private fun panelVersion(body: LinearLayout) {
         val c = card()
         c.addView(TextView(this).apply {
-            text = "崽儿壳子 v${versionName()}"; textSize = 16f
+            text = "崽播 v${versionName()}"; textSize = 16f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
         })
@@ -1250,7 +1250,7 @@ class SettingsActivity : Activity() {
     private fun panelAbout(body: LinearLayout) {
         val c = card()
         c.addView(TextView(this).apply {
-            text = "崽儿壳子 v${versionName()}"; textSize = 16f
+            text = "崽播 v${versionName()}"; textSize = 16f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
         })
