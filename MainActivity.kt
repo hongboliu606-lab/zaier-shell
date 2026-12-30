@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -84,6 +85,15 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int,
                                   data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 45 || requestCode == 46) {
+            if (resultCode == RESULT_OK) {
+                val txt = data?.getStringArrayListExtra(
+                    RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+                if (txt.isNotBlank() && ::searchPage.isInitialized)
+                    searchPage.voiceResult(txt, requestCode == 46)
+            }
+            return
+        }
         if (requestCode != 44 || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         Toast.makeText(this, "导入中…", Toast.LENGTH_SHORT).show()
@@ -530,6 +540,22 @@ class MainActivity : Activity() {
         // 独立搜索页面盖在最上面:边搜边显示,结果不混进主页
         searchPage = SearchPageView(this, object : SearchPageView.Callbacks {
             override fun onBack() = closeSearchPage()
+            override fun onHome() = closeSearchPage()
+            override fun onVoice(ai: Boolean) {
+                // 系统语音识别(不用录音权限,识别界面是系统的)
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT,
+                        if (ai) "说出想看的片名" else "请说话")
+                }
+                try { startActivityForResult(intent, if (ai) 46 else 45) }
+                catch (e: Exception) {
+                    Toast.makeText(this@MainActivity,
+                        "这台手机没有语音识别,打字搜吧", Toast.LENGTH_SHORT).show()
+                }
+            }
             override fun onSearch(kw: String, global: Boolean) {
                 globalSearch = global
                 if (global && sites.length() > 0) doGlobalSearch(kw) else doLocalSearch(kw)
