@@ -1181,7 +1181,7 @@ class SettingsActivity : Activity() {
         }
         cacheTv = tv
         cardC.addView(tv)
-        cardC.addView(hintLabel("清除不影响收藏、观看历史、接口配置和主题设置").apply {
+        cardC.addView(hintLabel("总缓存封顶200MB,超了自动清最旧的;清除不影响收藏、历史、接口和主题").apply {
             setPadding(0, dp(8), 0, 0) })
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1583,10 +1583,14 @@ class SettingsActivity : Activity() {
 
     private fun cacheBreakdown(): List<Pair<String, Long>> {
         val update = dirSize(File(cacheDir, "update"))
-        val sysCache = (dirSize(cacheDir) - update).coerceAtLeast(0) +
+        val exo = dirSize(File(cacheDir, "exo_cache"))
+        val posters = dirSize(File(cacheDir, "posters"))
+        val other = (dirSize(cacheDir) - update - exo - posters).coerceAtLeast(0) +
             dirSize(externalCacheDir)
         return listOf(
-            "🖼 海报图片缓存" to (ImageLoader.memoryCacheBytes() + sysCache),
+            "▶️ 播放缓存(封顶64MB)" to exo,
+            "🖼 海报图片缓存" to (ImageLoader.memoryCacheBytes() + posters),
+            "🌐 其他缓存" to other,
             "🐍🟨 py/js 源缓存" to dirSize(File(filesDir, "spiders")),
             "☕ jar 缓存" to (dirSize(File(filesDir, "jars")) +
                 dirSize(File(codeCacheDir, "jar_opt"))),
@@ -1621,6 +1625,7 @@ class SettingsActivity : Activity() {
     private fun clearAllCache(): Long {
         val before = cacheBreakdown().sumOf { it.second }
         ImageLoader.clearMemoryCache()
+        Ui.clearExoCache()
         listOf(cacheDir, externalCacheDir,
             File(filesDir, "spiders"), File(filesDir, "jars"),
             File(codeCacheDir, "jar_opt")).forEach { d ->
