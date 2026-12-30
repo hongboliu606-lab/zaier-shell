@@ -1539,7 +1539,8 @@ class PlayerActivity : Activity() {
             MPVLib.setOptionString("tls-verify", "no")
             MPVLib.setOptionString("ytdl", "no")
             MPVLib.setOptionString("cache", "yes")
-            MPVLib.setOptionString("demuxer-max-bytes", "64MiB")
+            MPVLib.setOptionString("demuxer-max-bytes", "32MiB")
+            MPVLib.setOptionString("cache-secs", "30")
             ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
                 MPVLib.setOptionString("http-proxy", it) }
             headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.let {
