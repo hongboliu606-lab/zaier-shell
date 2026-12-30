@@ -1457,6 +1457,7 @@ class MainActivity : Activity() {
         for (i in 0 until list.length()) list.optJSONObject(i)?.let {
             items.add(it); pics.add(it.optString("vod_pic")) }
         adapter.notifyDataSetChanged()
+        if (!append) grid.post { grid.setSelection(0) } // 切小分类/新列表回到顶部
         ImageLoader.prefetch(pics) // 前几屏海报提前拉进缓存
     }
 
