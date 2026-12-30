@@ -65,6 +65,71 @@ object SpiderManager {
 
     fun clearDohCache() { dohCache.clear() }
 
+    /** 本地源重导入/删除后清已加载标记与源文件缓存,下次进站用新版。 */
+    fun forgetSpider(ctx: Context, key: String) {
+        loadedSpiders.removeIf { it.startsWith("$key|") }
+        resultCache.keys.removeIf { it.startsWith("$key|") }
+        val dir = File(ctx.filesDir, "spiders")
+        val safe = key.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        File(dir, "$safe.py").delete()
+        File(dir, "$safe.js").delete()
+    }
+
+    /** 批量检测用:绕过列表缓存真调一次。 */
+    fun callNoCache(key: String, method: String, args: JSONArray,
+                    cb: (JSONObject?, String?) -> Unit) = callInternal(key, method, args, cb)
+
+    /** 站点 api 解析(相对地址按接口地址,jar 编码 jar://地址#csp_Xxx)。 */
+    fun apiUrlOf(site: JSONObject, configUrl: String, spiderJar: String): String {
+        val api = site.optString("api", "")
+        if (api.startsWith("csp_")) {
+            var jar = site.optString("jar", "").ifEmpty { spiderJar }
+            if (jar.isNotEmpty()) {
+                val u = jar.substringBefore(";")
+                val rest = jar.substringAfter(";", "")
+                val abs = resolveUrl(configUrl, u)
+                jar = if (rest.isEmpty()) abs else "$abs;$rest"
+            }
+            return "jar://$jar#$api"
+        }
+        return resolveUrl(configUrl, api)
+    }
+
+    fun extOf(site: JSONObject): String {
+        val ext = site.opt("ext")?.toString() ?: ""
+        return if (ext == "null") "" else ext
+    }
+
+    /** 接口显示名:配置自带 name 记下来;没有就用文件名/域名推一个。 */
+    fun saveConfigName(ctx: Context, url: String, name: String) {
+        if (url.isEmpty() || name.isBlank()) return
+        val prefs = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        val map = try { JSONObject(prefs.getString("config_names", "{}")) }
+                  catch (e: Exception) { JSONObject() }
+        if (map.optString(url) != name) {
+            map.put(url, name)
+            prefs.edit().putString("config_names", map.toString()).apply()
+        }
+    }
+
+    fun configDisplayName(ctx: Context, url: String): String {
+        val prefs = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        val saved = try { JSONObject(prefs.getString("config_names", "{}"))
+            .optString(url) } catch (e: Exception) { "" }
+        if (saved.isNotBlank()) return saved
+        if (url.startsWith("file://")) {
+            val f = Uri.parse(url).path?.substringAfterLast('/') ?: "本地接口"
+            return f.substringBeforeLast('.').ifEmpty { "本地接口" }
+        }
+        val host = try { URL(normalizeUrl(url)).host } catch (e: Exception) { "" }
+        val tail = url.substringBefore('?').substringAfterLast('/')
+        return when {
+            tail.isNotBlank() && host.isNotBlank() -> "$host/$tail"
+            host.isNotBlank() -> host
+            else -> url.take(40)
+        }
+    }
+
     /** 下拉刷新:清分类/推荐列表缓存,下次调用真重拉源站。 */
     fun clearListCache() { resultCache.clear() }
 
