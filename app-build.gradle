@@ -13,7 +13,14 @@ android {
         targetSdk 35
         versionCode runNum
         versionName "1.0.${runNum}"
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        // 瘦身:只打真机 arm64 一套原生库(x86_64 模拟器那套占 56MB,爸爸手机用不上)
+        ndk { abiFilters 'arm64-v8a' }
+        resConfigs 'zh', 'en' // 只留中英文资源,砍掉各库的其它语言包
+    }
+    packaging {
+        // 原生库压缩进 APK(安装时解出),下载/分享体积小一大截,功能不变
+        jniLibs { useLegacyPackaging = true }
+        resources { excludes += ['DebugProbesKt.bin', 'META-INF/*.version'] }
     }
     // 固定签名:每次编译同签名,可直接覆盖更新(不用删旧版)
     signingConfigs {
@@ -58,7 +65,6 @@ dependencies {
     // IJK 内核(jcenter 已关停,走阿里云 jcenter 镜像,见 settings.gradle)
     implementation 'tv.danmaku.ijk.media:ijkplayer-java:0.8.8'
     implementation 'tv.danmaku.ijk.media:ijkplayer-arm64:0.8.8'
-    implementation 'tv.danmaku.ijk.media:ijkplayer-x86_64:0.8.8'
     // MPV 内核(libmpv+FFmpeg,安卓8.0+;minSdk24 靠 manifest overrideLibrary,低版本选 MPV 自动切回 EXO)
     implementation 'dev.jdtech.mpv:libmpv:0.5.1' // 新版要求 compileSdk37,0.5.1 与现工程兼容
     // QuickJS 可选 JS 引擎
