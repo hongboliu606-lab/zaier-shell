@@ -193,12 +193,12 @@ object Ui {
      */
     /**
      * 快速首帧缓冲:起播只等约1秒、卡顿后约2秒就续播(默认要等更多),
-     * 同时最大缓冲拉到2分钟减少中途卡顿;回退缓冲30秒方便拖回。
+     * 同时最大缓冲1分钟减少中途卡顿;回退缓冲15秒方便拖回。
      */
     fun loadControl(): LoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(15000, 120000, 1000, 2000)
+        .setBufferDurationsMs(15000, 60000, 1000, 2000)
         .setPrioritizeTimeOverSizeThresholds(true)
-        .setBackBuffer(30000, true)
+        .setBackBuffer(15000, true)
         .build()
 
     // 详情小屏 <-> 全屏共用同一个 EXO 实例交接:缓冲不断,切换秒出画面
@@ -208,12 +208,12 @@ object Ui {
 
     private var exoCache: SimpleCache? = null
 
-    /** 共享磁盘缓存(300MB):小屏已缓冲的分片,全屏/重播直接命中,不再重新下载。 */
+    /** 共享磁盘缓存(封顶64MB):只为小屏↔全屏交接和拖动,不整集落盘涨缓存。 */
     @Synchronized
     fun cachedFactory(ctx: Context, upstream: DataSource.Factory): DataSource.Factory {
         val cache = exoCache ?: try {
             SimpleCache(File(ctx.cacheDir, "exo_cache"),
-                LeastRecentlyUsedCacheEvictor(300L * 1024 * 1024),
+                LeastRecentlyUsedCacheEvictor(CacheTrim.EXO_CAP),
                 StandaloneDatabaseProvider(ctx)).also { exoCache = it }
         } catch (e: Exception) { null }
         if (cache == null) return upstream
@@ -221,6 +221,13 @@ object Ui {
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /** 设置页清缓存前释放播放缓存,免得删了目录索引还占着。 */
+    @Synchronized
+    fun clearExoCache() {
+        try { exoCache?.release() } catch (e: Exception) { }
+        exoCache = null
     }
 
     fun mediaItem(url: String, format: String = ""): MediaItem {
