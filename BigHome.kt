@@ -154,7 +154,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             setOnClickListener { cb.onSite() }
         }
         topBar.addView(TextView(context).apply {
-            text = "‹ 主页"; textSize = 14f; setTextColor(Color.WHITE)
+            text = "⌂ 回主页"; textSize = 14f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
             includeFontPadding = false
             background = GradientDrawable().apply {
@@ -317,6 +317,18 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             scrollToIndex(selected, false)
             applyTransforms(selected.toFloat())
             updateInfo(selected, animate = false)
+            updateBorders()
+        }
+    }
+
+    /** 主页点哪张海报,大屏就定位到哪张(无缝衔接)。 */
+    fun selectIndex(i: Int) {
+        if (items.isEmpty()) return
+        selected = i.coerceIn(0, items.size - 1)
+        post {
+            scrollToIndex(selected, false)
+            applyTransforms(selected.toFloat())
+            updateInfo(selected, animate = true)
             updateBorders()
         }
     }
