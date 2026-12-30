@@ -61,6 +61,10 @@ class LiveActivity : Activity() {
     private var failStreak = 0
     private var uaRetry = 0
     private val triedUrls = mutableSetOf<String>()
+    private var curChannel: Channel? = null
+    private var curFormat = 
+
+    companion object { private val GROUP_TITLE_RE = Regex("group-title=\"([^\"]*)\"") }
 
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -270,7 +274,8 @@ class LiveActivity : Activity() {
         if (show) {
             hint.visibility = View.GONE
             // 列表滚到当前台
-            val pos = shown.indexOfFirst { channels.indexOf(it) == curIndex }
+            val curUrl = channels.getOrNull(curIndex)?.url
+            val pos = if (curUrl == null) -1 else shown.indexOfFirst { it.url == curUrl }
             if (pos >= 0) listView.setSelection(pos)
             scheduleHide()
         } else handler.removeCallbacks(hideRunnable)
@@ -330,19 +335,25 @@ class LiveActivity : Activity() {
                 }
                 return@thread
             }
+            // 订阅并行拉(原来串行,5 组一家慢全家等,直播打开半天没画面)
+            val jobs = subs.map { (name, url, ua) -> Triple(name, url, ua) to false } +
+                cspLives.map { it to true }
+            val results = arrayOfNulls<List<Channel>>(jobs.size)
+            val errors = arrayOfNulls<String>(jobs.size)
+            val threads = jobs.mapIndexed { idx, (job, isCsp) ->
+                thread {
+                    try {
+                        results[idx] = if (isCsp) loadCspLive(job.first, job.second, job.third)
+                        else parseSubscription(String(
+                            SpiderManager.httpGetBytes(job.second, 12000, job.third),
+                            Charsets.UTF_8), job.first, job.third)
+                    } catch (e: Exception) { errors[idx] = e.message ?: "" }
+                }
+            }
+            threads.forEach { it.join(30000) }
             val all = mutableListOf<Channel>()
-            var lastErr = ""
-            for ((name, url, ua) in subs) {
-                try {
-                    val text = String(
-                        SpiderManager.httpGetBytes(url, 20000, ua), Charsets.UTF_8)
-                    all.addAll(parseSubscription(text, name, ua))
-                } catch (e: Exception) { lastErr = e.message ?: "" }
-            }
-            for ((name, apiUrl, ext) in cspLives) {
-                try { all.addAll(loadCspLive(name, apiUrl, ext)) }
-                catch (e: Exception) { lastErr = e.message ?: "" }
-            }
+            results.forEach { it?.let { r -> all.addAll(r) } }
+            var lastErr = errors.firstOrNull { !it.isNullOrEmpty() } ?: "" 
             runOnUiThread {
                 if (all.isEmpty()) {
                     status.text = "直播源加载失败${if (lastErr.isNotEmpty()) ": $lastErr" else ""}"
@@ -417,7 +428,7 @@ class LiveActivity : Activity() {
             for (raw in lines) {
                 val line = raw.trim()
                 if (line.startsWith("#EXTINF")) {
-                    val m = Regex("group-title=\"([^\"]*)\"").find(line)
+                    val m = GROUP_TITLE_RE.find(line)
                     if (m != null && m.groupValues[1].isNotEmpty()) group = m.groupValues[1]
                     name = line.substringAfterLast(",").trim()
                     chUa = subUa; chHeaders = mutableMapOf()
@@ -542,8 +553,81 @@ class LiveActivity : Activity() {
         startLive(ch, liveFormat(ch.url))
     }
 
-    /** 按频道 ua/headers 重建播放器(lives 的 ua 必须传到播放器,不然源站拒)。 */
+    /** 复用同一个播放器换台(原来每换台/重试都重建 ExoPlayer,卡顿明显);
+     *  频道 ua/headers 通过每台自己的 MediaSource 传入。 */
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        val exo = ExoPlayer.Builder(this)
+            .setAudioAttributes(Ui.audioAttributes(), true)
+            .setLoadControl(Ui.loadControl())
+            .build()
+        exo.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (isFinishing || isDestroyed) return
+                val ch = curChannel ?: return
+                var httpCode = 0
+                var cause: Throwable? = error.cause
+                while (cause != null) {
+                    if (cause is androidx.media3.datasource
+                            .HttpDataSource.InvalidResponseCodeException) {
+                        httpCode = cause.responseCode; break
+                    }
+                    cause = cause.cause
+                }
+                val codeText = if (httpCode > 0) " HTTP $httpCode" else ""
+                // 1) 格式猜错先换一种再试
+                if (!formatRetried && httpCode == 0) {
+                    formatRetried = true
+                    startLive(ch, if (curFormat == "hls") "" else "hls")
+                    return
+                }
+                // 2) 换 UA 再试(有些 IPTV 服务按 UA 放行:bingcha/okhttp)
+                val altUas = listOf("bingcha", "okhttp/4.12.0")
+                if (uaRetry < altUas.size && altUas[uaRetry] != ch.ua) {
+                    val ua = altUas[uaRetry++]
+                    status.text = "播放失败$codeText,换 UA 重试: ${ch.name}"
+                    status.visibility = View.VISIBLE
+                    startLive(ch, liveFormat(ch.url), ua)
+                    return
+                }
+                // 3) 同名频道换其它地址/源组(多线路)
+                val altIdx = channels.indexOfFirst {
+                    it.name == ch.name && it.url !in triedUrls }
+                if (altIdx >= 0) {
+                    status.text = "播放失败$codeText,换线路: ${ch.name}" +
+                        "(${channels[altIdx].group})"
+                    status.visibility = View.VISIBLE
+                    handler.postDelayed({
+                        if (!isFinishing && !isDestroyed)
+                            playChannel(altIdx, keepTried = true)
+                    }, 800)
+                    return
+                }
+                failStreak++
+                status.text = "播放失败(${error.errorCodeName}$codeText): ${ch.name}" +
+                    if (failStreak < 10) ",自动换下一台…" else ",点屏幕换个台试试"
+                status.visibility = View.VISIBLE
+                if (failStreak < 10 && channels.size > 1)
+                    handler.postDelayed({
+                        if (!isFinishing && !isDestroyed) step(1)
+                    }, 1500)
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    failStreak = 0
+                    status.visibility = View.GONE
+                    hint.visibility = if (panelShown) View.GONE else View.VISIBLE
+                    handler.postDelayed({ hint.visibility = View.GONE }, 3000)
+                }
+            }
+        })
+        player = exo
+        playerViewRef.player = exo
+        return exo
+    }
+
     private fun startLive(ch: Channel, format: String, uaOverride: String = "") {
+        curChannel = ch; curFormat = format
         val headers = HashMap<String, String>()
         headers["User-Agent"] = uaOverride.ifEmpty { ch.ua.ifEmpty {
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } }
@@ -556,80 +640,10 @@ class LiveActivity : Activity() {
             .setConnectTimeoutMs(8000)
             .setReadTimeoutMs(30000)
             .setDefaultRequestProperties(headers)
-        player?.release()
-        player = ExoPlayer.Builder(this)
-            .setAudioAttributes(Ui.audioAttributes(), true)
-            .setLoadControl(Ui.loadControl())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-            .build()
-            .also { exo ->
-                playerViewRef.player = exo
-                exo.addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        if (isFinishing || isDestroyed) return
-                        // 取真实 HTTP 状态码(BAD_HTTP_STATUS 时看是 403/404/5xx)
-                        var httpCode = 0
-                        var cause: Throwable? = error.cause
-                        while (cause != null) {
-                            if (cause is androidx.media3.datasource
-                                    .HttpDataSource.InvalidResponseCodeException) {
-                                httpCode = cause.responseCode; break
-                            }
-                            cause = cause.cause
-                        }
-                        val codeText = if (httpCode > 0) " HTTP $httpCode" else ""
-                        // 1) 格式猜错先换一种再试
-                        if (!formatRetried && httpCode == 0) {
-                            formatRetried = true
-                            startLive(ch, if (format == "hls") "" else "hls")
-                            return
-                        }
-                        // 2) 换 UA 再试(有些 IPTV 服务按 UA 放行:bingcha/okhttp)
-                        val altUas = listOf("bingcha", "okhttp/4.12.0")
-                        if (uaRetry < altUas.size &&
-                            altUas[uaRetry] != ch.ua) {
-                            val ua = altUas[uaRetry++]
-                            status.text = "播放失败$codeText,换 UA 重试: ${ch.name}"
-                            status.visibility = View.VISIBLE
-                            startLive(ch, liveFormat(ch.url), ua)
-                            return
-                        }
-                        // 3) 同名频道换其它地址/源组(多线路)
-                        val altIdx = channels.indexOfFirst {
-                            it.name == ch.name && it.url !in triedUrls }
-                        if (altIdx >= 0) {
-                            status.text = "播放失败$codeText,换线路: ${ch.name}" +
-                                "(${channels[altIdx].group})"
-                            status.visibility = View.VISIBLE
-                            handler.postDelayed({
-                                if (!isFinishing && !isDestroyed)
-                                    playChannel(altIdx, keepTried = true)
-                            }, 800)
-                            return
-                        }
-                        failStreak++
-                        status.text = "播放失败(${error.errorCodeName}$codeText): ${ch.name}" +
-                            if (failStreak < 10) ",自动换下一台…" else ",点屏幕换个台试试"
-                        status.visibility = View.VISIBLE
-                        if (failStreak < 10 && channels.size > 1)
-                            handler.postDelayed({
-                                if (!isFinishing && !isDestroyed) step(1)
-                            }, 1500)
-                    }
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == Player.STATE_READY) {
-                            failStreak = 0
-                            status.visibility = View.GONE
-                            hint.visibility = if (panelShown) View.GONE else View.VISIBLE
-                            handler.postDelayed({ hint.visibility = View.GONE }, 3000)
-                        }
-                    }
-                })
-            }
-        player?.let { exo ->
-            exo.setMediaItem(Ui.mediaItem(ch.url, format))
-            exo.prepare(); exo.play()
-        }
+        val exo = ensurePlayer()
+        exo.setMediaSource(DefaultMediaSourceFactory(httpFactory)
+            .createMediaSource(Ui.mediaItem(ch.url, format)))
+        exo.prepare(); exo.play()
     }
 
     private fun step(delta: Int) {
@@ -666,28 +680,41 @@ class LiveActivity : Activity() {
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
             val ch = shown[pos]
             val playing = channels.getOrNull(curIndex)?.url == ch.url
-            val row = LinearLayout(this@LiveActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = Ui.round(if (playing) Ui.ACCENT else 0x33FFFFFF,
-                    12, this@LiveActivity)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+            // 复用 convertView:几千个频道滚动不新建 View,不卡
+            val wrap: FrameLayout
+            val row: LinearLayout
+            val nameTv: TextView
+            val groupTv: TextView
+            if (convertView is FrameLayout && convertView.childCount > 0) {
+                wrap = convertView
+                row = wrap.getChildAt(0) as LinearLayout
+                nameTv = row.getChildAt(0) as TextView
+                groupTv = row.getChildAt(1) as TextView
+            } else {
+                row = LinearLayout(this@LiveActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                }
+                nameTv = TextView(this@LiveActivity).apply {
+                    textSize = 15f
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                groupTv = TextView(this@LiveActivity).apply { textSize = 11f }
+                row.addView(nameTv); row.addView(groupTv)
+                wrap = FrameLayout(this@LiveActivity)
+                wrap.setPadding(0, dp(3), 0, dp(3))
+                wrap.addView(row)
             }
-            row.addView(TextView(this@LiveActivity).apply {
-                text = (if (playing) "▶ " else "") + ch.name
-                textSize = 15f
-                setTextColor(if (playing) Color.BLACK else Color.WHITE)
-                if (playing) setTypeface(typeface, Typeface.BOLD)
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            })
-            row.addView(TextView(this@LiveActivity).apply {
-                text = ch.group; textSize = 11f
-                setTextColor(if (playing) Color.BLACK else 0xCCFFFFFF.toInt())
-            })
-            val wrap = FrameLayout(this@LiveActivity)
-            wrap.setPadding(0, dp(3), 0, dp(3))
-            wrap.addView(row)
+            row.background = Ui.round(if (playing) Ui.ACCENT else 0x33FFFFFF,
+                12, this@LiveActivity)
+            nameTv.text = (if (playing) "▶ " else "") + ch.name
+            nameTv.setTextColor(if (playing) Color.BLACK else Color.WHITE)
+            nameTv.setTypeface(nameTv.typeface,
+                if (playing) Typeface.BOLD else Typeface.NORMAL)
+            groupTv.text = ch.group
+            groupTv.setTextColor(if (playing) Color.BLACK else 0xCCFFFFFF.toInt())
             return wrap
         }
     }
