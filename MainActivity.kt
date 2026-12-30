@@ -65,6 +65,9 @@ class MainActivity : Activity() {
     private var setupBox: LinearLayout? = null
     private lateinit var bigHome: BigHomeView // 大图主页层(设置开关,默认关)
     private var bigSuppressed = false // 大图里点搜索时临时让开,回搜索前页面恢复
+    private var bigManualGrid = false // 爸爸手动返回网格主页后停在网格,点影视/重开开关再进大图
+    private var bigExiting = false // 大图淡出动画中,sync别抢着隐藏
+    private var lastBigPref: Boolean? = null
     private lateinit var filterBtn: FrameLayout // 右下漏斗悬浮钮
     private lateinit var filterBadge: TextView
     private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
@@ -181,7 +184,7 @@ class MainActivity : Activity() {
         topBar.addView(iconBtn("🔍", 16f) {
             searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             if (searchRow.visibility == View.VISIBLE) searchEdit.requestFocus()
-            else { bigSuppressed = false; syncBigHome() } // 收起搜索,大图主页回来
+            else { if (!bigManualGrid) bigSuppressed = false; syncBigHome() } // 收起搜索,大图主页回来(手动回网格的不打扰)
         })
         topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
@@ -402,7 +405,12 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
                 setOnClickListener { act() }
             }
-        bottom.addView(navBtn("🎬", "影视", true) { })
+        bottom.addView(navBtn("🎬", "影视", true) {
+            // 网格主页点影视:开了大图就无缝切回大图,没开就停在网格
+            if (prefs().getBoolean("big_home", false) && items.isNotEmpty()) {
+                bigManualGrid = false; bigSuppressed = false; syncBigHome()
+            }
+        })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bottom)
@@ -427,6 +435,7 @@ class MainActivity : Activity() {
             override fun onFav() = Store.showList(this@MainActivity, "收藏", "favs")
             override fun onMenu() = showTopMenu()
             override fun onNearEnd() = loadMore()
+            override fun onHome() = exitBigHome() // 返回网格主页面
         }).apply {
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(-1, -1)
@@ -535,11 +544,32 @@ class MainActivity : Activity() {
     }
 
     /** 大图主页显隐同步:开关开+有列表+不在搜索/空壳页才盖上,数据跟当前列表走。 */
+    /** 大图返回网格主页:淡出缩小,网格就在下面,无缝衔接不闪屏。 */
+    private fun exitBigHome() {
+        if (!::bigHome.isInitialized || bigHome.visibility != View.VISIBLE) return
+        bigManualGrid = true; bigSuppressed = true; bigExiting = true
+        bigHome.animate().cancel()
+        bigHome.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(280)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .withEndAction {
+                bigHome.visibility = View.GONE
+                bigHome.alpha = 1f; bigHome.scaleX = 1f; bigHome.scaleY = 1f
+                bigExiting = false; updateFilterBtn()
+            }.start()
+    }
+
     private fun syncBigHome() {
-        if (!::bigHome.isInitialized) return
-        val on = prefs().getBoolean("big_home", false) && !bigSuppressed &&
+        if (!::bigHome.isInitialized || bigExiting) return
+        val on = prefs().getBoolean("big_home", false) && !bigSuppressed && !bigManualGrid &&
             !searching && items.isNotEmpty() && setupBox?.visibility != View.VISIBLE
+        val wasVisible = bigHome.visibility == View.VISIBLE
         bigHome.visibility = if (on) View.VISIBLE else View.GONE
+        if (on && !wasVisible) { // 网格切大图:淡入放大,无缝衔接
+            bigHome.animate().cancel()
+            bigHome.alpha = 0f; bigHome.scaleX = 1.04f; bigHome.scaleY = 1.04f
+            bigHome.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(320)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
         if (on) bigHome.setItems(items,
             curSite?.optString("name")?.ifEmpty { siteNameTv.text.toString() }
                 ?: siteNameTv.text.toString())
@@ -571,6 +601,11 @@ class MainActivity : Activity() {
                 loadConfig()
             }
         }
+        val bigPref = prefs().getBoolean("big_home", false)
+        if (lastBigPref != null && bigPref != lastBigPref && bigPref) {
+            bigManualGrid = false; bigSuppressed = false // 设置里重新打开大图,立即进大图
+        }
+        lastBigPref = bigPref
         syncBigHome() // 设置里开关大图主页,回主页立即生效
     }
 
@@ -578,7 +613,7 @@ class MainActivity : Activity() {
     private fun hideSetup() {
         setupBox?.visibility = View.GONE
         (catRow.parent as? View)?.visibility = View.VISIBLE
-        searchRow.visibility = View.VISIBLE
+        searchRow.visibility = View.GONE // 搜索行默认隐藏,别吃返回键
         gridWrap.visibility = View.VISIBLE
         status.visibility = View.VISIBLE
     }
@@ -1251,7 +1286,8 @@ class MainActivity : Activity() {
         val snap = searchSnapshot ?: return false
         searchSnapshot = null
         searchSeq++; loadSeq++ // 作废未完成的搜索/加载回调
-        searching = false; loadingPage = false; bigSuppressed = false
+        searching = false; loadingPage = false
+        if (!bigManualGrid) bigSuppressed = false
         curTid = snap.tid; curPage = snap.page; hasMore = snap.hasMore
         curCatIndex = snap.catIndex
         items.clear(); items.addAll(snap.items)
@@ -1262,6 +1298,7 @@ class MainActivity : Activity() {
         searchRow.visibility = View.GONE
         hideKeyboard()
         grid.post { grid.setSelectionFromTop(snap.scrollPos, snap.scrollOffset) }
+        syncBigHome() // 搜索前在大图就无缝回大图,在网格就停网格
         return true
     }
 
@@ -1311,11 +1348,15 @@ class MainActivity : Activity() {
     /** 返回键:搜索后先回搜索前页面;搜索框开着先收起;否则退出。 */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        // 大图主页按返回:先回网格主页面,不直接退出
+        if (::bigHome.isInitialized && bigHome.visibility == View.VISIBLE) {
+            exitBigHome(); return
+        }
         if (restoreSearchSnapshot()) return
         if (searchRow.visibility == View.VISIBLE) {
             searchRow.visibility = View.GONE
             hideKeyboard()
-            bigSuppressed = false; syncBigHome()
+            if (!bigManualGrid) bigSuppressed = false; syncBigHome()
             return
         }
         super.onBackPressed()
