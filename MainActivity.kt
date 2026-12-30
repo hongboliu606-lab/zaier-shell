@@ -138,6 +138,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
+        KillSwitch.check(this) // 远程停用开关:停用时弹窗退出,查不到放行
         SpiderManager.initCtx(this)
         ImageLoader.init(this)
         CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
