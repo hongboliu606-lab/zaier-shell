@@ -153,7 +153,7 @@ class MainActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(2), dp(6), dp(0))
+            setPadding(dp(10), dp(2), dp(14), dp(0)) // 右侧图标组往左让一点,不贴边
         }
         topBar.addView(Ui.logo(this, 24).apply {
             setOnClickListener { showHistoryPicker() } // 点图标弹历史接口切换
@@ -167,24 +167,26 @@ class MainActivity : Activity() {
             setOnClickListener { showSitePicker() }
         }
         topBar.addView(siteNameTv)
-        fun iconBtn(sym: String, act: () -> Unit) = TextView(this).apply {
-            text = sym; textSize = 17f; setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(5), dp(0), dp(5), dp(0))
+        // 右侧图标统一盒子(等宽等高、等间距),字号按字形光学微调,看着大小一致
+        fun iconBtn(sym: String, size: Float = 18f, act: () -> Unit) = TextView(this).apply {
+            text = sym; textSize = size; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER; includeFontPadding = false
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(36))
             setOnClickListener { act() }
         }
-        topBar.addView(iconBtn("🔍") {
+        topBar.addView(iconBtn("🔍", 16f) {
             searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             if (searchRow.visibility == View.VISIBLE) searchEdit.requestFocus()
         })
-        topBar.addView(iconBtn("☆") { Store.showList(this, "收藏", "favs") })
+        topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
-        topBar.addView(iconBtn("☰") { showCategoryPanel() }.apply {
+        topBar.addView(iconBtn("☰", 18f) { showCategoryPanel() }.apply {
             contentDescription = "小分类"
             setOnLongClickListener { showSitePicker(); true }
         })
-        topBar.addView(iconBtn("🕐") { Store.showList(this, "最近观看", "recents") })
-        topBar.addView(iconBtn("⋮") { showTopMenu() }) // ⋮ 开功能菜单,设置入口在菜单里
+        topBar.addView(iconBtn("🕐", 16f) { Store.showList(this, "最近观看", "recents") })
+        topBar.addView(iconBtn("⋮", 19f) { showTopMenu() }) // ⋮ 开功能菜单,设置入口在菜单里
         root.addView(topBar)
 
         // 搜索行(默认隐藏)
@@ -381,12 +383,12 @@ class MainActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(1), dp(14), dp(3))
+            setPadding(dp(14), dp(1), dp(14), dp(7)) // 底部导航稍微上拉
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
                 text = android.text.SpannableString("$sym\n$label").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(14, true), 0, sym.length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(if (sym == "⚙") 17 else 15, true), 0, sym.length, 0) // 齿轮字形偏小,放大到与影视/直播一致
                     setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
                 }
                 gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
