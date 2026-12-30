@@ -37,6 +37,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         fun onFav()
         fun onMenu()
         fun onNearEnd()
+        fun onHome() // 返回网格主页面
     }
 
     private fun dp(v: Int) = Ui.dp(context, v)
@@ -152,6 +153,19 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnClickListener { cb.onSite() }
         }
+        topBar.addView(TextView(context).apply {
+            text = "‹ 主页"; textSize = 14f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply {
+                setColor(0x59FFFFFF); cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), 0x80FFFFFF.toInt())
+            }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, 0, dp(10), 0) }
+            setOnClickListener { cb.onHome() }
+        })
         topBar.addView(siteTv)
         fun icon(sym: String, act: () -> Unit) = TextView(context).apply {
             text = sym; textSize = 18f; setTextColor(Color.WHITE)
@@ -268,7 +282,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
                 layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
                 setOnClickListener { act() }
             }
-        capsule.addView(nav("🎬", "影视", true) { })
+        capsule.addView(nav("🎬", "影视", true) { cb.onHome() }) // 点影视回网格主页
         capsule.addView(nav("📺", "直播", false) { cb.onLive() })
         capsule.addView(nav("☰", "分类", false) { cb.onCategory() })
         capsule.addView(nav("⚙", "设置", false) { cb.onSettings() })
