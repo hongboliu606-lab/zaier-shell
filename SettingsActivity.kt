@@ -41,6 +41,10 @@ class SettingsActivity : Activity() {
     private var jarSub: TextView? = null
     private var cacheTv: TextView? = null
     private var cacheRowVal: TextView? = null
+    private var localBox: LinearLayout? = null
+    private var detectBox: LinearLayout? = null
+    private var detectTv: TextView? = null
+    private var detectSeq = 0 // 批量检测作废标记(停止/重开)
 
     companion object {
         private const val REQ_EXPORT = 41
@@ -48,6 +52,10 @@ class SettingsActivity : Activity() {
         private const val REQ_OCR = 43
         private const val REQ_IMPORT_VOD = 44
         private const val REQ_IMPORT_LIVE = 45
+        private const val REQ_PY_FILE = 46
+        private const val REQ_PY_TREE = 47
+        private const val REQ_JS_FILE = 48
+        private const val REQ_JS_TREE = 49
     }
 
     /** 输入框后面的导入文件图标:点选本地 json/txt/m3u 导入。 */
@@ -392,24 +400,271 @@ class SettingsActivity : Activity() {
         card1.addView(btnRow)
         val hb = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
             setPadding(0, dp(8), 0, 0)
         }
         histBox = hb
-        val histHead = TextView(this).apply {
-            text = "🕐 历史  ›"; textSize = 14f
-            setTextColor(Color.parseColor("#555555"))
-            setPadding(0, dp(14), 0, dp(4))
-            setOnClickListener {
-                val show = hb.visibility != View.VISIBLE
-                hb.visibility = if (show) View.VISIBLE else View.GONE
-                text = if (show) "🕐 历史(点选切换,🗑删除)  ⌄" else "🕐 历史  ›"
-            }
-        }
-        card1.addView(histHead)
+        card1.addView(TextView(this).apply {
+            text = "接口列表(开关切换,🗑删除)"; textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(16), 0, dp(4))
+        })
         card1.addView(hb)
         body.addView(card1)
         renderHist()
+
+        // 本地源导入:单体 py / py 文件夹 / JS 包 / JS 批量(文件夹)
+        val cardLocal = card()
+        cardLocal.addView(TextView(this).apply {
+            text = "本地源导入(自己加源)"; textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(6))
+        })
+        cardLocal.addView(hintLabel(
+            "导入的 py/JS 源会排在源列表最前面(📁标记),没填接口也能用。" +
+            "JS 包用现有 JS 引擎(WebView/QuickJS)跑 CatVod 风格源;" +
+            "壳子没有 Node 引擎,依赖 Node 内置模块(fs/http/crypto等)或 npm 包的" +
+            "NodeJS 包跑不了,导入和批量检测时会明确提示。"))
+        fun importBtn(label: String, req: Int, tree: Boolean) =
+            Ui.chip(this, label).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4)) }
+                setOnClickListener { pickLocalSource(req, tree) }
+            }
+        cardLocal.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(importBtn("导入.py文件", REQ_PY_FILE, false))
+            addView(importBtn("导入.py文件夹", REQ_PY_TREE, true))
+        })
+        cardLocal.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(importBtn("导入JS包", REQ_JS_FILE, false))
+            addView(importBtn("批量导入JS包", REQ_JS_TREE, true))
+        })
+        val lb = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        localBox = lb
+        cardLocal.addView(lb)
+        body.addView(cardLocal)
+        renderLocalSources()
+
+        // 批量检测当前接口(+本地源)
+        val cardDetect = card()
+        cardDetect.addView(TextView(this).apply {
+            text = "批量检测当前接口"; textSize = 15f
+            setTextColor(Color.parseColor("#222222"))
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(6))
+        })
+        cardDetect.addView(hintLabel(
+            "逐站加载并拉分类,看哪些站能用。站多时要等一会儿,可中途停止。"))
+        val dtv = TextView(this).apply {
+            text = ""; textSize = 13f
+            setTextColor(Color.parseColor("#555555"))
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        detectTv = dtv
+        val dRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        dRow.addView(Ui.chip(this, "▶ 开始批量检测", true).apply {
+            setOnClickListener { startBatchDetect() }
+        })
+        dRow.addView(Ui.chip(this, "停止").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(dp(10), 0, 0, 0) }
+            setOnClickListener {
+                detectSeq++
+                dtv.text = "已停止检测"
+            }
+        })
+        cardDetect.addView(dRow)
+        cardDetect.addView(dtv)
+        val db = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        detectBox = db
+        cardDetect.addView(db)
+        body.addView(cardDetect)
+    }
+
+    /** 选本地源文件/文件夹。 */
+    private fun pickLocalSource(req: Int, tree: Boolean) {
+        val intent = if (tree) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            else Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+        try { startActivityForResult(intent, req) }
+        catch (e: Exception) {
+            Toast.makeText(this, "打不开文件选择器:${e.message}",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 已导入本地源列表:名称+类型+删除。 */
+    private fun renderLocalSources() {
+        val lb = localBox ?: return
+        lb.removeAllViews()
+        val arr = LocalSources.registry(this)
+        if (arr.length() == 0) {
+            lb.addView(TextView(this).apply {
+                text = "还没有导入本地源"; textSize = 13f
+                setTextColor(Color.parseColor("#999999"))
+            })
+            return
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val key = o.optString("key")
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#F2F2F2"))
+                    cornerRadius = dp(16).toFloat()
+                }
+                setPadding(dp(16), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    setMargins(0, 0, 0, dp(8)) }
+            }
+            row.addView(TextView(this).apply {
+                text = o.optString("name") + "  ·  " +
+                    if (o.optString("kind") == "py") "🐍 py" else "🟨 JS"
+                textSize = 14f; maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor("#333333"))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            row.addView(TextView(this).apply {
+                text = "🗑"; textSize = 17f
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+                setOnClickListener {
+                    LocalSources.remove(this@SettingsActivity, key)
+                    prefs().edit().putBoolean("force_reload_config", true).apply()
+                    renderLocalSources()
+                    Toast.makeText(this@SettingsActivity, "已删除本地源",
+                        Toast.LENGTH_SHORT).show()
+                }
+            })
+            lb.addView(row)
+        }
+    }
+
+    /**
+     * 批量检测当前接口全部站点+本地源:逐站 loadSpider 后拉 homeContent,
+     * 6 站并发、单站 15 秒超时,结果逐行更新(✓能用/△空/✕失败原因)。
+     */
+    private fun startBatchDetect() {
+        val seq = ++detectSeq
+        val url = prefs().getString("config_url", "") ?: ""
+        detectTv?.text = "正在拉接口站列表…"
+        detectBox?.removeAllViews()
+        thread {
+            var cfg = JSONObject()
+            var fetchErr: String? = null
+            if (url.isNotEmpty()) {
+                try {
+                    cfg = SpiderManager.parseConfig(
+                        SpiderManager.httpGetBytes(url, 15000))
+                    SpiderManager.saveConfigName(this, url, cfg.optString("name", ""))
+                } catch (e: Exception) { fetchErr = SpiderManager.describeError(e) }
+            }
+            val spiderJar = cfg.optString("spider", "")
+            val sites = mutableListOf<JSONObject>()
+            val seen = mutableSetOf<String>()
+            val locals = LocalSources.sites(this)
+            for (i in 0 until locals.length()) locals.optJSONObject(i)?.let {
+                if (seen.add(it.optString("key"))) sites.add(it) }
+            val cfgSites = cfg.optJSONArray("sites") ?: JSONArray()
+            for (i in 0 until cfgSites.length()) cfgSites.optJSONObject(i)?.let {
+                if (seen.add(it.optString("key"))) sites.add(it) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || seq != detectSeq) return@runOnUiThread
+                if (sites.isEmpty()) {
+                    detectTv?.text = if (fetchErr != null) "接口拉取失败:$fetchErr"
+                        else "没有可检测的站(先填接口或导入本地源)"
+                    return@runOnUiThread
+                }
+                runBatchDetect(seq, url, spiderJar, sites)
+            }
+        }
+    }
+
+    private fun runBatchDetect(seq: Int, configUrl: String, spiderJar: String,
+                               sites: List<JSONObject>) {
+        val box = detectBox ?: return
+        val tv = detectTv ?: return
+        box.removeAllViews()
+        val rows = sites.map { site ->
+            val row = TextView(this).apply {
+                text = "⏳ " + site.optString("name", site.optString("key"))
+                textSize = 13f; maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor("#666666"))
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            box.addView(row); row
+        }
+        var done = 0; var ok = 0; var empty = 0; var fail = 0; var skip = 0
+        var inFlight = 0; var next = 0
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        fun progress() {
+            tv.text = "检测中 $done/${sites.size} · ✓能用 $ok · △空 $empty · " +
+                "✕失败 $fail" + if (skip > 0) " · 跳过 $skip" else ""
+            if (done >= sites.size)
+                tv.text = "检测完成 ${sites.size} 站 · ✓能用 $ok · △空 $empty · " +
+                    "✕失败 $fail" + if (skip > 0) " · 跳过 $skip" else ""
+        }
+        fun launch() {
+            while (inFlight < 6 && next < sites.size && seq == detectSeq) {
+                val idx = next++
+                val site = sites[idx]
+                val key = site.optString("key", "site$idx")
+                val name = site.optString("name", key)
+                val api = site.optString("api").substringBefore("?")
+                if (!api.endsWith(".py") && !api.endsWith(".js") &&
+                    !api.endsWith(".hjs") && !api.startsWith("csp_")) {
+                    done++; skip++
+                    rows[idx].text = "➖ $name · 类型不支持,跳过"
+                    progress(); continue
+                }
+                inFlight++
+                var finished = false
+                fun finish(mark: String, msg: String, color: String) {
+                    if (finished) return
+                    finished = true; inFlight--; done++
+                    if (seq != detectSeq) return
+                    when (mark) { "✓" -> ok++; "△" -> empty++; else -> fail++ }
+                    rows[idx].text = "$mark $name" +
+                        if (msg.isNotEmpty()) " · $msg" else ""
+                    rows[idx].setTextColor(Color.parseColor(color))
+                    progress(); launch()
+                }
+                handler.postDelayed({ finish("✕", "超时(15秒)", "#C62828") }, 15000)
+                SpiderManager.loadSpider(this, key,
+                    SpiderManager.apiUrlOf(site, configUrl, spiderJar),
+                    SpiderManager.extOf(site)) { err ->
+                    if (finished || seq != detectSeq) return@loadSpider
+                    if (err != null) { finish("✕", err.take(80), "#C62828"); return@loadSpider }
+                    SpiderManager.callNoCache(key, "homeContent",
+                        JSONArray().put(true)) { result, callErr ->
+                        if (finished || seq != detectSeq) return@callNoCache
+                        val cls = result?.optJSONArray("class")?.length() ?: 0
+                        val list = result?.optJSONArray("list")?.length() ?: 0
+                        when {
+                            result != null && (cls > 0 || list > 0) ->
+                                finish("✓", "分类$cls" +
+                                    if (list > 0) " · 推荐$list" else "", "#2E7D32")
+                            result != null -> finish("△", "返回为空", "#EF6C00")
+                            else -> finish("✕",
+                                SpiderManager.resultError(result, callErr, "无返回")
+                                    .take(80), "#C62828")
+                        }
+                    }
+                }
+            }
+        }
+        progress(); launch()
     }
 
     // ---------- 直播:订阅地址 ----------
@@ -631,6 +886,12 @@ class SettingsActivity : Activity() {
             "引擎:DexClassLoader 动态加载 jar(dex)\n" +
             "jar 源:api 为 csp_Xxx 的站点,jar 地址取配置 spider 字段,下载缓存后反射调用。\n" +
             "个别混淆 jar 或依赖其他壳子基类的 jar 可能跑不了。")
+        pluginRow(cardP, "🟩 NodeJS 插件", "⚠️ 未接入 · 没有 Node 引擎,JS包走现有JS引擎",
+            "壳子没有 Node 运行时,依赖 Node 内置模块(fs/http/crypto/child_process等)" +
+            "或 npm 包的 NodeJS 包跑不了。\n" +
+            "能跑的 JS 包:CatVod 风格 JS 源(export default / module.exports 的 spider)," +
+            "在设置→点播→本地源导入里「导入JS包/批量导入JS包」," +
+            "用现有 WebView/QuickJS 引擎运行;跑不了的导入和批量检测时会明确提示原因。")
         pluginRow(cardP, "🎬 MPV 插件", "✅ 已接入 · 全屏内核可选 MPV(安卓8.0+)",
             "libmpv 0.5.1(Maven dev.jdtech.mpv:libmpv,含 FFmpeg)。\n" +
             "播放设置默认内核或全屏菜单「内核」里选 MPV;硬解/软解、倍速、选集、" +
@@ -820,6 +1081,45 @@ class SettingsActivity : Activity() {
                             Toast.makeText(this, "导入失败:${e.message}",
                                 Toast.LENGTH_LONG).show()
                     }
+                }
+            }
+            return
+        }
+        if (requestCode in listOf(REQ_PY_FILE, REQ_PY_TREE, REQ_JS_FILE, REQ_JS_TREE)) {
+            val kindHint = if (requestCode == REQ_PY_FILE || requestCode == REQ_PY_TREE)
+                "py" else "js"
+            val tree = requestCode == REQ_PY_TREE || requestCode == REQ_JS_TREE
+            Toast.makeText(this, "导入中…", Toast.LENGTH_SHORT).show()
+            thread {
+                var msg: String
+                try {
+                    msg = if (tree) {
+                        val r = LocalSources.importTree(this, uri, kindHint)
+                        buildString {
+                            append("导入成功 ${r.ok.size} 个源")
+                            if (r.ok.isNotEmpty())
+                                append(":").append(r.ok.take(8).joinToString("、"))
+                            if (r.skipped.isNotEmpty())
+                                append("\n跳过 ${r.skipped.size} 个:")
+                                    .append(r.skipped.take(5).joinToString(";"))
+                            if (r.warnings.isNotEmpty())
+                                append("\n⚠️ ").append(r.warnings.take(3).joinToString(";"))
+                            if (r.ok.isEmpty() && r.skipped.isEmpty())
+                                append("(文件夹里没找到 .${kindHint} 源文件)")
+                        }
+                    } else {
+                        val r = LocalSources.importUri(this, uri, kindHint)
+                        "已导入本地源「${r.name}」,回首页源列表最前面" +
+                            (r.warning?.let { "\n⚠️ $it" } ?: "")
+                    }
+                    prefs().edit().putBoolean("force_reload_config", true).apply()
+                } catch (e: Exception) {
+                    msg = "导入失败:${e.message}"
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    renderLocalSources()
                 }
             }
             return
@@ -1449,66 +1749,111 @@ class SettingsActivity : Activity() {
         prefs().edit().putString("config_history", out.toString()).apply()
     }
 
+    /**
+     * 接口列表(按参考图):名称 + 地址 + 开关切换 + 删除。
+     * 开关开的那个是当前接口;打开别的直接切过去回首页加载,
+     * 关掉当前的则停用接口(本地源仍可用)。
+     */
     private fun renderHist() {
         val hb = histBox ?: return
         hb.removeAllViews()
         val cur = prefs().getString("config_url", "") ?: ""
         val h = history()
-        if (h.length() == 0) {
+        // 当前接口不在历史里也列出来,保证开关状态对得上
+        val urls = mutableListOf<String>()
+        if (cur.isNotEmpty()) urls.add(cur)
+        for (i in 0 until h.length()) {
+            val u = h.optString(i)
+            if (u.isNotEmpty() && u !in urls) urls.add(u)
+        }
+        if (urls.isEmpty()) {
             hb.addView(TextView(this).apply {
-                text = "暂无历史"; textSize = 13f
+                text = "暂无接口,上面填地址保存后会出现在这里"; textSize = 13f
                 setTextColor(Color.parseColor("#999999"))
             })
             return
         }
-        for (i in 0 until h.length()) {
-            val url = h.optString(i)
+        for (url in urls) {
+            val isCur = url == cur
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#F2F2F2"))
-                    cornerRadius = dp(20).toFloat()
+                    setColor(if (isCur) Color.parseColor("#E8F5E9")
+                             else Color.parseColor("#F2F2F2"))
+                    cornerRadius = dp(16).toFloat()
+                    if (isCur) setStroke(dp(1), Color.parseColor("#81C784"))
                 }
-                setPadding(dp(16), dp(8), dp(8), dp(8))
+                setPadding(dp(16), dp(10), dp(8), dp(10))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                     setMargins(0, 0, 0, dp(9)) }
             }
-            row.addView(TextView(this).apply {
-                text = url; textSize = 13f; maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
-                setTextColor(if (url == cur) Color.parseColor("#1565C0")
-                             else Color.parseColor("#333333"))
+            val nameBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                setOnClickListener {
-                    saveUrl(url)
-                    urlEdit?.setText(url)
-                    // 点选历史接口直接跳主页加载
-                    prefs().edit().putBoolean("force_reload_config", true).apply()
-                    Toast.makeText(this@SettingsActivity,
-                        "已切换,回首页加载", Toast.LENGTH_SHORT).show()
-                    startActivity(Intent(this@SettingsActivity,
-                        MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    })
-                    finish()
+                setOnClickListener { if (!isCur) switchToConfig(url) }
+            }
+            nameBox.addView(TextView(this).apply {
+                text = SpiderManager.configDisplayName(this@SettingsActivity, url)
+                textSize = 15f; maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(if (isCur) Color.parseColor("#2E7D32")
+                             else Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            nameBox.addView(TextView(this).apply {
+                text = url; textSize = 11f; maxLines = 1
+                ellipsize = TextUtils.TruncateAt.MIDDLE
+                setTextColor(Color.parseColor("#888888"))
+                setPadding(0, dp(2), dp(8), 0)
+            })
+            row.addView(nameBox)
+            row.addView(Switch(this).apply {
+                isChecked = isCur
+                setOnCheckedChangeListener { _, on ->
+                    if (on && !isCur) switchToConfig(url)
+                    else if (!on && isCur) {
+                        prefs().edit().remove("config_url")
+                            .putBoolean("force_reload_config", true).apply()
+                        urlEdit?.setText("")
+                        Toast.makeText(this@SettingsActivity,
+                            "已停用当前接口(本地源仍可用)", Toast.LENGTH_SHORT).show()
+                        renderHist()
+                    }
                 }
             })
             row.addView(TextView(this).apply {
                 text = "🗑"; textSize = 17f
-                setPadding(dp(10), dp(2), dp(10), dp(2))
+                setPadding(dp(8), dp(2), dp(8), dp(2))
                 setOnClickListener {
                     val nh = JSONArray()
                     val c = history()
                     for (j in 0 until c.length())
                         if (c.optString(j) != url) nh.put(c.optString(j))
                     prefs().edit().putString("config_history", nh.toString()).apply()
+                    if (isCur) {
+                        prefs().edit().remove("config_url")
+                            .putBoolean("force_reload_config", true).apply()
+                        urlEdit?.setText("")
+                    }
                     renderHist()
                 }
             })
             hb.addView(row)
         }
+    }
+
+    /** 接口列表开关/点选:切换接口并直接回首页加载。 */
+    private fun switchToConfig(url: String) {
+        saveUrl(url)
+        urlEdit?.setText(url)
+        prefs().edit().putBoolean("force_reload_config", true).apply()
+        Toast.makeText(this, "已切换接口,回首页加载", Toast.LENGTH_SHORT).show()
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        })
+        finish()
     }
 
     // ---------- 插件统计 ----------
