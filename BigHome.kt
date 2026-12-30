@@ -20,9 +20,11 @@ import kotlin.math.roundToInt
 
 /**
  * 大图主页(设置「大图主页」开关,默认开):全屏大海报背景 + 标题/评分,
- * 下方小海报横滑联动——滑到哪,大背景交叉淡入、标题跟着换,选中海报放大描边,
- * 松手自动吸附到最近一张;点选中海报或「立即播放」进详情,点旁边海报先滑到它。
- * 底部胶囊导航:影视/直播/分类/设置。只是主页的一层皮,关掉即回原网格主页,
+ * 下方三排小海报横滑联动(中间排大、上下排小而淡)——滑到哪,大背景交叉淡入、
+ * 标题/评分/年份/导演主演跟着换,选中海报放大描边,松手自动吸附到最近一列;
+ * 点选中海报或「立即播放」进详情,点旁边海报先滑到它。
+ * 底部胶囊导航可横滑:综合/直播/刷刷/服务/设置/音乐/短剧/影视/分类/收藏/搜索。
+ * 只是主页的一层皮,关掉即回原网格主页,
  * 分类/搜索/源列表/设置等原有功能都不受影响。
  */
 class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
@@ -38,6 +40,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         fun onMenu()
         fun onNearEnd()
         fun onHome() // 返回网格主页面
+        fun onNav(label: String) // 底部胶囊导航(综合/直播/刷刷/服务/设置/音乐/短剧等)
     }
 
     private fun dp(v: Int) = Ui.dp(context, v)
@@ -58,7 +61,11 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private val castTv: TextView
     private val infoBox: LinearLayout
     private val strip: StripScroll
-    private val row: LinearLayout
+    private val rowsBox: LinearLayout
+    private val rows = mutableListOf<LinearLayout>()
+    private val navViews = mutableMapOf<String, TextView>()
+    private var navSelected = "综合"
+    private var programmaticSelect = false // 点上下排/网格定位时,滚动联动不抢选中
     private val cells = mutableListOf<FrameLayout>()
     private val borders = mutableListOf<View>()
 
@@ -242,59 +249,83 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         })
         content.addView(infoBox)
 
-        // 小海报横滑条
-        row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // 三排小海报横滑条:中间排大海报(选中联动),上下排小海报半透明陪衬
+        rowsBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
+        }
+        for (r in 0..2) {
+            val rowR = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(-2, if (r == 1) dp(118) else dp(82))
+            }
+            rows.add(rowR); rowsBox.addView(rowR)
         }
         strip = StripScroll(context).apply {
             isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(-1, dp(126))
-            addView(row)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(284))
+            addView(rowsBox)
             onScrollCb = { x -> onStripScroll(x) }
             onSettle = { snapToNearest() }
         }
         content.addView(strip)
 
-        // 底部胶囊导航(毛玻璃感半透明白)
-        val capsule = LinearLayout(context).apply {
+        // 底部胶囊导航(毛玻璃感半透明白,可横滑):综合/直播/刷刷/服务/设置/音乐/短剧等
+        val capsuleRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+        }
+        fun nav(sym: String, label: String) = TextView(context).apply {
+            text = android.text.SpannableString("$sym\n$label").apply {
+                setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
+                setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
+            }
+            gravity = Gravity.CENTER; includeFontPadding = false
+            setLineSpacing(0f, 1.1f)
+            setShadowLayer(4f, 0f, 1f, 0x88000000.toInt())
+            layoutParams = LinearLayout.LayoutParams(dp(72), -1)
+            setOnClickListener {
+                navSelected = label; refreshNav()
+                cb.onNav(label)
+            }
+            navViews[label] = this
+        }
+        listOf(
+            "☁" to "综合", "📺" to "直播", "🔥" to "刷刷", "🛎" to "服务",
+            "⚙" to "设置", "🎵" to "音乐", "🎭" to "短剧", "🎬" to "影视",
+            "☰" to "分类", "☆" to "收藏", "🔍" to "搜索"
+        ).forEach { (sym, label) -> capsuleRow.addView(nav(sym, label)) }
+        refreshNav()
+        val capsule = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
             background = GradientDrawable().apply {
                 setColor(0x4DFFFFFF); cornerRadius = dp(30).toFloat()
                 setStroke(dp(1), 0x66FFFFFF)
             }
             setPadding(dp(8), dp(4), dp(8), dp(4))
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(-1, dp(60)).apply {
                 setMargins(0, dp(6), 0, 0) }
+            addView(capsuleRow)
         }
-        fun nav(sym: String, label: String, sel: Boolean, act: () -> Unit) =
-            TextView(context).apply {
-                text = android.text.SpannableString("$sym\n$label").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
-                    setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
-                }
-                gravity = Gravity.CENTER; includeFontPadding = false
-                setLineSpacing(0f, 1.1f)
-                setTextColor(if (sel) Color.parseColor("#FFB300") else Color.WHITE)
-                if (sel) setTypeface(typeface, Typeface.BOLD)
-                setShadowLayer(4f, 0f, 1f, 0x88000000.toInt())
-                layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
-                setOnClickListener { act() }
-            }
-        capsule.addView(nav("🎬", "影视", true) { cb.onHome() }) // 点影视回网格主页
-        capsule.addView(nav("📺", "直播", false) { cb.onLive() })
-        capsule.addView(nav("☰", "分类", false) { cb.onCategory() })
-        capsule.addView(nav("⚙", "设置", false) { cb.onSettings() })
         content.addView(capsule)
         addView(content)
+    }
+
+    private fun refreshNav() {
+        for ((label, v) in navViews) {
+            val sel = label == navSelected
+            v.setTextColor(if (sel) Color.parseColor("#FFB300") else Color.WHITE)
+            v.setTypeface(v.typeface, if (sel) Typeface.BOLD else Typeface.NORMAL)
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
         // 首尾留半屏空,第一张/最后一张也能滑到正中间
         val side = ((w - dp(32) - cellW) / 2).coerceAtLeast(dp(16)) // 内容层左右各16边距
-        row.setPadding(side, 0, side, 0)
+        rows.forEach { it.setPadding(side, 0, side, 0) }
         post { scrollToIndex(selected, false) }
     }
 
@@ -306,16 +337,16 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         val firstId = items[0].optString("vod_id") + "|" + items[0].optString("vod_name")
         val append = firstId == renderedFirstId && items.size >= renderedCount
         if (!append) {
-            row.removeAllViews(); cells.clear(); borders.clear()
-            renderedCount = 0; selected = 0
+            rows.forEach { it.removeAllViews() }; cells.clear(); borders.clear()
+            renderedCount = 0; selected = minOf(1, items.size - 1) // 中间排第一张
         }
         for (i in renderedCount until items.size) addCell(i)
         renderedCount = items.size
         renderedFirstId = firstId
-        if (selected >= items.size) selected = 0
+        if (selected >= items.size) selected = minOf(1, items.size - 1)
         post {
             scrollToIndex(selected, false)
-            applyTransforms(selected.toFloat())
+            applyTransforms((selected / 3).toFloat())
             updateInfo(selected, animate = false)
             updateBorders()
         }
@@ -325,9 +356,11 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     fun selectIndex(i: Int) {
         if (items.isEmpty()) return
         selected = i.coerceIn(0, items.size - 1)
+        programmaticSelect = true
         post {
             scrollToIndex(selected, false)
-            applyTransforms(selected.toFloat())
+            postDelayed({ programmaticSelect = false }, 500)
+            applyTransforms((selected / 3).toFloat())
             updateInfo(selected, animate = true)
             updateBorders()
         }
@@ -336,27 +369,41 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private fun addCell(i: Int) {
         val vod = items[i]
         val name = vod.optString("vod_name")
+        val mid = i % 3 == 1 // 中间排大海报,上下排小海报
+        val posterW = if (mid) cellW else dp(54)
+        val posterH = if (mid) cellH else dp(74)
         val cell = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(cellW, cellH).apply {
+            layoutParams = LinearLayout.LayoutParams(cellW, posterH).apply {
                 setMargins(dp(6), 0, dp(6), 0) }
+            setOnClickListener {
+                if (i == selected) cb.onOpen(i)
+                else {
+                    selected = i
+                    programmaticSelect = true
+                    scrollToIndex(i, true)
+                    postDelayed({ programmaticSelect = false }, 600)
+                    updateInfo(i, animate = true)
+                    updateBorders()
+                }
+            }
+        }
+        val poster = FrameLayout(context).apply {
+            layoutParams = LayoutParams(posterW, posterH, Gravity.CENTER)
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, dp(12).toFloat())
+                    o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat())
                 }
             }
-            setOnClickListener {
-                if (i == selected) cb.onOpen(i) else scrollToIndex(i, true)
-            }
         }
-        cell.addView(TextView(context).apply {
+        poster.addView(TextView(context).apply {
             text = name.trim().take(1).ifEmpty { "影" }
-            gravity = Gravity.CENTER; textSize = 30f
+            gravity = Gravity.CENTER; textSize = if (mid) 30f else 20f
             setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
             setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
             layoutParams = LayoutParams(-1, -1)
         })
-        cell.addView(ImageView(context).apply {
+        poster.addView(ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = LayoutParams(-1, -1)
             ImageLoader.load(this, vod.optString("vod_pic"))
@@ -364,49 +411,56 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         val border = View(context).apply {
             layoutParams = LayoutParams(-1, -1)
         }
-        cell.addView(border)
-        row.addView(cell)
+        poster.addView(border)
+        cell.addView(poster)
+        rows[i % 3].addView(cell)
+        // cells/borders 按下标对齐:追加顺序即下标顺序
+        while (cells.size < i) { cells.add(cell); borders.add(border) }
         cells.add(cell); borders.add(border)
     }
 
     private fun scrollToIndex(i: Int, smooth: Boolean) {
-        val x = i * pitch
+        val x = (i / 3) * pitch // 三排一列,按列滚动
         if (smooth) strip.smoothScrollTo(x, 0) else strip.scrollTo(x, 0)
     }
 
     private fun snapToNearest() {
         if (items.isEmpty()) return
         val nearest = (strip.scrollX.toFloat() / pitch).roundToInt()
-            .coerceIn(0, items.size - 1)
+            .coerceIn(0, (items.size - 1) / 3)
         if (abs(strip.scrollX - nearest * pitch) > dp(2)) scrollToIndex(nearest, true)
     }
 
     /** 滑动中实时联动:海报缩放/透明随离中心距离连续变化,跨过半张即换大图标题。 */
     private fun onStripScroll(x: Int) {
         if (items.isEmpty()) return
-        val frac = (x.toFloat() / pitch).coerceIn(0f, (items.size - 1).toFloat())
+        val maxCol = (items.size - 1) / 3
+        val frac = (x.toFloat() / pitch).coerceIn(0f, maxCol.toFloat()) // 列位置
         applyTransforms(frac)
         // 大背景轻微视差,和手指同向但慢半拍
         val front = if (frontIsA) bgA else bgB
         front.translationX = -(frac - frac.roundToInt()) * dp(14)
-        val nearest = frac.roundToInt().coerceIn(0, items.size - 1)
-        if (nearest != selected) {
+        val col = frac.roundToInt().coerceIn(0, maxCol)
+        val nearest = minOf(col * 3 + 1, items.size - 1) // 中间排联动大图标题
+        if (!programmaticSelect && nearest != selected) {
             selected = nearest
             updateInfo(selected, animate = true)
             updateBorders()
-            if (selected >= items.size - 3) cb.onNearEnd() // 滑到尾提前加载下一页
+            if (selected >= items.size - 6) cb.onNearEnd() // 滑到尾提前加载下一页
         }
     }
 
     private fun applyTransforms(frac: Float) {
-        val center = frac.roundToInt()
+        val centerCol = frac.roundToInt()
         for (i in cells.indices) {
-            if (abs(i - center) > 7) continue
-            val d = abs(i - frac).coerceAtMost(1f)
-            val s = 1.14f - d * 0.22f
+            val col = i / 3
+            if (abs(col - centerCol) > 7) continue
+            val d = abs(col - frac).coerceAtMost(1f)
+            val mid = i % 3 == 1
+            val s = (1.14f - d * 0.22f) * if (mid) 1f else 0.94f
             cells[i].scaleX = s; cells[i].scaleY = s
-            cells[i].alpha = 1f - d * 0.45f
-            cells[i].translationY = d * dp(7)
+            cells[i].alpha = (1f - d * 0.45f) * if (mid) 1f else 0.55f
+            cells[i].translationY = if (mid) d * dp(7) else 0f
         }
     }
 
