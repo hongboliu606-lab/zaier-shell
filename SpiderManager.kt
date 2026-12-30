@@ -799,6 +799,10 @@ object SpiderManager {
                 }
                 "cdn.jsdelivr.net" -> if (seg.size >= 4 && seg[0] == "gh" &&
                         seg[2].contains('@')) {
+                    // cdn 节点缓存最顽固(源更新了还给旧版),gcore/testingcf
+                    // 节点更新快且国内直连,排前面;cdn 本体留作兜底
+                    out.add(url.replace("cdn.jsdelivr.net", "gcore.jsdelivr.net"))
+                    out.add(url.replace("cdn.jsdelivr.net", "testingcf.jsdelivr.net"))
                     out.add(url)
                     val repo = seg[2].substringBefore('@')
                     val branch = seg[2].substringAfter('@')
