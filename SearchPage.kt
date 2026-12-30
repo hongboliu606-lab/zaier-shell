@@ -465,17 +465,13 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
             Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
 
-        private class Holder(val initial: TextView, val iv: ImageView,
-                             val title: TextView, val sub: TextView,
-                             val remarks: TextView)
-
         override fun getCount() = filtered.size
         override fun getItem(pos: Int) = filtered[pos]
         override fun getItemId(pos: Int) = pos.toLong()
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
-            val card: LinearLayout; val h: Holder
-            if (convertView is LinearLayout && convertView.tag is Holder) {
-                card = convertView; h = convertView.tag as Holder
+            val card: LinearLayout; val h: SearchCardHolder
+            if (convertView is LinearLayout && convertView.tag is SearchCardHolder) {
+                card = convertView; h = convertView.tag as SearchCardHolder
             } else {
                 card = LinearLayout(context).apply {
                     orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -526,7 +522,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                 }
                 texts.addView(title); texts.addView(sub); texts.addView(remarks)
                 card.addView(texts)
-                h = Holder(initial, iv, title, sub, remarks)
+                h = SearchCardHolder(initial, iv, title, sub, remarks)
                 card.tag = h
             }
             val vod = filtered[pos]
@@ -546,3 +542,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         }
     }
 }
+
+private class SearchCardHolder(val initial: TextView, val iv: ImageView,
+                               val title: TextView, val sub: TextView,
+                               val remarks: TextView)
