@@ -37,6 +37,12 @@ object ImageLoader {
     fun init(ctx: android.content.Context) {
         diskDir = java.io.File(ctx.cacheDir, "posters").apply { mkdirs() }
     }
+    private val writeCount = java.util.concurrent.atomic.AtomicInteger(0)
+    /** 海报落盘后偶尔压一次:封顶48MB,删最旧的,免得越攒越大。 */
+    private fun maybeTrim() {
+        if (writeCount.incrementAndGet() % 30 == 0)
+            CacheTrim.trimDir(diskDir, CacheTrim.POSTER_CAP)
+    }
     /** 预取一批海报进缓存(列表出来先把前几屏图拉好)。 */
     fun prefetch(urls: List<String>) {
         for (raw in urls.take(30)) {
@@ -47,7 +53,7 @@ object ImageLoader {
                 try {
                     val f = diskFile(url)
                     val bytes = if (f != null && f.exists() && f.length() > 0) f.readBytes()
-                        else fetch(url).also { if (it.isNotEmpty()) f?.writeBytes(it) }
+                        else fetch(url).also { if (it.isNotEmpty()) { f?.writeBytes(it); maybeTrim() } }
                     decode(bytes)?.let { cache.put(url, it) }
                 } catch (e: Exception) { }
             }
@@ -83,7 +89,7 @@ object ImageLoader {
                         if (attempt == 0 && f != null && f.exists() && f.length() > 0)
                             f.readBytes()
                         else fetch(u).also {
-                            if (it.isNotEmpty()) try { f?.writeBytes(it) }
+                            if (it.isNotEmpty()) try { f?.writeBytes(it); maybeTrim() }
                             catch (e: Exception) { } }
                     }
                     bmp = decode(bytes)
