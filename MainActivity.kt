@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     private lateinit var rootLayout: LinearLayout
     private var setupBox: LinearLayout? = null
     private lateinit var bigHome: BigHomeView // 大图主页层(设置开关,默认开)
+    private lateinit var searchPage: SearchPageView // 独立搜索页面(边搜边显示)
     private var bigSuppressed = false // 大图里点搜索时临时让开,回搜索前页面恢复
     private var bigManualGrid = false // 爸爸手动返回网格主页后停在网格,点影视/重开开关再进大图
     private var bigExiting = false // 大图淡出动画中,sync别抢着隐藏
@@ -186,11 +187,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(36))
             setOnClickListener { act() }
         }
-        topBar.addView(iconBtn("🔍", 16f) {
-            searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            if (searchRow.visibility == View.VISIBLE) searchEdit.requestFocus()
-            else { if (!bigManualGrid) bigSuppressed = false; syncBigHome() } // 收起搜索,大图主页回来(手动回网格的不打扰)
-        })
+        topBar.addView(iconBtn("🔍", 16f) { openSearchPage() }) // 独立搜索页面
         topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
         topBar.addView(iconBtn("☰", 18f) { showCategoryPanel() }.apply {
@@ -432,11 +429,7 @@ class MainActivity : Activity() {
                 startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
             override fun onCategory() = showCategoryPanel()
             override fun onSite() = showSitePicker()
-            override fun onSearch() {
-                bigSuppressed = true; syncBigHome()
-                searchRow.visibility = View.VISIBLE
-                searchEdit.requestFocus()
-            }
+            override fun onSearch() = openSearchPage()
             override fun onFav() = Store.showList(this@MainActivity, "收藏", "favs")
             override fun onMenu() = showTopMenu()
             override fun onNearEnd() = loadMore()
@@ -460,20 +453,12 @@ class MainActivity : Activity() {
                             if (n.contains(label)) { hit = i; break }
                         }
                         if (hit >= 0) catRow.getChildAt(hit).performClick()
-                        else {
-                            searchEdit.setText(label)
-                            bigSuppressed = true; syncBigHome()
-                            doSearchFromBox()
-                        }
+                        else openSearchPage(label, autoSearch = true)
                     }
                     "影视" -> exitBigHome()
                     "分类" -> showCategoryPanel()
                     "收藏" -> Store.showList(this@MainActivity, "收藏", "favs")
-                    "搜索" -> {
-                        bigSuppressed = true; syncBigHome()
-                        searchRow.visibility = View.VISIBLE
-                        searchEdit.requestFocus()
-                    }
+                    "搜索" -> openSearchPage()
                 }
             }
         }).apply {
@@ -542,6 +527,20 @@ class MainActivity : Activity() {
         }
         filterBtn.addView(filterBadge)
         frame.addView(filterBtn)
+        // 独立搜索页面盖在最上面:边搜边显示,结果不混进主页
+        searchPage = SearchPageView(this, object : SearchPageView.Callbacks {
+            override fun onBack() = closeSearchPage()
+            override fun onSearch(kw: String, global: Boolean) {
+                globalSearch = global
+                if (global && sites.length() > 0) doGlobalSearch(kw) else doLocalSearch(kw)
+            }
+            override fun onStop() { searchSeq++; searching = false; searchPage.stopped() }
+            override fun onOpen(vod: JSONObject) = openVodItem(vod)
+        }).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        frame.addView(searchPage)
         setContentView(frame)
 
         grid.setOnItemClickListener { _, _, pos, _ ->
@@ -561,6 +560,10 @@ class MainActivity : Activity() {
     /** 点海报进详情(网格与大图主页共用):全局搜索结果带各自站点信息,普通列表用当前站。 */
     private fun openVod(pos: Int) {
         val vod = items.getOrNull(pos) ?: return
+        openVodItem(vod)
+    }
+
+    private fun openVodItem(vod: JSONObject) {
         // 全局搜索结果带各自站点信息;普通列表用当前站
         val itemKey = vod.optString("_siteKey").ifEmpty { curKey }
         val itemSiteName = vod.optString("_siteName")
@@ -1394,6 +1397,10 @@ class MainActivity : Activity() {
     /** 返回键:搜索后先回搜索前页面;搜索框开着先收起;否则退出。 */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        // 独立搜索页面按返回:关搜索页回主页(主页列表没动过)
+        if (::searchPage.isInitialized && searchPage.visibility == View.VISIBLE) {
+            closeSearchPage(); return
+        }
         // 大图主页按返回:先回网格主页面,不直接退出
         if (::bigHome.isInitialized && bigHome.visibility == View.VISIBLE) {
             exitBigHome(); return
@@ -1408,27 +1415,43 @@ class MainActivity : Activity() {
         super.onBackPressed()
     }
 
+    /** 打开独立搜索页面(结果边搜边显示,不混主页)。 */
+    private fun openSearchPage(prefill: String = "", autoSearch: Boolean = false) {
+        if (!::searchPage.isInitialized) return
+        searchPage.open(prefill, autoSearch)
+    }
+
+    /** 关搜索页面回主页:停掉未完搜索,主页大图/网格原样恢复。 */
+    private fun closeSearchPage() {
+        searchSeq++ // 作废未完成的搜索回调
+        searching = false
+        searchPage.close()
+        if (!bigManualGrid) bigSuppressed = false
+        syncBigHome()
+    }
+
     private fun doSearchFromBox() {
         val kw = searchEdit.text.toString().trim()
-        if (kw.isEmpty()) return
-        saveSearchSnapshot()
-        hideKeyboard()
-        if (globalSearch && sites.length() > 0) doGlobalSearch(kw) else doLocalSearch(kw)
+        openSearchPage(kw, autoSearch = kw.isNotEmpty())
     }
 
     private fun doLocalSearch(kw: String) {
-        if (curKey.isEmpty()) return
-        searching = true; hasMore = false; loadSeq++; loadingPage = false
-        updateFilterBtn(); syncBigHome() // 搜索结果用网格看,大图让开
+        if (curKey.isEmpty()) { searchPage.finishLocal(kw, 0, "还没选源"); return }
+        searching = true
         val seq = ++searchSeq
-        status.text = "正在搜索「$kw」…"
+        searchPage.beginSearch(kw)
         SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
             if (seq != searchSeq) return@call
+            searching = false
             val list = result?.optJSONArray("list")
-            if (list == null) { status.text = "搜索失败: " + SpiderManager.resultError(result, err, "搜索返回为空"); return@call }
-            showList(list, false)
-            status.text = "搜索「$kw」· ${list.length()} 条"
-            moreBtn.visibility = View.GONE
+            if (list == null) {
+                searchPage.finishLocal(kw, 0,
+                    SpiderManager.resultError(result, err, "搜索返回为空")); return@call
+            }
+            val out = mutableListOf<JSONObject>()
+            for (j in 0 until list.length()) list.optJSONObject(j)?.let { out.add(it) }
+            searchPage.addResults(out)
+            searchPage.finishLocal(kw, out.size, null)
         }
     }
 
@@ -1452,35 +1475,31 @@ class MainActivity : Activity() {
         // 当前站排最前,结果先出
         targets.sortByDescending { it.optString("key") == curKey }
         if (targets.isEmpty()) { doLocalSearch(kw); return }
-        searching = true; hasMore = false; loadSeq++; loadingPage = false
-        updateFilterBtn()
+        searching = true
         val seq = ++searchSeq
-        items.clear(); adapter.notifyDataSetChanged()
-        moreBtn.visibility = View.GONE
+        searchPage.beginSearch(kw) // 独立搜索页:清旧结果,边搜边出
         val total = targets.size
         var done = 0; var failed = 0; var inFlight = 0; var next = 0
         var lastNotify = 0L; var notifyPending = false
         fun notifyThrottled() {
             val now = System.currentTimeMillis()
             if (now - lastNotify > 400) {
-                lastNotify = now; adapter.notifyDataSetChanged()
+                lastNotify = now; searchPage.notifyResults()
             } else if (!notifyPending) {
                 notifyPending = true
                 android.os.Handler(android.os.Looper.getMainLooper())
                     .postDelayed({ notifyPending = false
                         if (seq == searchSeq) {
                             lastNotify = System.currentTimeMillis()
-                            adapter.notifyDataSetChanged()
+                            searchPage.notifyResults()
                         } }, 420)
             }
         }
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun progress() {
             if (seq != searchSeq) return
-            status.text = if (done >= total)
-                "全局搜索「$kw」完成 · $total 站 · 共 ${items.size} 条" +
-                    if (failed > 0) "($failed 站无结果/超时)" else ""
-            else "全局搜索「$kw」· 已搜 $done/$total 站 · 共 ${items.size} 条"
+            if (done >= total) searching = false
+            searchPage.setProgress(kw, done, total, searchPage.items.size, failed)
         }
         fun launch() {
             while (inFlight < 12 && next < total && seq == searchSeq) {
@@ -1496,13 +1515,17 @@ class MainActivity : Activity() {
                     if (seq != searchSeq) return
                     if (list == null) failed++
                     else {
+                        val batch = mutableListOf<JSONObject>()
                         for (j in 0 until list.length()) {
                             val vod = list.optJSONObject(j) ?: continue
                             vod.put("_siteKey", key).put("_siteName", siteName)
                                 .put("_apiUrl", apiUrl).put("_ext", ext)
-                            items.add(vod)
+                            batch.add(vod)
                         }
-                        if (list.length() > 0) notifyThrottled()
+                        // 边搜边显示:这个站一出结果立刻进搜索页网格
+                        if (batch.isNotEmpty()) {
+                            searchPage.items.addAll(batch); notifyThrottled()
+                        }
                     }
                     progress(); launch()
                 }
