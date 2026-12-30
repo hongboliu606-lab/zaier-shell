@@ -62,7 +62,7 @@ class LiveActivity : Activity() {
     private var uaRetry = 0
     private val triedUrls = mutableSetOf<String>()
     private var curChannel: Channel? = null
-    private var curFormat = 
+    private var curFormat = ""
 
     companion object { private val GROUP_TITLE_RE = Regex("group-title=\"([^\"]*)\"") }
 
