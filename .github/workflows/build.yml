@@ -47,9 +47,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/debug/*.apk zaier-shell.apk
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "崽儿壳子 build ${{ github.run_number }}" --notes "在线更新通道"
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "崽播 build ${{ github.run_number }}" --notes "在线更新通道"
           gh release upload latest zaier-shell.apk --clobber
-          gh release edit latest --title "崽儿壳子 build ${{ github.run_number }}" --notes "在线更新通道 build ${{ github.run_number }}"
+          gh release edit latest --title "崽播 build ${{ github.run_number }}" --notes "在线更新通道 build ${{ github.run_number }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
