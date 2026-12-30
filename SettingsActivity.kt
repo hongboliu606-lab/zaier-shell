@@ -299,6 +299,16 @@ class SettingsActivity : Activity() {
                 Toast.LENGTH_SHORT).show()
             showMain()
         }
+        menuRow("大图主页",
+            if (prefs().getBoolean("big_home", false)) "开" else "关") {
+            val now = !prefs().getBoolean("big_home", false)
+            prefs().edit().putBoolean("big_home", now).apply()
+            Toast.makeText(this,
+                if (now) "大图主页已开:回主页就是大海报+小海报联动"
+                else "大图主页已关:回原网格主页",
+                Toast.LENGTH_SHORT).show()
+            showMain()
+        }
         val dlN = Downloader.downloadingCount()
         menuRow("下载", if (dlN > 0) "$dlN 个下载中" else "") {
             showPanel("下载") { panelDownload(it) } }
@@ -514,6 +524,10 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "海报大小:$pick", Toast.LENGTH_SHORT).show()
         })
         body.addView(cardP)
+        val cardB = card()
+        cardB.addView(hintLabel("主页样式:大海报背景+下方小海报横滑联动,底部胶囊导航"))
+        cardB.addView(switchRow("大图主页", "big_home", false))
+        body.addView(cardB)
         val wpBtn = Ui.chip(this, "🖼 壁纸图片", true).apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(0, dp(16), 0, 0) }
@@ -1349,7 +1363,7 @@ class SettingsActivity : Activity() {
         arrow.text = if (show) "⌄" else "›"
     }
 
-    private fun switchRow(label: String, prefKey: String): LinearLayout {
+    private fun switchRow(label: String, prefKey: String, def: Boolean = true): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1361,7 +1375,7 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         row.addView(Switch(this).apply {
-            isChecked = prefs().getBoolean(prefKey, true)
+            isChecked = prefs().getBoolean(prefKey, def)
             setOnCheckedChangeListener { _, on ->
                 prefs().edit().putBoolean(prefKey, on).apply()
             }
