@@ -153,13 +153,13 @@ class MainActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(8), dp(2))
+            setPadding(dp(10), dp(2), dp(6), dp(0))
         }
-        topBar.addView(Ui.logo(this, 28).apply {
+        topBar.addView(Ui.logo(this, 24).apply {
             setOnClickListener { showHistoryPicker() } // 点图标弹历史接口切换
         })
         siteNameTv = TextView(this).apply {
-            text = "加载中…"; textSize = 17f; setTextColor(Color.WHITE)
+            text = "加载中…"; textSize = 15f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
@@ -168,9 +168,9 @@ class MainActivity : Activity() {
         }
         topBar.addView(siteNameTv)
         fun iconBtn(sym: String, act: () -> Unit) = TextView(this).apply {
-            text = sym; textSize = 19f; setTextColor(Color.WHITE)
+            text = sym; textSize = 17f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+            setPadding(dp(5), dp(0), dp(5), dp(0))
             setOnClickListener { act() }
         }
         topBar.addView(iconBtn("🔍") {
@@ -187,19 +187,19 @@ class MainActivity : Activity() {
         searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
-            setPadding(dp(14), dp(2), dp(14), dp(4))
+            setPadding(dp(12), dp(1), dp(12), dp(2))
         }
         searchEdit = EditText(this).apply {
-            hint = "全局搜索全部站点"; setSingleLine(true); textSize = 14f
+            hint = "全局搜索全部站点"; setSingleLine(true); textSize = 13f
             setTextColor(Color.WHITE); setHintTextColor(0xCCFFFFFF.toInt())
             background = Ui.round(0x55000000, 18, this@MainActivity)
             minHeight = 0; minimumHeight = 0
-            setPadding(dp(16), dp(7), dp(16), dp(7))
+            setPadding(dp(14), dp(4), dp(14), dp(4))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnEditorActionListener { _, _, _ -> doSearchFromBox(); true }
         }
         val scopeBtn = Ui.chip(this, "全局", true).apply {
-            textSize = 13f
+            textSize = 13f; setPadding(dp(14), dp(4), dp(14), dp(4))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
             setOnClickListener {
                 globalSearch = !globalSearch
@@ -209,7 +209,7 @@ class MainActivity : Activity() {
         }
         searchRow.addView(scopeBtn)
         val searchBtn = Ui.chip(this, "搜", true).apply {
-            textSize = 14f
+            textSize = 13f; setPadding(dp(14), dp(4), dp(14), dp(4))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) }
             setOnClickListener { doSearchFromBox() }
         }
@@ -219,22 +219,22 @@ class MainActivity : Activity() {
         // 分类胶囊
         catScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setPadding(dp(12), dp(3), dp(12), dp(3))
+            setPadding(dp(10), dp(2), dp(10), dp(2))
         }
         catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         catScroll.addView(catRow)
         root.addView(catScroll)
 
         status = TextView(this).apply {
-            text = "正在加载配置…"; textSize = 12f; setTextColor(0xE6FFFFFF.toInt())
-            setPadding(dp(16), dp(1), dp(16), dp(2))
+            text = "正在加载配置…"; textSize = 11f; setTextColor(0xE6FFFFFF.toInt())
+            setPadding(dp(14), dp(0), dp(14), dp(1))
         }
         root.addView(status)
 
         grid = GridView(this).apply {
             numColumns = posterColumns()
-            horizontalSpacing = dp(10); verticalSpacing = dp(12)
-            setPadding(dp(12), dp(4), dp(12), dp(8))
+            horizontalSpacing = dp(10); verticalSpacing = dp(10)
+            setPadding(dp(12), dp(2), dp(12), dp(4))
             clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
@@ -256,10 +256,11 @@ class MainActivity : Activity() {
         gridWrap.addView(refreshHint)
         root.addView(gridWrap)
         moreBtn = Ui.chip(this, "加载下一页").apply {
+            textSize = 13f; setPadding(dp(16), dp(4), dp(16), dp(4))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                setMargins(0, dp(2), 0, dp(6)) }
+                setMargins(0, dp(1), 0, dp(3)) }
             setOnClickListener { loadMore() }
         }
         root.addView(moreBtn)
@@ -376,19 +377,19 @@ class MainActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(3), dp(16), dp(6))
+            setPadding(dp(14), dp(1), dp(14), dp(3))
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
                 text = android.text.SpannableString("$sym\n$label").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
-                    setSpan(android.text.style.AbsoluteSizeSpan(11, true), sym.length + 1, length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(14, true), 0, sym.length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
                 }
                 gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
                 setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
                 if (selected) background = Ui.round(Color.WHITE, 16, this@MainActivity)
-                setPadding(0, dp(3), 0, dp(3))
-                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
+                setPadding(0, dp(2), 0, dp(2))
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", "影视", true) { })
@@ -405,7 +406,7 @@ class MainActivity : Activity() {
             elevation = dp(6).toFloat()
             layoutParams = FrameLayout.LayoutParams(dp(44), dp(44),
                 Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(0, 0, dp(16), dp(84)) }
+                setMargins(0, 0, dp(16), dp(68)) }
             // 可拖动:拖过阈值移动并记住位置,轻点开筛选不误触
             translationX = prefs().getFloat("filter_btn_x", 0f)
             translationY = prefs().getFloat("filter_btn_y", 0f)
@@ -427,7 +428,7 @@ class MainActivity : Activity() {
                             val minTx = if (parent != null)
                                 -(parent.width - v.width - dp(16)).toFloat() else -2000f
                             val minTy = if (parent != null)
-                                -(parent.height - v.height - dp(84)).toFloat() else -2000f
+                                -(parent.height - v.height - dp(68)).toFloat() else -2000f
                             v.translationX = (startTx + dx).coerceIn(minTx, maxTx)
                             v.translationY = (startTy + dy).coerceIn(minTy, 0f)
                         }
@@ -1362,13 +1363,13 @@ class MainActivity : Activity() {
 
     private fun catCapsule(name: String, act: (View) -> Unit): TextView =
         TextView(this).apply {
-            text = name; textSize = 15f
+            text = name; textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#333333"))
             background = Ui.round(0xB3FFFFFF.toInt(), 22, this@MainActivity)
-            setPadding(dp(20), dp(8), dp(20), dp(8))
+            setPadding(dp(16), dp(5), dp(16), dp(5))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, 0, dp(10), 0) }
+                setMargins(0, 0, dp(8), 0) }
             setOnClickListener { act(this) }
         }
 
