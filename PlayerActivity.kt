@@ -49,7 +49,8 @@ import kotlin.math.abs
 
 /**
  * 全屏播放页:点屏幕呼出/隐藏控制层(顶部标题+返回、中间上/下集+播放暂停、
- * 底部进度条+菜单行 选集/倍速/画幅/刷新),几秒无操作自动隐藏。
+ * 底部进度条+菜单行 选集/内核/解码/倍速/画幅/🔓锁定),几秒无操作自动隐藏。
+ * 🔒锁定后沉浸式:控制层全藏、单击/双击/滑动禁用,只留右下角🔒点按解锁,长按倍速保留。
  * 顶栏 ⋮ 开功能菜单(清晰度/弹幕/下载/画幅/投屏/小窗/设置,与首页共用 PlayerMenu)。
  * 保留左右滑动快进、横竖屏、进度拖动;底部进度条拉满整行(无快进/快退按钮)。
  */
@@ -78,6 +79,8 @@ class PlayerActivity : Activity() {
     private lateinit var speedMenuBtn: TextView
     private lateinit var ratioMenuBtn: TextView
     private lateinit var panel: FrameLayout
+    private lateinit var lockBtn: TextView // 🔒锁定后右下角浮动解锁键
+    private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
     private var panelKind = ""   // ep / exo / speed / ratio / quality / ""
     private var lines = listOf<Pair<String, List<Pair<String, String>>>>() // 全部线路(详情页传入)
     private var curLine = 0
@@ -455,7 +458,8 @@ class PlayerActivity : Activity() {
         menuRow.addView(speedMenuBtn)
         ratioMenuBtn = menu("画幅$ratio") { togglePanel("ratio") }
         menuRow.addView(ratioMenuBtn)
-        menuRow.addView(menu("刷新") { refreshCurrent() })
+        // 原「刷新」位换锁定:🔓点按进🔒沉浸锁定(解锁键是右下角浮动🔒)
+        menuRow.addView(menu("🔓") { setLocked(true) })
         bottomBox.addView(menuRow)
         root.addView(bottomBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -493,6 +497,17 @@ class PlayerActivity : Activity() {
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         centerIcon = ImageView(this).apply { visibility = View.GONE }
         root.addView(centerIcon, FrameLayout.LayoutParams(d(76), d(76), Gravity.CENTER))
+        // 🔒锁定后唯一留下的键:右下角半透明圆底,点按解锁;未锁时隐藏
+        lockBtn = TextView(this).apply {
+            text = "🔒"; textSize = 20f; gravity = Gravity.CENTER
+            background = Ui.round(0x66000000, 24, this@PlayerActivity)
+            visibility = View.GONE
+            setOnClickListener { setLocked(false) }
+        }
+        root.addView(lockBtn, FrameLayout.LayoutParams(d(48), d(48),
+            Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = d(16); bottomMargin = d(28)
+        })
         setContentView(root)
 
         // 点屏幕呼出/隐藏控制层;左右滑动快进/快退
@@ -518,6 +533,7 @@ class PlayerActivity : Activity() {
             // 用 onSingleTapConfirmed 而非 onSingleTapUp:系统等双击超时确认是单击才触发,
             // 双击时不会先闪一下控制层;代价是单击显隐延迟约 300ms,可接受。
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (locked) return true // 🔒锁定:单击禁用,不出控制层
                 // 点一下出现,再点一下消失
                 setControls(!controlsShown)
                 if (controlsShown) poke()
@@ -526,6 +542,7 @@ class PlayerActivity : Activity() {
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 // 双击暂停,再双击播放;中央大图标提示,不动控制层显隐
+                if (locked) return true // 🔒锁定:双击禁用
                 if (longPressing || gestureMode.isNotEmpty()) return true
                 val c = ctl() ?: return true
                 val kind = if (c.isPlaying) { c.pause(); PlayIcons.PAUSE }
@@ -546,6 +563,7 @@ class PlayerActivity : Activity() {
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
+                if (locked) return false // 🔒锁定:滑动(快进/音量/亮度)禁用,长按倍速保留
                 if (e1 == null || longPressing) return false
                 val dx = e2.x - e1.x
                 val dy = e2.y - e1.y
@@ -672,7 +690,24 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun setControls(show: Boolean) {
+    /** 🔓/🔒锁定切换:锁定时藏控制层+系统栏,只留右下角🔒;解锁恢复控制层。 */
+    private fun setLocked(on: Boolean) {
+        locked = on
+        if (::lockBtn.isInitialized) lockBtn.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) {
+            handler.removeCallbacks(hideRunnable)
+            setControls(false)
+            showHint("🔒 已锁定,长按快进可用,点🔒解锁", top = true)
+            hideHint(1500)
+        } else {
+            hideHint()
+            setControls(true)
+            poke()
+        }
+    }
+
+    private fun setControls(showIn: Boolean) {
+        val show = showIn && !locked // 🔒锁定时谁都不许把控制层顶出来
         controlsShown = show
         val v = if (show) View.VISIBLE else View.GONE
         topBar.visibility = v; bottomBox.visibility = v
@@ -725,7 +760,7 @@ class PlayerActivity : Activity() {
     /** 有操作就重置自动隐藏计时(4秒)。 */
     private fun poke() {
         handler.removeCallbacks(hideRunnable)
-        handler.postDelayed(hideRunnable, 4000)
+        if (!locked) handler.postDelayed(hideRunnable, 4000)
     }
 
     private fun togglePanel(kind: String) {
