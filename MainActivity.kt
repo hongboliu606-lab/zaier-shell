@@ -63,7 +63,7 @@ class MainActivity : Activity() {
     private var loadSeq = 0 // 丢弃过期分类请求回调
     private lateinit var rootLayout: LinearLayout
     private var setupBox: LinearLayout? = null
-    private lateinit var bigHome: BigHomeView // 大图主页层(设置开关,默认关)
+    private lateinit var bigHome: BigHomeView // 大图主页层(设置开关,默认开)
     private var bigSuppressed = false // 大图里点搜索时临时让开,回搜索前页面恢复
     private var bigManualGrid = false // 爸爸手动返回网格主页后停在网格,点影视/重开开关再进大图
     private var bigExiting = false // 大图淡出动画中,sync别抢着隐藏
@@ -149,6 +149,11 @@ class MainActivity : Activity() {
         CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
+        // 大图主页默认开:老用户升级后也默认进大屏(只迁一次,之后尊重设置开关)
+        if (!prefs().getBoolean("big_home_default_on_v1", false)) {
+            prefs().edit().putBoolean("big_home", true)
+                .putBoolean("big_home_default_on_v1", true).apply()
+        }
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
 
         val root = LinearLayout(this).apply { rootLayout = this
@@ -407,7 +412,7 @@ class MainActivity : Activity() {
             }
         bottom.addView(navBtn("🎬", "影视", true) {
             // 网格主页点影视:开了大图就无缝切回大图,没开就停在网格
-            if (prefs().getBoolean("big_home", false) && items.isNotEmpty()) {
+            if (prefs().getBoolean("big_home", true) && items.isNotEmpty()) {
                 bigManualGrid = false; bigSuppressed = false; syncBigHome()
             }
         })
@@ -506,7 +511,7 @@ class MainActivity : Activity() {
 
         grid.setOnItemClickListener { _, _, pos, _ ->
             // 主页点一个出大屏(开了大图时定位到点的那张);没开大图/搜索结果直接进详情
-            if (prefs().getBoolean("big_home", false) && !searching) {
+            if (prefs().getBoolean("big_home", true) && !searching) {
                 bigManualGrid = false; bigSuppressed = false
                 syncBigHome(); bigHome.selectIndex(pos)
             } else openVod(pos)
@@ -566,7 +571,7 @@ class MainActivity : Activity() {
 
     private fun syncBigHome() {
         if (!::bigHome.isInitialized || bigExiting) return
-        val on = prefs().getBoolean("big_home", false) && !bigSuppressed && !bigManualGrid &&
+        val on = prefs().getBoolean("big_home", true) && !bigSuppressed && !bigManualGrid &&
             !searching && items.isNotEmpty() && setupBox?.visibility != View.VISIBLE
         val wasVisible = bigHome.visibility == View.VISIBLE
         bigHome.visibility = if (on) View.VISIBLE else View.GONE
@@ -607,9 +612,9 @@ class MainActivity : Activity() {
                 loadConfig()
             }
         }
-        val bigPref = prefs().getBoolean("big_home", false)
-        if (lastBigPref != null && bigPref != lastBigPref && bigPref) {
-            bigManualGrid = false; bigSuppressed = false // 设置里重新打开大图,立即进大图
+        val bigPref = prefs().getBoolean("big_home", true)
+        if (bigPref && !searching) {
+            bigManualGrid = false; bigSuppressed = false // 回主页就是大屏效果
         }
         lastBigPref = bigPref
         syncBigHome() // 设置里开关大图主页,回主页立即生效
