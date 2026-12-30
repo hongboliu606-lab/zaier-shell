@@ -513,7 +513,7 @@ class MainActivity : Activity() {
             })
         })
         box.addView(TextView(this).apply {
-            text = "崽儿壳子"; textSize = 34f; gravity = Gravity.CENTER
+            text = "崽播"; textSize = 34f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(18), 0, 0)
         })
