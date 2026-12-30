@@ -631,6 +631,8 @@ class DetailActivity : Activity() {
             putExtra("curLine", curLine)
             putExtra("epIndex", curEp)
             putExtra("vodId", vodId)
+            putExtra("pic", intent.getStringExtra("pic") ?: "")
+            putExtra("siteName", intent.getStringExtra("siteName") ?: "")
             putExtra("vw", vw); putExtra("vh", vh)
         }, 1)
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
