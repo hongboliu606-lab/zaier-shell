@@ -208,7 +208,7 @@ object Ui {
 
     private var exoCache: SimpleCache? = null
 
-    /** 共享磁盘缓存(封顶64MB):只为小屏↔全屏交接和拖动,不整集落盘涨缓存。 */
+    /** 共享磁盘缓存(封顶64MB):只为小屏与全屏交接和拖动,不整集落盘涨缓存。 */
     @Synchronized
     fun cachedFactory(ctx: Context, upstream: DataSource.Factory): DataSource.Factory {
         val cache = exoCache ?: try {
