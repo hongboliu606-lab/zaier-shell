@@ -284,20 +284,11 @@ class SettingsActivity : Activity() {
             showPanel("个性设置") { panelTheme(it) } }
         menuRow("备份恢复", "") { showPanel("备份恢复") { panelBackup(it) } }
         menuRow("DoH", dohName()) { showDohDialog() }
-        menuRow("代理", ShellProxy.summary(this)) {
-            showPanel("代理") { panelProxy(it) } }
+        // 代理收进直连优先栏,点开才显示
         menuRow("直连优先",
-            if (prefs().getBoolean("direct_first", true)) "开" else "关") {
-            val now = !prefs().getBoolean("direct_first", true)
-            prefs().edit().putBoolean("direct_first", now).apply()
-            ShellProxy.apply(this)
-            SpiderManager.clearDohCache()
-            Toast.makeText(this,
-                if (now) "直连优先已开:不走系统代理,DoH 解析,重置自动重试换镜像"
-                else "直连优先已关:跟随系统代理设置",
-                Toast.LENGTH_LONG).show()
-            showMain()
-        }
+            (if (prefs().getBoolean("direct_first", true)) "开" else "关") +
+                " · 代理 " + ShellProxy.summary(this)) {
+            showPanel("直连优先") { panelDirect(it) } }
         menuRow("下拉刷新",
             if (prefs().getBoolean("pull_refresh", true)) "开" else "关") {
             val now = !prefs().getBoolean("pull_refresh", true)
@@ -904,6 +895,29 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- 代理:壳子单独代理(http/socks5) ----------
+    /** 直连优先面板:开关 + 代理设置(收进来,点开才显示)。 */
+    private fun panelDirect(body: LinearLayout) {
+        val c = card()
+        val on = prefs().getBoolean("direct_first", true)
+        c.addView(Ui.chip(this, if (on) "直连优先:开(点关)" else "直连优先:关(点开)", on).apply {
+            setOnClickListener {
+                val now = !prefs().getBoolean("direct_first", true)
+                prefs().edit().putBoolean("direct_first", now).apply()
+                ShellProxy.apply(this@SettingsActivity)
+                SpiderManager.clearDohCache()
+                Toast.makeText(this@SettingsActivity,
+                    if (now) "直连优先已开:不走系统代理,DoH 解析,重置自动重试换镜像"
+                    else "直连优先已关:跟随系统代理设置",
+                    Toast.LENGTH_LONG).show()
+                showPanel("直连优先") { panelDirect(it) }
+            }
+        })
+        c.addView(hintLabel("开:不走系统代理、DoH 解析、连接重置自动重试换镜像;关:跟随系统代理。下方可填壳子自己的代理。").apply {
+            setPadding(0, dp(8), 0, 0) })
+        body.addView(c)
+        panelProxy(body)
+    }
+
     private fun panelProxy(body: LinearLayout) {
         val cardP = card()
         cardP.addView(hintLabel("填代理地址,壳子的接口/源/直播/海报/更新/播放都走它," +
