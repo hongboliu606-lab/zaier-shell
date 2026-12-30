@@ -10,6 +10,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.os.Build
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -205,6 +207,20 @@ object Ui {
     var handedPlayer: ExoPlayer? = null
     var handedUrl: String = ""
     var handedHeader: String = ""
+    /** 详情页是否还活着:全屏交回播放器前确认,详情已销毁就直接释放免得后台出声。 */
+    var detailAlive: Boolean = false
+
+    /** 释放交接中无人接管的播放器(退主页/小窗关闭后残留声音的兜底)。 */
+    fun releaseHanded() {
+        val p = handedPlayer ?: return
+        handedPlayer = null; handedUrl = ""; handedHeader = ""
+        try { p.stop() } catch (e: Exception) { }
+        try { p.release() } catch (e: Exception) { }
+    }
+
+    /** 播放音频属性:开音频焦点管理,退后台/被其它应用抢焦点时自动停。 */
+    fun audioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
 
     private var exoCache: SimpleCache? = null
 
