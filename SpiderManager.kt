@@ -159,16 +159,22 @@ object SpiderManager {
                 val dir = File(ctx.filesDir, "spiders").apply { mkdirs() }
                 val file = File(dir, key.replace(Regex("[^A-Za-z0-9_.-]"), "_") + ".py")
                 if (file.exists() && file.length() > 0) {
+                    // 缓存若是加密格式先解开(正常写的是明文)
+                    val cached = file.readBytes()
+                    if (ZaierCrypto.isEncrypted(cached))
+                        file.writeBytes(ZaierCrypto.maybeDecrypt(cached))
                     // 缓存优先秒开;后台刷新源文件,下次进站用新版
                     proxyExecutor.execute {
                         try {
-                            val bytes = httpGetBytes(apiUrl, 15000)
+                            val bytes = ZaierCrypto.maybeDecrypt(
+                                httpGetBytes(apiUrl, 15000))
                             if (bytes.isNotEmpty() &&
                                 !bytes.contentEquals(file.readBytes())) file.writeBytes(bytes)
                         } catch (e: Exception) { }
                     }
                 } else {
-                    val bytes = httpGetBytes(apiUrl, 15000)
+                    val bytes = ZaierCrypto.maybeDecrypt(
+                        httpGetBytes(apiUrl, 15000))
                     if (bytes.isNotEmpty()) file.writeBytes(bytes)
                 }
                 val ret = runner().callAttr("load", key, file.absolutePath, extend).toString()
@@ -326,7 +332,9 @@ object SpiderManager {
      * 再试图片尾巴追加的 Base64 段解码后解析。
      */
     fun parseConfig(bytes: ByteArray): JSONObject {
-        val cfg = parseJsonText(String(bytes, Charsets.UTF_8), 0)
+        // 崽播加密接口自动解密;明文接口原样兼容
+        val plain = ZaierCrypto.maybeDecrypt(bytes)
+        val cfg = parseJsonText(String(plain, Charsets.UTF_8), 0)
             ?: throw Exception("配置不是有效 JSON(可能是网页或已失效)")
         return normalizeConfig(cfg)
     }
@@ -686,21 +694,24 @@ object SpiderManager {
      * 再加 gh-proxy.com/gh-proxy.org。非 GitHub 地址只有原地址。
      */
     private fun cdnCandidates(url: String): List<String> {
-        val out = mutableListOf(url)
+        val out = mutableListOf<String>()
         try {
             val u = URL(url)
             val seg = u.path.trim('/').split('/')
             when (u.host.lowercase()) {
                 "raw.githubusercontent.com" -> if (seg.size >= 4) {
+                    // 国内直连优先:jsDelivr 在前,raw 兜底,再 gh-proxy
                     val jsd = "https://cdn.jsdelivr.net/gh/${seg[0]}/${seg[1]}" +
                         "@${seg[2]}/" + seg.drop(3).joinToString("/") +
                         (if (u.query.isNullOrEmpty()) "" else "?${u.query}")
                     out.add(jsd)
+                    out.add(url)
                     out.add("https://gh-proxy.com/$url")
                     out.add("https://gh-proxy.org/$url")
                 }
                 "cdn.jsdelivr.net" -> if (seg.size >= 4 && seg[0] == "gh" &&
                         seg[2].contains('@')) {
+                    out.add(url)
                     val repo = seg[2].substringBefore('@')
                     val branch = seg[2].substringAfter('@')
                     out.add("https://raw.githubusercontent.com/${seg[1]}/" +
@@ -709,11 +720,13 @@ object SpiderManager {
                     out.add("https://gh-proxy.com/$url")
                 }
                 "github.com" -> {
+                    out.add(url)
                     out.add("https://gh-proxy.com/$url")
                     out.add("https://gh-proxy.org/$url")
                 }
             }
         } catch (e: Exception) { }
+        if (out.isEmpty()) out.add(url)
         return out.distinct()
     }
 
