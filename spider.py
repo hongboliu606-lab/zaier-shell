@@ -237,3 +237,5 @@ class Spider(object):
         if callable(fn):
             return fn(param)
         return [502, "text/plain", "no proxy"]
+
+# 2026-12-30 搜索并行+直连404重试(默认UA)
