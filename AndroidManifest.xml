@@ -14,6 +14,10 @@
     <queries>
         <package android:name="idm.internet.download.manager.plus" />
         <package android:name="idm.internet.download.manager" />
+        <!-- 系统语音识别(搜索页语音/Ai语音) -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
     </queries>
     <application
         android:label="崽播"
