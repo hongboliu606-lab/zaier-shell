@@ -1,4 +1,5 @@
 package com.zaier.shell
+// 设置页(大图主页开关已去掉,主页就是普通网格)
 
 import android.app.Activity
 import android.content.Intent
