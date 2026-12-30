@@ -1440,9 +1440,16 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     saveUrl(url)
                     urlEdit?.setText(url)
-                    renderHist()
+                    // 点选历史接口直接跳主页加载
+                    prefs().edit().putBoolean("force_reload_config", true).apply()
                     Toast.makeText(this@SettingsActivity,
-                        "已切换,返回首页加载", Toast.LENGTH_SHORT).show()
+                        "已切换,回首页加载", Toast.LENGTH_SHORT).show()
+                    startActivity(Intent(this@SettingsActivity,
+                        MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    })
+                    finish()
                 }
             })
             row.addView(TextView(this).apply {
