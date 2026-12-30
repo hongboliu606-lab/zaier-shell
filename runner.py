@@ -4,9 +4,22 @@ import importlib.util
 import os
 import json
 import sys
+import threading
 import traceback
 
 _spiders = {}
+_load_lock = threading.Lock()
+_key_locks = {}
+_key_locks_guard = threading.Lock()
+
+
+def _lock_for(key):
+    with _key_locks_guard:
+        lock = _key_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _key_locks[key] = lock
+        return lock
 
 
 def _jsonable(obj):
@@ -22,6 +35,11 @@ def _jsonable(obj):
 
 
 def load(key, path, extend=""):
+    with _load_lock:
+        return _load_locked(key, path, extend)
+
+
+def _load_locked(key, path, extend=""):
     """按文件路径动态加载 Spider 并实例化;同 key 重复加载直接复用。"""
     if key in _spiders:
         return json.dumps({"ok": True, "name": _safe_name(_spiders[key])})
