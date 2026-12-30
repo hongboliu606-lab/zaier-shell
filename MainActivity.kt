@@ -627,7 +627,8 @@ class MainActivity : Activity() {
         val arr = cfg.optJSONArray("sites") ?: JSONArray()
         sites = arr
         if (!switch) return // 后台刷新只更新站列表,不打断正在看的站
-        val lastKey = prefs().getString("lastSiteKey", "") ?: ""
+        val lastKey = prefs().getString("lastSiteKey_" + configUrl.hashCode(), null)
+            ?: prefs().getString("lastSiteKey", "") ?: ""
         var pick: JSONObject? = null
         for (i in 0 until arr.length()) {
             val s = arr.optJSONObject(i) ?: continue
@@ -670,7 +671,8 @@ class MainActivity : Activity() {
         curSite = site
         curKey = site.optString("key", "site")
         siteNameTv.text = site.optString("name", "站点")
-        prefs().edit().putString("lastSiteKey", curKey).apply()
+        prefs().edit().putString("lastSiteKey", curKey)
+            .putString("lastSiteKey_" + configUrl.hashCode(), curKey).apply()
         items.clear(); adapter.notifyDataSetChanged()
         catRow.removeAllViews()
         searchSnapshot = null; searching = false; curCatIndex = -1; curTid = null; curPage = 1
