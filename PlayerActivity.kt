@@ -525,20 +525,34 @@ class PlayerActivity : Activity() {
             bottomMargin = d(96)
         })
 
-        // 控制层让出状态栏/导航栏,视频本身保持全屏
+        // 控制层让出状态栏/导航栏/刘海,视频本身保持全屏。
+        // 横屏时导航栏在左右一侧,只让上下会把顶栏竖屏/⋮和底部收藏/模式/锁定挤出屏幕,
+        // 左右 inset 必须一起让,图标才全部可见可点。
         root.setOnApplyWindowInsetsListener { _, insets ->
-            val top: Int; val bottom: Int
+            var top = 0; var bottom = 0; var left = 0; var right = 0
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-                top = bars.top; bottom = bars.bottom
+                val cut = insets.getInsets(android.view.WindowInsets.Type.displayCutout())
+                top = maxOf(bars.top, cut.top); bottom = maxOf(bars.bottom, cut.bottom)
+                left = maxOf(bars.left, cut.left); right = maxOf(bars.right, cut.right)
             } else {
                 @Suppress("DEPRECATION") top = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION") bottom = insets.systemWindowInsetBottom
+                @Suppress("DEPRECATION") left = insets.systemWindowInsetLeft
+                @Suppress("DEPRECATION") right = insets.systemWindowInsetRight
             }
-            topBar.setPadding(d(6), d(4) + top, d(6), d(4))
-            bottomBox.setPadding(0, 0, 0, bottom)
-            (panel.layoutParams as FrameLayout.LayoutParams).bottomMargin = d(96) + bottom
+            topBar.setPadding(d(6) + left, d(4) + top, d(6) + right, d(4))
+            bottomBox.setPadding(left, 0, right, bottom)
+            (panel.layoutParams as FrameLayout.LayoutParams).apply {
+                bottomMargin = d(96) + bottom; leftMargin = left; rightMargin = right
+            }
             panel.requestLayout()
+            if (::lockBtn.isInitialized) {
+                (lockBtn.layoutParams as FrameLayout.LayoutParams).apply {
+                    rightMargin = d(16) + right; bottomMargin = d(28) + bottom
+                }
+                lockBtn.requestLayout()
+            }
             insets
         }
         hint = TextView(this).apply {
