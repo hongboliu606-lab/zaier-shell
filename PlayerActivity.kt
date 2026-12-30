@@ -1380,6 +1380,7 @@ class PlayerActivity : Activity() {
         player?.release()
         lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
+            .setAudioAttributes(Ui.audioAttributes(), true)
             .setLoadControl(Ui.loadControl())
             .setRenderersFactory(DefaultRenderersFactory(this)
                 .setMediaCodecSelector(codecSelector())
@@ -1984,6 +1985,10 @@ class PlayerActivity : Activity() {
     override fun onStop() {
         super.onStop()
         saveProgress()
+        if (isFinishing) { // 小窗点关闭/退出:停干净
+            try { ctl()?.pause() } catch (e: Exception) { }
+            return
+        }
         if (android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode) return
         ctl()?.pause()
     }
@@ -2000,13 +2005,21 @@ class PlayerActivity : Activity() {
         // 先取进度/播放状态再交接播放器(player 置空后 ctl() 取不到,回小屏进度会丢)
         val backPos = ctl()?.currentPosition ?: 0L
         val backPlaying = ctl()?.isPlaying == true
-        // EXO 实例交回详情页复用,回小屏缓冲不断
-        if (kernel == "exo" && player != null) {
+        sniffToken++; sniffCancel?.invoke(); sniffCancel = null
+        // EXO 实例交回详情页复用,回小屏缓冲不断;但小窗关闭/详情已销毁时没人接管,
+        // 交出去就会后台一直出声,这种直接释放
+        val inPip = android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+        if (kernel == "exo" && player != null && Ui.detailAlive && !inPip) {
             exoListener?.let { player?.removeListener(it) }
             analyticsListener?.let { player?.removeAnalyticsListener(it) }
             Ui.handedPlayer = player; Ui.handedUrl = curUrl; Ui.handedHeader = curHeader
             playerView.player = null
             player = null
+        } else {
+            try { player?.stop() } catch (e: Exception) { }
+            player?.release(); player = null
+            ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }; ijk = null
+            stopMpv()
         }
         // 把当前集/进度/倍速/播放状态带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
@@ -2023,8 +2036,8 @@ class PlayerActivity : Activity() {
     override fun onDestroy() {
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         saveProgress()
-        handler.removeCallbacks(saveRunnable)
-        handler.removeCallbacks(hideRunnable)
+        handler.removeCallbacksAndMessages(null)
+        try { player?.stop() } catch (e: Exception) { }
         player?.release()
         player = null
         ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }
