@@ -504,7 +504,13 @@ class MainActivity : Activity() {
         frame.addView(filterBtn)
         setContentView(frame)
 
-        grid.setOnItemClickListener { _, _, pos, _ -> openVod(pos) }
+        grid.setOnItemClickListener { _, _, pos, _ ->
+            // 主页点一个出大屏(开了大图时定位到点的那张);没开大图/搜索结果直接进详情
+            if (prefs().getBoolean("big_home", false) && !searching) {
+                bigManualGrid = false; bigSuppressed = false
+                syncBigHome(); bigHome.selectIndex(pos)
+            } else openVod(pos)
+        }
         if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
             siteNameTv.text = "未设置接口"
             status.text = "请先填接口地址"
