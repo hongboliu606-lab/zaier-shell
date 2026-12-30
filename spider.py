@@ -2,6 +2,7 @@
 # getProxyUrl 必须带 siteKey,壳子靠它把海报代理请求转回对应源(key 与配置登记一致)。
 # 兼容 FongMi 基类:net.req/json/cached/batch/map/clearCache/getCookie/setCookie/sleep,local.get/set/delete。
 # requests 已自动解压 gzip/deflate,返回头里去掉 Content-Encoding,防源二次解压报错。
+# net.req 的 POST 正文有的源写 options.body(半糖直播登录),须与 data 等同;IP 直连 https 多自签证书,verify=False 与 FongMi 一致。
 class _Local(object):
     """FongMi 基类 local 存储:进程内字典(域名缓存等),get/set/delete。"""
     _store = {}
@@ -27,10 +28,16 @@ class _Net(object):
         options = options or {}
         try:
             import requests
+            try:
+                requests.packages.urllib3.disable_warnings()
+            except Exception:
+                pass
             method = str(options.get("method") or "GET").upper()
             timeout = float(options.get("timeout") or 10000) / 1000.0
             headers = dict(options.get("headers") or {})
             data = options.get("data")
+            if data is None:
+                data = options.get("body")
             kw = {}
             if str(options.get("postType") or "").lower() == "json" and data is not None:
                 kw["json"] = data
@@ -39,7 +46,8 @@ class _Net(object):
             cookie = self._cookies.get(self._host(url))
             if cookie and not any(k.lower() == "cookie" for k in headers):
                 headers["Cookie"] = cookie
-            r = requests.request(method, url, headers=headers, timeout=timeout, **kw)
+            r = requests.request(method, url, headers=headers, timeout=timeout,
+                                 verify=False, **kw)
             resp_headers = {k: v for k, v in r.headers.items()
                             if k.lower() != "content-encoding"}
             return {"code": r.status_code, "content": r.content,
