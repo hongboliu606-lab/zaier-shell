@@ -49,7 +49,7 @@ import kotlin.math.abs
 
 /**
  * 全屏播放页:点屏幕呼出/隐藏控制层(顶部标题+返回、中间上/下集+播放暂停、
- * 底部进度条+菜单行 选集/内核/解码/倍速/画幅/🔓锁定),几秒无操作自动隐藏。
+ * 底部进度条+菜单行 选集/内核/解码/倍速/画幅/☆收藏/🔁循环顺序/🔓锁定),几秒无操作自动隐藏。
  * 🔒锁定后沉浸式:控制层全藏、单击/双击/滑动禁用,只留右下角🔒点按解锁,长按倍速保留。
  * 顶栏 ⋮ 开功能菜单(清晰度/弹幕/下载/画幅/投屏/小窗/设置,与首页共用 PlayerMenu)。
  * 保留左右滑动快进、横竖屏、进度拖动;底部进度条拉满整行(无快进/快退按钮)。
@@ -81,6 +81,9 @@ class PlayerActivity : Activity() {
     private lateinit var panel: FrameLayout
     private lateinit var lockBtn: TextView // 🔒锁定后右下角浮动解锁键
     private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
+    private lateinit var favMenuBtn: TextView  // ☆/★收藏当前剧
+    private lateinit var loopMenuBtn: TextView // 🔂单集循环 / 🔁顺序下一集
+    private var loopOne = false  // true=单集循环,false=顺序播放,设置 loop_one 记住
     private var panelKind = ""   // ep / exo / speed / ratio / quality / ""
     private var lines = listOf<Pair<String, List<Pair<String, String>>>>() // 全部线路(详情页传入)
     private var curLine = 0
@@ -217,6 +220,12 @@ class PlayerActivity : Activity() {
         val id = curProgressId()
         if (id.isNotEmpty()) Store.clearProgress(this, id)
         if (key.isEmpty()) return // 直播流结束不自动换台
+        if (loopOne) { // 🔂单集循环:重播当前集,不走下一集
+            Toast.makeText(this, "单集循环", Toast.LENGTH_SHORT).show()
+            if (epIndex in episodes.indices) resolveAndPlay(epIndex, 0L)
+            else { endedHandled = false; ctl()?.seekTo(0L); ctl()?.play() }
+            return
+        }
         val autoNext = getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_next", true)
         if (autoNext && epIndex + 1 < episodes.size) {
             Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
@@ -316,6 +325,8 @@ class PlayerActivity : Activity() {
         if (curLine !in lines.indices) curLine = 0
         danmakuOn = getSharedPreferences("zaier", MODE_PRIVATE)
             .getBoolean("danmaku_on", false)
+        loopOne = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getBoolean("loop_one", false)
         ratio = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("player_ratio", "裁剪") ?: "裁剪"
         kernel = getSharedPreferences("zaier", MODE_PRIVATE)
@@ -441,25 +452,41 @@ class PlayerActivity : Activity() {
             setBackgroundColor(0x66000000)
             setPadding(d(6), d(1), d(6), d(3))
         }
-        fun menu(label: String, click: () -> Unit): TextView =
+        fun menu(label: String, w: Float = 1f, click: () -> Unit): TextView =
             menuText(label, 13f).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setPadding(d(2), d(4), d(2), d(5))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, -2, w)
                 setOnClickListener { click(); poke() }
             }
         menuRow.addView(menu("选集") { togglePanel("ep") })
-        kernelMenuBtn = menu("内核${kernel.uppercase()}") { togglePanel("kernel") }
+        kernelMenuBtn = menu("内核${kernel.uppercase()}", 1.4f) { togglePanel("kernel") }
         menuRow.addView(kernelMenuBtn)
-        decodeMenuBtn = menu("解码$decodeMode") { togglePanel("decode") }
+        decodeMenuBtn = menu("解码$decodeMode", 1.1f) { togglePanel("decode") }
         menuRow.addView(decodeMenuBtn)
-        speedMenuBtn = menu("倍速${speedLabel(speed)}") { togglePanel("speed") }
+        speedMenuBtn = menu("倍速${speedLabel(speed)}", 1.1f) { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
-        ratioMenuBtn = menu("画幅$ratio") { togglePanel("ratio") }
+        ratioMenuBtn = menu("画幅$ratio", 1.1f) { togglePanel("ratio") }
         menuRow.addView(ratioMenuBtn)
+        // 锁定前面:收藏当前剧 / 循环↔顺序切换,图标位窄一点给文字项让宽
+        favMenuBtn = menu(if (Store.isFav(this, key, vodId)) "★" else "☆", 0.7f) {
+            toggleFav()
+        }.apply { textSize = 17f }
+        menuRow.addView(favMenuBtn)
+        loopMenuBtn = menu(if (loopOne) "🔂" else "🔁", 0.7f) {
+            loopOne = !loopOne
+            getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                .putBoolean("loop_one", loopOne).apply()
+            loopMenuBtn.text = if (loopOne) "🔂" else "🔁"
+            Toast.makeText(this,
+                if (loopOne) "单集循环:播完重播这一集" else "顺序播放:播完自动下一集",
+                Toast.LENGTH_SHORT).show()
+        }.apply { textSize = 15f }
+        menuRow.addView(loopMenuBtn)
         // 原「刷新」位换锁定:🔓点按进🔒沉浸锁定(解锁键是右下角浮动🔒)
-        menuRow.addView(menu("🔓") { setLocked(true) })
+        menuRow.addView(menu("🔓", 0.7f) { setLocked(true) }
+            .apply { textSize = 15f })
         bottomBox.addView(menuRow)
         root.addView(bottomBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -687,6 +714,25 @@ class PlayerActivity : Activity() {
         // 选集面板开着时同步高亮
         if (::panel.isInitialized && panelKind == "ep" && panel.visibility == View.VISIBLE) {
             panelKind = ""; togglePanel("ep")
+        }
+    }
+
+    /** ☆/★收藏当前剧:已收藏再点取消。 */
+    private fun toggleFav() {
+        if (key.isEmpty() || vodId.isEmpty()) {
+            Toast.makeText(this, "当前播放不能收藏", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Store.isFav(this, key, vodId)) {
+            Store.removeFav(this, key, vodId)
+            favMenuBtn.text = "☆"
+            Toast.makeText(this, "已取消收藏", Toast.LENGTH_SHORT).show()
+        } else {
+            Store.addFav(this, Store.item(key, vodId, vodName,
+                intent.getStringExtra("pic") ?: "",
+                intent.getStringExtra("siteName") ?: "", apiUrl, ext))
+            favMenuBtn.text = "★"
+            Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
         }
     }
 
