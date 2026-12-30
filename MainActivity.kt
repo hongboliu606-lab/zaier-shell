@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private var loadSeq = 0 // 丢弃过期分类请求回调
     private lateinit var rootLayout: LinearLayout
     private var setupBox: LinearLayout? = null
+    private lateinit var bigHome: BigHomeView // 大图主页层(设置开关,默认关)
+    private var bigSuppressed = false // 大图里点搜索时临时让开,回搜索前页面恢复
     private lateinit var filterBtn: FrameLayout // 右下漏斗悬浮钮
     private lateinit var filterBadge: TextView
     private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
@@ -179,6 +181,7 @@ class MainActivity : Activity() {
         topBar.addView(iconBtn("🔍", 16f) {
             searchRow.visibility = if (searchRow.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             if (searchRow.visibility == View.VISIBLE) searchEdit.requestFocus()
+            else { bigSuppressed = false; syncBigHome() } // 收起搜索,大图主页回来
         })
         topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
@@ -407,6 +410,28 @@ class MainActivity : Activity() {
         // 右下漏斗悬浮钮:当前分类有细分类筛选时才显示
         val frame = FrameLayout(this)
         frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        // 大图主页层盖在原主页上(开关关时完全隐藏,原主页照旧)
+        bigHome = BigHomeView(this, object : BigHomeView.Callbacks {
+            override fun onOpen(pos: Int) = openVod(pos)
+            override fun onLive() {
+                startActivity(Intent(this@MainActivity, LiveActivity::class.java)) }
+            override fun onSettings() {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
+            override fun onCategory() = showCategoryPanel()
+            override fun onSite() = showSitePicker()
+            override fun onSearch() {
+                bigSuppressed = true; syncBigHome()
+                searchRow.visibility = View.VISIBLE
+                searchEdit.requestFocus()
+            }
+            override fun onFav() = Store.showList(this@MainActivity, "收藏", "favs")
+            override fun onMenu() = showTopMenu()
+            override fun onNearEnd() = loadMore()
+        }).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        frame.addView(bigHome)
         filterBtn = FrameLayout(this).apply {
             visibility = View.GONE
             background = Ui.round(Color.parseColor("#E6E0F5"), 16, this@MainActivity)
@@ -470,40 +495,55 @@ class MainActivity : Activity() {
         frame.addView(filterBtn)
         setContentView(frame)
 
-        grid.setOnItemClickListener { _, _, pos, _ ->
-            val vod = items.getOrNull(pos) ?: return@setOnItemClickListener
-            // 全局搜索结果带各自站点信息;普通列表用当前站
-            val itemKey = vod.optString("_siteKey").ifEmpty { curKey }
-            val itemSiteName = vod.optString("_siteName")
-                .ifEmpty { curSite?.optString("name") ?: "" }
-            val itemApi = vod.optString("_apiUrl")
-                .ifEmpty { curSite?.let { apiUrlOf(it) } ?: "" }
-            val itemExt = if (vod.has("_ext")) vod.optString("_ext")
-                          else curSite?.let { extOf(it) } ?: ""
-            fun openDetail() {
-                startActivity(Intent(this, DetailActivity::class.java).apply {
-                    putExtra("key", itemKey)
-                    putExtra("vodId", vod.optString("vod_id"))
-                    putExtra("vodName", vod.optString("vod_name"))
-                    putExtra("siteName", itemSiteName)
-                    putExtra("apiUrl", itemApi)
-                    putExtra("ext", itemExt)
-                    putExtra("pic", vod.optString("vod_pic"))
-                })
-            }
-            if (itemKey == curKey || itemApi.isEmpty()) openDetail()
-            else {
-                status.text = "正在加载源「$itemSiteName」…"
-                SpiderManager.loadSpider(this, itemKey, itemApi, itemExt) { err ->
-                    if (err != null) status.text = "源加载失败: $err" else openDetail()
-                }
-            }
-        }
+        grid.setOnItemClickListener { _, _, pos, _ -> openVod(pos) }
         if (configUrl.isEmpty()) {
             siteNameTv.text = "未设置接口"
             status.text = "请先填接口地址"
             showSetup()
         } else loadConfig()
+    }
+
+    /** 点海报进详情(网格与大图主页共用):全局搜索结果带各自站点信息,普通列表用当前站。 */
+    private fun openVod(pos: Int) {
+        val vod = items.getOrNull(pos) ?: return
+        // 全局搜索结果带各自站点信息;普通列表用当前站
+        val itemKey = vod.optString("_siteKey").ifEmpty { curKey }
+        val itemSiteName = vod.optString("_siteName")
+            .ifEmpty { curSite?.optString("name") ?: "" }
+        val itemApi = vod.optString("_apiUrl")
+            .ifEmpty { curSite?.let { apiUrlOf(it) } ?: "" }
+        val itemExt = if (vod.has("_ext")) vod.optString("_ext")
+                      else curSite?.let { extOf(it) } ?: ""
+        fun openDetail() {
+            startActivity(Intent(this, DetailActivity::class.java).apply {
+                putExtra("key", itemKey)
+                putExtra("vodId", vod.optString("vod_id"))
+                putExtra("vodName", vod.optString("vod_name"))
+                putExtra("siteName", itemSiteName)
+                putExtra("apiUrl", itemApi)
+                putExtra("ext", itemExt)
+                putExtra("pic", vod.optString("vod_pic"))
+            })
+        }
+        if (itemKey == curKey || itemApi.isEmpty()) openDetail()
+        else {
+            status.text = "正在加载源「$itemSiteName」…"
+            SpiderManager.loadSpider(this, itemKey, itemApi, itemExt) { err ->
+                if (err != null) status.text = "源加载失败: $err" else openDetail()
+            }
+        }
+    }
+
+    /** 大图主页显隐同步:开关开+有列表+不在搜索/空壳页才盖上,数据跟当前列表走。 */
+    private fun syncBigHome() {
+        if (!::bigHome.isInitialized) return
+        val on = prefs().getBoolean("big_home", false) && !bigSuppressed &&
+            !searching && items.isNotEmpty() && setupBox?.visibility != View.VISIBLE
+        bigHome.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) bigHome.setItems(items,
+            curSite?.optString("name")?.ifEmpty { siteNameTv.text.toString() }
+                ?: siteNameTv.text.toString())
+        updateFilterBtn()
     }
 
     override fun onResume() {
@@ -531,6 +571,7 @@ class MainActivity : Activity() {
                 loadConfig()
             }
         }
+        syncBigHome() // 设置里开关大图主页,回主页立即生效
     }
 
     /** 空壳默认启动页:崽壳图标+名字+填接口入口,背景随主题渐变。 */
@@ -543,6 +584,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSetup() {
+        if (::bigHome.isInitialized) bigHome.visibility = View.GONE
         (catRow.parent as? View)?.visibility = View.GONE
         searchRow.visibility = View.GONE
         gridWrap.visibility = View.GONE
@@ -1199,7 +1241,7 @@ class MainActivity : Activity() {
         val snap = searchSnapshot ?: return false
         searchSnapshot = null
         searchSeq++; loadSeq++ // 作废未完成的搜索/加载回调
-        searching = false; loadingPage = false
+        searching = false; loadingPage = false; bigSuppressed = false
         curTid = snap.tid; curPage = snap.page; hasMore = snap.hasMore
         curCatIndex = snap.catIndex
         items.clear(); items.addAll(snap.items)
@@ -1263,6 +1305,7 @@ class MainActivity : Activity() {
         if (searchRow.visibility == View.VISIBLE) {
             searchRow.visibility = View.GONE
             hideKeyboard()
+            bigSuppressed = false; syncBigHome()
             return
         }
         super.onBackPressed()
@@ -1279,7 +1322,7 @@ class MainActivity : Activity() {
     private fun doLocalSearch(kw: String) {
         if (curKey.isEmpty()) return
         searching = true; hasMore = false; loadSeq++; loadingPage = false
-        updateFilterBtn()
+        updateFilterBtn(); syncBigHome() // 搜索结果用网格看,大图让开
         val seq = ++searchSeq
         status.text = "正在搜索「$kw」…"
         SpiderManager.call(curKey, "searchContent", JSONArray().put(kw).put(false)) { result, err ->
@@ -1544,7 +1587,8 @@ class MainActivity : Activity() {
 
     private fun updateFilterBtn() {
         if (!::filterBtn.isInitialized) return
-        val show = !searching && curTid != null && filterGroupsFor(curTid).isNotEmpty()
+        val show = !searching && curTid != null && filterGroupsFor(curTid).isNotEmpty() &&
+            !(::bigHome.isInitialized && bigHome.visibility == View.VISIBLE)
         filterBtn.visibility = if (show) View.VISIBLE else View.GONE
         val n = curTid?.let { selectedFilters[it]?.values?.count { v -> v.isNotEmpty() } } ?: 0
         filterBadge.text = n.toString()
@@ -1676,6 +1720,10 @@ class MainActivity : Activity() {
             Color.parseColor("#5C6BC0"), Color.parseColor("#8D6E63"),
             Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
             Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
+        override fun notifyDataSetChanged() {
+            super.notifyDataSetChanged()
+            syncBigHome() // 列表一变大图主页跟着变(换分类/追加/搜索恢复)
+        }
         override fun getCount() = items.size
         override fun getItem(pos: Int) = items[pos]
         override fun getItemId(pos: Int) = pos.toLong()
