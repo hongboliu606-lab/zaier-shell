@@ -27,6 +27,8 @@ class SettingsActivity : Activity() {
     private fun dp(v: Int) = Ui.dp(this, v)
 
     private lateinit var body: LinearLayout
+    private lateinit var scrollView: ScrollView
+    private var mainScrollY = 0
     private lateinit var titleTv: TextView
     private var inPanel = false
 
@@ -99,6 +101,7 @@ class SettingsActivity : Activity() {
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
+        scrollView = scroll
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(8), dp(18), dp(20))
@@ -250,6 +253,9 @@ class SettingsActivity : Activity() {
 
     /** 主列表(参考图顺序)。 */
     private fun showMain() {
+        // 选档/开关/回车后刷新停留在当前位置,不滚回顶部;从子面板返回恢复主列表位置
+        val keepY = if (::scrollView.isInitialized)
+            (if (inPanel) mainScrollY else scrollView.scrollY) else 0
         inPanel = false
         titleTv.text = "设置"
         body.removeAllViews()
@@ -310,14 +316,18 @@ class SettingsActivity : Activity() {
         refreshCacheRow()
         menuRow("版本", versionName()) { showPanel("版本") { panelVersion(it) } }
         menuRow("关于", "mobile-arm64_v8a") { showPanel("关于") { panelAbout(it) } }
+        if (::scrollView.isInitialized && keepY > 0)
+            scrollView.post { scrollView.scrollTo(0, keepY) }
     }
 
     /** 子面板:标题变「‹ 名称」,内容填进 body,点标题/返回回主列表。 */
     private fun showPanel(name: String, build: (LinearLayout) -> Unit) {
+        if (!inPanel && ::scrollView.isInitialized) mainScrollY = scrollView.scrollY
         inPanel = true
         titleTv.text = "‹ $name"
         body.removeAllViews()
         build(body)
+        if (::scrollView.isInitialized) scrollView.post { scrollView.scrollTo(0, 0) }
     }
 
     // ---------- 点播:接口地址/历史 ----------
@@ -1351,6 +1361,8 @@ class SettingsActivity : Activity() {
         val cur = prefs().getFloat(key, def)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun render(sel: Float) {
+            val hsv = row.parent as? HorizontalScrollView
+            val keepX = hsv?.scrollX ?: 0
             row.removeAllViews()
             speeds.forEach { s ->
                 val label = if (s == s.toInt().toFloat()) "${s.toInt()}x" else "${s}x"
@@ -1363,6 +1375,7 @@ class SettingsActivity : Activity() {
                     }
                 })
             }
+            if (keepX > 0) hsv?.post { hsv.scrollTo(keepX, 0) }
         }
         render(cur)
         return HorizontalScrollView(this).apply {
@@ -1375,6 +1388,8 @@ class SettingsActivity : Activity() {
                           onPick: (String) -> Unit): HorizontalScrollView {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun render(sel: String) {
+            val hsv = row.parent as? HorizontalScrollView
+            val keepX = hsv?.scrollX ?: 0
             row.removeAllViews()
             options.forEach { o ->
                 row.addView(Ui.chip(this, o, o == sel).apply {
@@ -1383,6 +1398,7 @@ class SettingsActivity : Activity() {
                     setOnClickListener { onPick(o); render(o) }
                 })
             }
+            if (keepX > 0) hsv?.post { hsv.scrollTo(keepX, 0) }
         }
         render(cur)
         return HorizontalScrollView(this).apply {
