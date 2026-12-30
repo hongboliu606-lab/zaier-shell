@@ -68,6 +68,9 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private var programmaticSelect = false // 点上下排/网格定位时,滚动联动不抢选中
     private val cells = mutableListOf<FrameLayout>()
     private val borders = mutableListOf<View>()
+    private val cellImages = mutableListOf<ImageView>()
+    private val cellPics = mutableListOf<String>()
+    private val cellLoaded = mutableListOf<Boolean>()
 
     private val cellW get() = dp(72)
     private val cellH get() = dp(100)
@@ -338,6 +341,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         val append = firstId == renderedFirstId && items.size >= renderedCount
         if (!append) {
             rows.forEach { it.removeAllViews() }; cells.clear(); borders.clear()
+            cellImages.clear(); cellPics.clear(); cellLoaded.clear()
             renderedCount = 0; selected = minOf(1, items.size - 1) // 中间排第一张
         }
         for (i in renderedCount until items.size) addCell(i)
@@ -403,11 +407,12 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
             layoutParams = LayoutParams(-1, -1)
         })
-        poster.addView(ImageView(context).apply {
+        val posterIv = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = LayoutParams(-1, -1)
-            ImageLoader.load(this, vod.optString("vod_pic"))
-        })
+            // 懒加载:滑到附近才下图,不一次拉全列表海报(卡顿大头)
+        }
+        poster.addView(posterIv)
         val border = View(context).apply {
             layoutParams = LayoutParams(-1, -1)
         }
@@ -415,8 +420,13 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         cell.addView(poster)
         rows[i % 3].addView(cell)
         // cells/borders 按下标对齐:追加顺序即下标顺序
-        while (cells.size < i) { cells.add(cell); borders.add(border) }
+        while (cells.size < i) {
+            cells.add(cell); borders.add(border)
+            cellImages.add(posterIv); cellPics.add(""); cellLoaded.add(true)
+        }
         cells.add(cell); borders.add(border)
+        cellImages.add(posterIv); cellPics.add(vod.optString("vod_pic"))
+        cellLoaded.add(false)
     }
 
     private fun scrollToIndex(i: Int, smooth: Boolean) {
@@ -450,7 +460,20 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         }
     }
 
+    /** 只加载中心列附近 ±4 列的海报,滑到哪加载到哪。 */
+    private fun ensureImages(centerCol: Int) {
+        val from = maxOf(0, (centerCol - 4) * 3)
+        val to = minOf(cellImages.size - 1, (centerCol + 5) * 3 - 1)
+        for (i in from..to) {
+            if (!cellLoaded[i]) {
+                cellLoaded[i] = true
+                ImageLoader.load(cellImages[i], cellPics[i])
+            }
+        }
+    }
+
     private fun applyTransforms(frac: Float) {
+        ensureImages(frac.roundToInt())
         val centerCol = frac.roundToInt()
         for (i in cells.indices) {
             val col = i / 3
