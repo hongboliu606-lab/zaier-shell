@@ -496,7 +496,7 @@ class MainActivity : Activity() {
         setContentView(frame)
 
         grid.setOnItemClickListener { _, _, pos, _ -> openVod(pos) }
-        if (configUrl.isEmpty()) {
+        if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
             siteNameTv.text = "未设置接口"
             status.text = "请先填接口地址"
             showSetup()
@@ -558,7 +558,7 @@ class MainActivity : Activity() {
         if (force) prefs().edit().remove("force_reload_config").apply()
         if (saved != configUrl || force) {
             configUrl = saved
-            if (configUrl.isEmpty()) {
+            if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
                 sites = JSONArray(); curSite = null; curKey = ""; curTid = null
                 items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
@@ -701,29 +701,22 @@ class MainActivity : Activity() {
         rootLayout.addView(box, 4)
     }
 
-    private fun apiUrlOf(site: JSONObject): String {
-        val api = site.optString("api", "")
-        if (api.startsWith("csp_")) {
-            // jar 源:站点 jar 字段优先,否则配置 spider 字段;编码 jar://地址#csp_Xxx
-            var jar = site.optString("jar", "").ifEmpty { spiderJar }
-            if (jar.isNotEmpty()) {
-                val u = jar.substringBefore(";")
-                val rest = jar.substringAfter(";", "")
-                val abs = SpiderManager.resolveUrl(configUrl, u)
-                jar = if (rest.isEmpty()) abs else "$abs;$rest"
-            }
-            return "jar://$jar#$api"
-        }
-        return SpiderManager.resolveUrl(configUrl, api)
-    }
-    private fun extOf(site: JSONObject): String {
-        val ext = site.opt("ext")?.toString() ?: ""
-        return if (ext == "null") "" else ext
-    }
+    private fun apiUrlOf(site: JSONObject): String =
+        SpiderManager.apiUrlOf(site, configUrl, spiderJar)
+    private fun extOf(site: JSONObject): String = SpiderManager.extOf(site)
 
     private fun applyConfig(cfg: JSONObject, switch: Boolean) {
         spiderJar = cfg.optString("spider", "")
-        val arr = cfg.optJSONArray("sites") ?: JSONArray()
+        SpiderManager.saveConfigName(this, configUrl, cfg.optString("name", ""))
+        // 本地导入源排在前面,和接口站一起出现在源列表(同 key 本地优先)
+        val arr = JSONArray()
+        val seenKeys = mutableSetOf<String>()
+        val locals = LocalSources.sites(this)
+        for (i in 0 until locals.length()) locals.optJSONObject(i)?.let {
+            if (seenKeys.add(it.optString("key"))) arr.put(it) }
+        val cfgSites = cfg.optJSONArray("sites") ?: JSONArray()
+        for (i in 0 until cfgSites.length()) cfgSites.optJSONObject(i)?.let {
+            if (seenKeys.add(it.optString("key"))) arr.put(it) }
         sites = arr
         if (!switch) return // 后台刷新只更新站列表,不打断正在看的站
         val lastKey = prefs().getString("lastSiteKey_" + configUrl.hashCode(), null)
@@ -740,7 +733,12 @@ class MainActivity : Activity() {
     }
 
     private fun loadConfig() {
-        if (configUrl.isEmpty()) { showSetup(); return }
+        if (configUrl.isEmpty()) {
+            if (LocalSources.count(this) > 0) {
+                hideSetup(); applyConfig(JSONObject(), true)
+            } else showSetup()
+            return
+        }
         val url = configUrl
         // 缓存秒开:先用本地配置进站,后台拉新配置更新站列表
         val cached = SpiderManager.readConfigCache(this, url)
@@ -1172,13 +1170,25 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                         setMargins(0, 0, 0, dp(9)) }
                 }
-                row.addView(TextView(this).apply {
-                    text = url; textSize = 13f; maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-                    setTextColor(if (isCur) Color.parseColor("#1565C0")
-                                 else Color.parseColor("#333333"))
-                    if (isCur) setTypeface(typeface, Typeface.BOLD)
+                val nameBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                nameBox.addView(TextView(this).apply {
+                    text = (if (isCur) "✓ " else "") +
+                        SpiderManager.configDisplayName(this@MainActivity, url)
+                    textSize = 15f; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(if (isCur) Color.parseColor("#1565C0")
+                                 else Color.parseColor("#222222"))
+                    setTypeface(typeface, Typeface.BOLD)
+                })
+                nameBox.addView(TextView(this).apply {
+                    text = url; textSize = 11f; maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setTextColor(Color.parseColor("#888888"))
+                })
+                row.addView(nameBox.apply {
                     setOnClickListener {
                         configUrl = url
                         prefs().edit().putString("config_url", url).apply()
