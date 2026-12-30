@@ -769,7 +769,20 @@ class MainActivity : Activity() {
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(listBox); box.addView(scroll)
         val dlg = AlertDialog.Builder(this).setView(box).create()
+        // 记忆滚动位置(按接口分别记):下次打开停在上次位置,没记过则定位到当前源
+        val posKey = "sitePickerScroll_" + configUrl.hashCode()
+        var curRow: View? = null
+        var restoring = false
+        fun savePos() {
+            if (kw.text.isNullOrBlank())
+                prefs().edit().putInt(posKey, scroll.scrollY).apply()
+        }
+        scroll.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (!restoring) savePos()
+        }
+        dlg.setOnDismissListener { savePos() }
         fun openSite(s: JSONObject, refresh: Boolean) {
+            savePos()
             val api1 = s.optString("api").substringBefore("?")
             if (!api1.endsWith(".py") && !api1.endsWith(".js") && !api1.endsWith(".hjs") && !api1.startsWith("csp_")) {
                 Toast.makeText(this@MainActivity,
@@ -781,6 +794,7 @@ class MainActivity : Activity() {
         }
         fun render(filter: String) {
             listBox.removeAllViews()
+            curRow = null
             for (i in 0 until sites.length()) {
                 val s = sites.optJSONObject(i) ?: continue
                 val name = s.optString("name", "?")
@@ -819,7 +833,20 @@ class MainActivity : Activity() {
                     setOnClickListener { openSite(s, true) }
                 }
                 row.addView(tv); row.addView(refreshBtn)
+                if (isCur) curRow = row
                 listBox.addView(row)
+            }
+            if (filter.isEmpty()) {
+                // 恢复上次滚动位置;没记过就滚到当前源附近
+                restoring = true
+                scroll.post {
+                    val saved = prefs().getInt(posKey, -1)
+                    val target = if (saved >= 0) saved
+                        else curRow?.let { maxOf(0, it.top - dp(60)) } ?: 0
+                    val maxY = maxOf(0, listBox.height - scroll.height)
+                    scroll.scrollTo(0, target.coerceIn(0, maxY))
+                    restoring = false
+                }
             }
         }
         render("")
