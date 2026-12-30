@@ -308,8 +308,8 @@ class SettingsActivity : Activity() {
             showMain()
         }
         menuRow("大图主页",
-            if (prefs().getBoolean("big_home", false)) "开" else "关") {
-            val now = !prefs().getBoolean("big_home", false)
+            if (prefs().getBoolean("big_home", true)) "开" else "关") {
+            val now = !prefs().getBoolean("big_home", true)
             prefs().edit().putBoolean("big_home", now).apply()
             Toast.makeText(this,
                 if (now) "大图主页已开:回主页就是大海报+小海报联动"
@@ -781,7 +781,7 @@ class SettingsActivity : Activity() {
         body.addView(cardP)
         val cardB = card()
         cardB.addView(hintLabel("主页样式:大海报背景+下方小海报横滑联动,底部胶囊导航"))
-        cardB.addView(switchRow("大图主页", "big_home", false))
+        cardB.addView(switchRow("大图主页", "big_home", true))
         body.addView(cardB)
         val wpBtn = Ui.chip(this, "🖼 壁纸图片", true).apply {
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
