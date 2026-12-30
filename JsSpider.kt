@@ -138,6 +138,9 @@ object JsSpider {
         Regex("(?:export\\s+)?(?:async\\s+)?function\\s+(init|home|homeVod|category|detail|search|play|proxy|isVideoFormat|manualVideoCheck)\\s*\\(")
             .findAll(s).forEach { names.add(it.groupValues[1]) }
         s = s.replace(Regex("export\\s+default\\s+"), "window.__spider = ")
+        // NodeJS 风格 JS 包:module.exports = {...} 同样接成 spider
+        // (依赖 Node 内置模块的包仍跑不了,导入/检测时会明确提示)
+        s = s.replace(Regex("module\\.exports\\s*=\\s*"), "window.__spider = ")
         s = s.replace(Regex("export\\s+(async\\s+function)"), "$1")
         s = s.replace(Regex("export\\s+(function)"), "$1")
         s = s.replace(Regex("export\\s+(const|let|var)"), "$1")
