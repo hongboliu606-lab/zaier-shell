@@ -275,11 +275,23 @@ class MainActivity : Activity() {
         // 下拉刷新:列表在顶部时下拉,松开刷新当前分类/推荐(设置可关)
         var swipeDownX = 0f; var swipeDownY = 0f; var swipeLock = false; var swipeDone = false
         var pullLock = false
+        // 下拉刷新手感:拉伸加长(最长约110dp)+非线性阻尼(越拉越沉)+松手回弹动画
+        val pullTrigger = dp(130).toFloat() // 松手触发刷新的手指距离(原72)
+        val pullMax = dp(110).toFloat()     // 网格最多下移(原48)
+        fun pullOffset(pull: Float): Float =
+            pullMax * (1f - kotlin.math.exp(-pull / dp(150).toFloat()))
+        fun reboundTo(target: Float, dur: Long, then: (() -> Unit)? = null) {
+            grid.animate().cancel()
+            grid.animate().translationY(target).setDuration(dur)
+                .setInterpolator(android.view.animation.OvershootInterpolator(0.9f))
+                .withEndAction { then?.invoke() }.start()
+        }
         grid.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     swipeDownX = e.x; swipeDownY = e.y; swipeLock = false; swipeDone = false
                     pullLock = false
+                    grid.animate().cancel() // 新触摸打断回弹,避免动画抢手势
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -303,20 +315,57 @@ class MainActivity : Activity() {
                     }
                     if (pullLock) {
                         val pull = dy.coerceAtLeast(0f)
-                        grid.translationY = minOf(pull / 2, dp(48).toFloat())
-                        refreshHint.text = if (pull > dp(72)) "松开刷新" else "下拉刷新"
+                        val off = pullOffset(pull)
+                        grid.translationY = off
+                        // 提示胶囊随拉伸下移、淡入、微放大,到触发点变「松开刷新」
+                        refreshHint.text = if (pull > pullTrigger) "松开刷新" else "下拉刷新"
                         refreshHint.visibility = View.VISIBLE
+                        refreshHint.translationY = off * 0.55f
+                        refreshHint.alpha = (0.35f + off / pullMax * 0.65f).coerceAtMost(1f)
+                        val s = 0.92f + off / pullMax * 0.13f
+                        refreshHint.scaleX = s; refreshHint.scaleY = s
                     }
                     swipeLock || pullLock
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dy = e.y - swipeDownY
                     val was = swipeLock || pullLock
-                    if (pullLock && e.actionMasked == MotionEvent.ACTION_UP &&
-                        dy > dp(72)) refreshCurrent()
+                    val doRefresh = pullLock && e.actionMasked == MotionEvent.ACTION_UP &&
+                        dy > pullTrigger
                     swipeLock = false; pullLock = false
-                    grid.translationY = 0f
-                    refreshHint.visibility = View.GONE
+                    if (doRefresh) {
+                        // 先回弹停在刷新位,提示变「刷新中」,稍后再丝滑收回
+                        refreshHint.text = "刷新中…"
+                        refreshHint.alpha = 1f
+                        refreshHint.animate().cancel()
+                        refreshHint.animate().translationY(dp(34).toFloat())
+                            .scaleX(1f).scaleY(1f).setDuration(260)
+                            .setInterpolator(android.view.animation.DecelerateInterpolator())
+                            .start()
+                        reboundTo(dp(62).toFloat(), 300) {
+                            refreshCurrent()
+                            grid.postDelayed({
+                                reboundTo(0f, 380)
+                                refreshHint.animate().alpha(0f).translationY(0f)
+                                    .setDuration(300).withEndAction {
+                                        refreshHint.visibility = View.GONE
+                                        refreshHint.alpha = 1f
+                                    }.start()
+                            }, 420)
+                        }
+                    } else if (grid.translationY > 0f) {
+                        // 没拉够:带一点过冲回弹收回,不再瞬间跳回
+                        reboundTo(0f, 340)
+                        refreshHint.animate().cancel()
+                        refreshHint.animate().alpha(0f).translationY(0f)
+                            .scaleX(0.92f).scaleY(0.92f).setDuration(260)
+                            .withEndAction {
+                                refreshHint.visibility = View.GONE
+                                refreshHint.alpha = 1f
+                            }.start()
+                    } else {
+                        refreshHint.visibility = View.GONE
+                    }
                     was
                 }
                 else -> swipeLock || pullLock
