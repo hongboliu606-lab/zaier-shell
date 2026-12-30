@@ -140,6 +140,7 @@ class MainActivity : Activity() {
         Ui.loadTheme(this)
         SpiderManager.initCtx(this)
         ImageLoader.init(this)
+        CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         configUrl = prefs().getString("config_url", "") ?: "" // 无内置接口,首次打开由用户填
