@@ -479,8 +479,10 @@ class PlayerActivity : Activity() {
         }
         root.addView(qualityView, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.START).apply {
-            leftMargin = d(10); topMargin = d(52)
+            leftMargin = d(10); topMargin = d(10)
         })
+        // 控制层在时画质往下拉避开顶栏,藏起来回左上角(顺滑移动不跳)
+        qualityView.translationY = Ui.dp(this, 42).toFloat()
         updateQuality(intent.getIntExtra("vw", 0), intent.getIntExtra("vh", 0))
 
         // 中间:上一集 / 播放暂停 / 下一集 大圆按钮
@@ -600,7 +602,7 @@ class PlayerActivity : Activity() {
             topBar.setPadding(d(6) + left, d(4) + top, d(6) + right, d(4))
             if (::qualityView.isInitialized) {
                 (qualityView.layoutParams as FrameLayout.LayoutParams).apply {
-                    leftMargin = d(10) + left; topMargin = d(52) + top
+                    leftMargin = d(10) + left; topMargin = d(10) + top
                 }
                 qualityView.requestLayout()
             }
@@ -866,6 +868,13 @@ class PlayerActivity : Activity() {
         controlsShown = show
         val v = if (show) View.VISIBLE else View.GONE
         topBar.visibility = v; bottomBox.visibility = v
+        if (::qualityView.isInitialized) {
+            qualityView.animate()
+                .translationY(if (show) Ui.dp(this, 42).toFloat() else 0f)
+                .setDuration(250)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
         // 中央提示显示中时三按钮保持让位,提示结束自动恢复
         centerRow.visibility = when {
             !show -> View.GONE
