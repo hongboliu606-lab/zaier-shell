@@ -217,6 +217,12 @@ class PlayerActivity : Activity() {
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
     private var vodId = ""
+    // 列表上下文(详情页带入):单集直播类源观看中直接切上一位/下一位主播
+    private var siblings = listOf<Triple<String, String, String>>() // id/名字/海报
+    private var siblingIndex = -1
+    private var curPic = ""
+    private var sibSeq = 0 // 快速连切只认最后一次
+    private lateinit var nextSibLabel: TextView // 中央按钮下方:下一位名字,可点
     private var endedHandled = false
     private val saveRunnable = object : Runnable {
         override fun run() {
@@ -246,8 +252,12 @@ class PlayerActivity : Activity() {
                 if (epIndex in episodes.indices) resolveAndPlay(epIndex, 0L)
                 else { endedHandled = false; ctl()?.seekTo(0L); ctl()?.play() }
             }
-            "loop_all" -> { // 🔁循环:下一集,末集回第1集
-                if (episodes.isEmpty()) {
+            "loop_all" -> { // 🔁循环:下一集,末集回第1集;单集直播切下一位,末位回第一位
+                if (episodes.size <= 1 && siblings.size > 1) {
+                    endedHandled = false
+                    switchSibling(if (siblingIndex + 1 < siblings.size) 1
+                        else -siblingIndex)
+                } else if (episodes.isEmpty()) {
                     endedHandled = false; ctl()?.seekTo(0L); ctl()?.play()
                 } else if (epIndex + 1 < episodes.size) {
                     Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
@@ -260,7 +270,13 @@ class PlayerActivity : Activity() {
             else -> { // ➡️顺序:下一集,末集停(受设置自动下一集开关管)
                 val autoNext = getSharedPreferences("zaier", MODE_PRIVATE)
                     .getBoolean("auto_next", true)
-                if (autoNext && epIndex + 1 < episodes.size) {
+                if (autoNext && episodes.size <= 1 &&
+                    siblingIndex + 1 < siblings.size) {
+                    // 直播类单集播完(主播下播):自动切下一位
+                    endedHandled = false
+                    Toast.makeText(this, "自动播放下一位", Toast.LENGTH_SHORT).show()
+                    switchSibling(1)
+                } else if (autoNext && epIndex + 1 < episodes.size) {
                     Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
                     resolveAndPlay(epIndex + 1, 0L)
                 } else {
@@ -349,6 +365,16 @@ class PlayerActivity : Activity() {
         ext = intent.getStringExtra("ext") ?: ""
         flag = intent.getStringExtra("flag") ?: ""
         vodId = intent.getStringExtra("vodId") ?: ""
+        curPic = intent.getStringExtra("pic") ?: ""
+        try {
+            val arr = JSONArray(intent.getStringExtra("siblings") ?: "[]")
+            siblings = (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                Triple(o.optString("id"), o.optString("name"), o.optString("pic"))
+            }
+        } catch (e: Exception) { }
+        siblingIndex = intent.getIntExtra("siblingIndex", -1)
+        if (siblingIndex !in siblings.indices) { siblings = emptyList(); siblingIndex = -1 }
         epIndex = intent.getIntExtra("epIndex", -1)
         try {
             val arr = JSONArray(intent.getStringExtra("episodes") ?: "[]")
@@ -491,7 +517,11 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         prevBtn = circleBtn(PlayIcons.PREV, 56).apply {
-            setOnClickListener { switchEp(epIndex - 1) }
+            setOnClickListener {
+                // 单集(直播类):上下键切上一位/下一位主播;多集照旧上下集
+                if (episodes.size <= 1 && siblings.size > 1) switchSibling(-1)
+                else switchEp(epIndex - 1)
+            }
         }
         playBtn = circleBtn(PlayIcons.PAUSE, 56).apply {
             setOnClickListener {
@@ -501,7 +531,10 @@ class PlayerActivity : Activity() {
             }
         }
         nextBtn = circleBtn(PlayIcons.NEXT, 56).apply {
-            setOnClickListener { switchEp(epIndex + 1) }
+            setOnClickListener {
+                if (episodes.size <= 1 && siblings.size > 1) switchSibling(1)
+                else switchEp(epIndex + 1)
+            }
         }
         centerRow.addView(prevBtn)
         centerRow.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply {
@@ -509,6 +542,17 @@ class PlayerActivity : Activity() {
         })
         centerRow.addView(nextBtn)
         root.addView(centerRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        // 下一位名字(单集直播类才出):在中央三按钮下方,点它直接换人
+        nextSibLabel = TextView(this).apply {
+            textSize = 14f; setTextColor(Color.WHITE); maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setBackgroundColor(0x66000000)
+            setPadding(d(14), d(6), d(14), d(6))
+            visibility = View.GONE
+            setOnClickListener { switchSibling(1); poke() }
+        }
+        root.addView(nextSibLabel, FrameLayout.LayoutParams(-2, -2,
+            Gravity.CENTER).apply { topMargin = d(92) })
 
         // 底部:进度条(PlayerBar 拉满整行) + 菜单行
         bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -814,8 +858,15 @@ class PlayerActivity : Activity() {
     }
 
     private fun refreshEpBtns() {
-        prevBtn.alpha = if (epIndex > 0) 1f else 0.55f // 第一集上一集淡一点但别太淡
-        nextBtn.alpha = if (epIndex in 0 until episodes.size - 1) 1f else 0.55f
+        if (episodes.size <= 1 && siblings.size > 1) {
+            // 单集直播类:上下键是换主播,淡显按主播位置算
+            prevBtn.alpha = if (siblingIndex > 0) 1f else 0.55f
+            nextBtn.alpha = if (siblingIndex in 0 until siblings.size - 1) 1f else 0.55f
+        } else {
+            prevBtn.alpha = if (epIndex > 0) 1f else 0.55f // 第一集上一集淡一点但别太淡
+            nextBtn.alpha = if (epIndex in 0 until episodes.size - 1) 1f else 0.55f
+        }
+        refreshNextSibLabel()
         // 选集面板开着时同步高亮
         if (::panel.isInitialized && panelKind == "ep" && panel.visibility == View.VISIBLE) {
             panelKind = ""; togglePanel("ep")
@@ -840,7 +891,7 @@ class PlayerActivity : Activity() {
             Toast.makeText(this, "已取消收藏", Toast.LENGTH_SHORT).show()
         } else {
             Store.addFav(this, Store.item(key, vodId, vodName,
-                intent.getStringExtra("pic") ?: "",
+                curPic,
                 intent.getStringExtra("siteName") ?: "", apiUrl, ext))
             favMenuBtn.text = "★"
             Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
@@ -881,6 +932,7 @@ class PlayerActivity : Activity() {
             centerHintActive -> View.INVISIBLE
             else -> View.VISIBLE
         }
+        refreshNextSibLabel()
         if (!show) { panel.visibility = View.GONE; panelKind = "" }
         if (show) refreshPlayBtn()
         setSystemBars(show) // 系统栏与壳子控制层一起显隐(沉浸式)
@@ -1228,6 +1280,73 @@ class PlayerActivity : Activity() {
         if (idx == epIndex) return
         saveProgress()
         resolveAndPlay(idx, 0L)
+    }
+
+    private fun refreshNextSibLabel() {
+        if (!::nextSibLabel.isInitialized) return
+        val show = controlsShown && !locked &&
+            episodes.size <= 1 && siblings.size > 1
+        if (!show) { nextSibLabel.visibility = View.GONE; return }
+        val next = siblings.getOrNull(siblingIndex + 1)
+        nextSibLabel.text = if (next != null)
+            "下一位:${next.second.ifEmpty { "主播" }} ›" else "已是最后一位"
+        nextSibLabel.alpha = if (next != null) 1f else 0.55f
+        nextSibLabel.visibility = View.VISIBLE
+    }
+
+    /** 全屏观看中直接换主播:拉新详情换集数据,播放器实例复用,不返回列表。 */
+    private fun switchSibling(delta: Int) {
+        poke()
+        if (resolving) return
+        val target = siblingIndex + delta
+        if (target !in siblings.indices) {
+            Toast.makeText(this,
+                if (delta > 0) "已经是最后一位了" else "已经是第一位了",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sib = siblings[target]
+        saveProgress()
+        resolving = true
+        val seq = ++sibSeq
+        showHint("正在切换:${sib.second} …")
+        val args = JSONArray().put(JSONArray().put(sib.first))
+        SpiderManager.call(key, "detailContent", args) { result, err ->
+            if (isFinishing || isDestroyed || seq != sibSeq) return@call
+            resolving = false
+            val vod = result?.optJSONArray("list")?.optJSONObject(0)
+            val newFlags = vod?.optString("vod_play_from")?.split("$$$") ?: emptyList()
+            val newEps = vod?.optString("vod_play_url")?.split("$$$")?.map { line ->
+                line.split("#").filter { it.isNotEmpty() }.map { ep ->
+                    ep.substringBefore("$", ep) to ep.substringAfter("$", ep)
+                }
+            } ?: emptyList()
+            if (vod == null || newEps.all { it.isEmpty() }) {
+                hideHint()
+                Toast.makeText(this, "这位暂时播不了,换一位试试",
+                    Toast.LENGTH_SHORT).show()
+                return@call
+            }
+            siblingIndex = target
+            vodId = sib.first
+            curPic = sib.third
+            vodName = vod.optString("vod_name", sib.second)
+            title = vodName
+            lines = newEps.mapIndexed { i, eps -> (newFlags.getOrNull(i) ?: "") to eps }
+            curLine = 0
+            flag = lines.firstOrNull()?.first ?: ""
+            episodes = lines.firstOrNull()?.second ?: emptyList()
+            epIndex = 0 // 让 resolveAndPlay 不去读旧进度,直播从当前时刻播
+            prefetchIdx = -1; prefetchUrl = ""
+            endedHandled = false
+            if (::favMenuBtn.isInitialized)
+                favMenuBtn.text = if (Store.isFav(this, key, vodId)) "★" else "☆"
+            Store.addRecent(this, Store.item(key, vodId, vodName, curPic,
+                intent.getStringExtra("siteName") ?: "", apiUrl, ext))
+            updateTitle(); refreshEpBtns()
+            hideHint()
+            resolveAndPlay(0, 0L)
+        }
     }
 
     private fun refreshCurrent() {
@@ -2223,6 +2342,9 @@ class PlayerActivity : Activity() {
         }
         // 把当前集/进度/倍速/播放状态带回详情页,保持同步
         setResult(RESULT_OK, Intent().apply {
+            putExtra("siblingIndex", siblingIndex)
+            putExtra("vodId", vodId)
+            putExtra("url", curUrl)
             putExtra("epIndex", epIndex)
             putExtra("curLine", curLine)
             putExtra("pos", backPos)
