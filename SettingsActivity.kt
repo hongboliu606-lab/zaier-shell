@@ -838,6 +838,8 @@ class SettingsActivity : Activity() {
         })
         // 下拉刷新开关(从设置主页挪进来,功能/记住选择不变)
         cardP.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)", "pull_refresh", true))
+        // 去广告:和播放设置同一个开关(adblock),两处同步不打架
+        cardP.addView(switchRow("🚫 去广告(和播放设置同一个开关)", "adblock", true))
         // 折叠区:默认收起,点标题展开,再点收起
         fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
             val wrap = LinearLayout(this).apply {
