@@ -81,6 +81,7 @@ class PlayerActivity : Activity() {
     private lateinit var rotateBtn: TextView
     private lateinit var speedMenuBtn: TextView
     private lateinit var ratioMenuBtn: TextView
+    private lateinit var translateBtn: TextView
     private lateinit var panel: FrameLayout
     private lateinit var lockBtn: TextView // 🔒锁定后右下角浮动解锁键
     private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
@@ -634,7 +635,7 @@ class PlayerActivity : Activity() {
                 setOnClickListener { click(); poke() }
             }
         menuRow.addView(menu("选集") { togglePanel("ep") })
-        qualityBtn = menu(if (showQuality) "画质开" else "画质关", 1.1f) {
+        qualityBtn = menu(if (showQuality) "画质开" else "画质关", 1.05f) {
             showQuality = !showQuality
             getSharedPreferences("zaier", MODE_PRIVATE).edit()
                 .putBoolean("show_quality", showQuality).apply()
@@ -645,14 +646,17 @@ class PlayerActivity : Activity() {
                 Toast.LENGTH_SHORT).show()
         }
         menuRow.addView(qualityBtn)
-        kernelMenuBtn = menu("内核${kernel.uppercase()}", 1.4f) { togglePanel("kernel") }
+        kernelMenuBtn = menu("内核${kernel.uppercase()}", 1.25f) { togglePanel("kernel") }
         menuRow.addView(kernelMenuBtn)
-        decodeMenuBtn = menu("解码$decodeMode", 1.1f) { togglePanel("decode") }
+        decodeMenuBtn = menu("解码$decodeMode", 1.05f) { togglePanel("decode") }
         menuRow.addView(decodeMenuBtn)
-        speedMenuBtn = menu("倍速${speedLabel(speed)}", 1.1f) { togglePanel("speed") }
+        speedMenuBtn = menu("倍速${speedLabel(speed)}", 1.05f) { togglePanel("speed") }
         menuRow.addView(speedMenuBtn)
-        ratioMenuBtn = menu("画幅$ratio", 1.1f) { togglePanel("ratio") }
+        ratioMenuBtn = menu("画幅$ratio", 1.05f) { togglePanel("ratio") }
         menuRow.addView(ratioMenuBtn)
+        // 翻译键:点开选语音翻译/字幕翻译/关闭全部
+        translateBtn = menu(translateLabel(), 1.05f) { togglePanel("translate") }
+        menuRow.addView(translateBtn)
         // 锁定前面:收藏当前剧 / 循环↔顺序切换,图标位窄一点给文字项让宽
         favMenuBtn = menu(if (Store.isFav(this, key, vodId)) "★" else "☆", 0.7f) {
             toggleFav()
@@ -1110,6 +1114,26 @@ class PlayerActivity : Activity() {
                     speed = s
                     ctl()?.setPlaybackSpeed(s)
                     speedMenuBtn.text = Ui.t(this, "倍速${speedLabel(s)}")
+                    panel.visibility = View.GONE; panelKind = ""
+                }
+            }
+            "translate" -> {
+                addChip("语音翻译·" + if (VoiceTranslate.isOn(this)) "开" else "关",
+                    VoiceTranslate.isOn(this)) {
+                    setVoice(!VoiceTranslate.isOn(this@PlayerActivity))
+                    refreshTranslateBtn()
+                    panelKind = ""; togglePanel("translate")
+                }
+                addChip("字幕翻译·" + if (VoiceTranslate.isSubOn(this)) "开" else "关",
+                    VoiceTranslate.isSubOn(this)) {
+                    setSub(!VoiceTranslate.isSubOn(this@PlayerActivity))
+                    refreshTranslateBtn()
+                    panelKind = ""; togglePanel("translate")
+                }
+                addChip("关闭全部", false) {
+                    if (VoiceTranslate.isOn(this@PlayerActivity)) setVoice(false)
+                    if (VoiceTranslate.isSubOn(this@PlayerActivity)) setSub(false)
+                    refreshTranslateBtn()
                     panel.visibility = View.GONE; panelKind = ""
                 }
             }
@@ -1639,7 +1663,7 @@ class PlayerActivity : Activity() {
                 val kana = text.count { it.code in 0x3040..0x30FF }
                 val foreign = text.isNotEmpty() && !(cjk > 0 && kana == 0 &&
                     cjk >= text.count { it.isLetter() } / 2)
-                if (foreign && VoiceTranslate.isOn(this@PlayerActivity)) {
+                if (foreign && VoiceTranslate.isSubOn(this@PlayerActivity)) {
                     // 外语字幕轨:藏原文,翻成中文贴底部显示
                     cueSub.setCues(null)
                     lastCueAt = System.currentTimeMillis()
@@ -1648,7 +1672,7 @@ class PlayerActivity : Activity() {
                     val seq = ++cueSeq
                     VoiceTranslate.translateText(this@PlayerActivity, text) { zh ->
                         if (seq == cueSeq &&
-                            VoiceTranslate.isOn(this@PlayerActivity))
+                            VoiceTranslate.isSubOn(this@PlayerActivity))
                             showTransSub(zh)
                     }
                 } else {
@@ -2174,8 +2198,9 @@ class PlayerActivity : Activity() {
             }
             override fun danmakuOn(): Boolean = this@PlayerActivity.danmakuOn
             override fun onDanmaku(on: Boolean) = setDanmaku(on)
-            override fun voiceOn(): Boolean = VoiceTranslate.isOn(this@PlayerActivity)
-            override fun onVoice(on: Boolean) = setVoice(on)
+            override fun voiceOn(): Boolean = VoiceTranslate.isOn(this@PlayerActivity) ||
+                VoiceTranslate.isSubOn(this@PlayerActivity)
+            override fun onVoice(on: Boolean) { setVoice(on); setSub(on) }
             override fun onDownload(): Boolean {
                 if (curUrl.isEmpty()) {
                     Toast.makeText(this@PlayerActivity, "还没开始播放",
@@ -2939,7 +2964,7 @@ class PlayerActivity : Activity() {
         val tick = object : Runnable {
             override fun run() {
                 handler.postDelayed(this, 1500)
-                if (ocrBusy || !VoiceTranslate.isOn(this@PlayerActivity)) return
+                if (ocrBusy || !VoiceTranslate.isSubOn(this@PlayerActivity)) return
                 if (ctl()?.isPlaying != true) return
                 if (System.currentTimeMillis() - lastCueAt < 5000) return
                 val sv: SurfaceView? = if (kernel == "exo")
@@ -2987,7 +3012,7 @@ class PlayerActivity : Activity() {
                                 lastOcrText = text
                                 VoiceTranslate.translateText(
                                     this@PlayerActivity, text) { zh ->
-                                    if (VoiceTranslate.isOn(this@PlayerActivity) &&
+                                    if (VoiceTranslate.isSubOn(this@PlayerActivity) &&
                                         zh.isNotBlank() && zh != text)
                                         showTransSub(zh)
                                 }
@@ -3000,7 +3025,16 @@ class PlayerActivity : Activity() {
         handler.postDelayed(tick, 2000)
     }
 
-    /** 语音翻译开关:存设置;只 EXO 内核能抓声音,别的内核先提示切 EXO。 */
+    private fun translateLabel(): String =
+        if (VoiceTranslate.isOn(this) || VoiceTranslate.isSubOn(this))
+            "翻译开" else "翻译关"
+
+    private fun refreshTranslateBtn() {
+        if (::translateBtn.isInitialized)
+            translateBtn.text = Ui.t(this, translateLabel())
+    }
+
+    /** 语音翻译开关:只 EXO 内核能抓声音,别的内核先提示切 EXO。 */
     private fun setVoice(on: Boolean) {
         getSharedPreferences("zaier", MODE_PRIVATE).edit()
             .putBoolean("voice_translate_on", on).apply()
@@ -3012,15 +3046,28 @@ class PlayerActivity : Activity() {
             }
             val lang = VoiceTranslate.langOf(this)
             Toast.makeText(this,
-                "语音/字幕翻译已开(${lang.name}→中文);外语字幕轨和烧死字幕也会翻," +
-                    "首次要下载约${lang.sizeMb}MB模型,语言在设置→播放设置里换",
+                "语音翻译已开(${lang.name}→中文);首次要下载约${lang.sizeMb}MB模型," +
+                    "语言在设置→播放设置里换",
                 Toast.LENGTH_LONG).show()
             VoiceTranslate.start(this)
         } else {
             VoiceTranslate.stop()
-            showTransSub("")
-            Toast.makeText(this, "语音/字幕翻译已关闭", Toast.LENGTH_SHORT).show()
+            if (!VoiceTranslate.isSubOn(this)) showTransSub("")
+            Toast.makeText(this, "语音翻译已关闭", Toast.LENGTH_SHORT).show()
         }
+        refreshTranslateBtn()
+    }
+
+    /** 字幕翻译开关:外语字幕轨+烧死字幕OCR翻中文。 */
+    private fun setSub(on: Boolean) {
+        VoiceTranslate.setSubOn(this, on)
+        lastCueText = ""; lastOcrText = ""
+        if (!on && !VoiceTranslate.isOn(this)) showTransSub("")
+        Toast.makeText(this,
+            if (on) "字幕翻译已开:外语字幕轨和烧死字幕翻中文贴底部"
+            else "字幕翻译已关闭",
+            Toast.LENGTH_SHORT).show()
+        refreshTranslateBtn()
     }
 
     private fun spawnDanmaku(text: String) {
