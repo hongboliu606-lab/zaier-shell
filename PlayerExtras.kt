@@ -82,7 +82,8 @@ object Downloader {
 
     fun hasExternal(act: Activity): Boolean =
         listOf("idm.internet.download.manager.plus",
-            "idm.internet.download.manager").any {
+            "idm.internet.download.manager",
+            "idm.internet.download.manager.adm.lite").any {
             try { act.packageManager.getPackageInfo(it, 0); true }
             catch (e: Exception) { false }
         }
@@ -99,12 +100,7 @@ object Downloader {
         if (url.contains("127.0.0.1") || url.contains("://localhost")) return false
         if (!url.startsWith("http://") && !url.startsWith("https://") &&
             !url.startsWith("magnet:")) return false
-        val pkgs = listOf("idm.internet.download.manager.plus",
-            "idm.internet.download.manager")
-        val pkg = pkgs.firstOrNull {
-            try { act.packageManager.getPackageInfo(it, 0); true }
-            catch (e: Exception) { false }
-        } ?: return false
+        val pkg = externalPkg(act) ?: return false
         return try {
             val headers = parseHeaders(headerJson, url)
             val bundle = Bundle()
@@ -123,6 +119,67 @@ object Downloader {
             if (!quiet) toast(act, "已交给 1DM 下载:$title", true)
             true
         } catch (e: Exception) { false }
+    }
+
+    private fun externalPkg(act: Activity): String? =
+        listOf("idm.internet.download.manager.plus",
+            "idm.internet.download.manager",
+            "idm.internet.download.manager.adm.lite").firstOrNull {
+            try { act.packageManager.getPackageInfo(it, 0); true }
+            catch (e: Exception) { false }
+        }
+
+    /**
+     * 多集一次发给 1DM(官方多文件接口,versionCode 157+):
+     * url_list / url_list.filename 两个 String 数组,data 放第一集地址(会被忽略)。
+     * 以前逐个发 intent:第一集把 1DM 拉到前台后,本 App 退到后台,
+     * 后面几集的 startActivity 被安卓后台启动限制吞掉,只剩第一集。
+     * 返回成功发出的集数,启动失败返回 -1。
+     */
+    fun tryExternalBatch(act: Activity, items: List<BatchItem>): Int {
+        val valid = items.filter {
+            (it.url.startsWith("http://") || it.url.startsWith("https://") ||
+                it.url.startsWith("magnet:")) &&
+                !it.url.contains("127.0.0.1") && !it.url.contains("://localhost")
+        }
+        if (valid.isEmpty()) return 0
+        if (valid.size == 1) {
+            val it = valid[0]
+            return if (tryExternal(act, it.url, it.headerJson, it.title,
+                    quiet = true)) 1 else -1
+        }
+        val pkg = externalPkg(act) ?: return -1
+        return try {
+            // 各集 header 合并(同源基本一致,先到先得),防盗链尽力而为
+            val headers = LinkedHashMap<String, String>()
+            for (item in valid)
+                for ((k, v) in parseHeaders(item.headerJson, item.url))
+                    if (headers.keys.none { it.equals(k, true) }) headers[k] = v
+            val bundle = Bundle()
+            headers.forEach { (k, v) -> bundle.putString(k, v) }
+            val arr = ArrayList<String>()
+            headers.forEach { (k, v) -> arr.add(k); arr.add(v) }
+            val urls = ArrayList(valid.map { it.url })
+            val names = ArrayList(valid.map { item ->
+                val base = item.title.replace(Regex("[\\\\/:*?\"<>|]+"), "_").trim()
+                val ext = extOf(item.url, "")
+                if (item.url.startsWith("magnet:") ||
+                    base.lowercase().endsWith(".$ext")) base else "$base.$ext"
+            })
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(valid[0].url)).apply {
+                setClassName(pkg, "idm.internet.download.manager.Downloader")
+                putExtra("url_list", urls)
+                putExtra("url_list.filename", names)
+                putExtra("video_list", urls)
+                putExtra("video_list.filename", names)
+                putExtra("android.media.intent.extra.HTTP_HEADERS", bundle)
+                putExtra("headers", arr.toTypedArray())
+                putExtra("extra_headers", bundle)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            act.startActivity(intent)
+            valid.size
+        } catch (e: Exception) { -1 }
     }
 
     private fun toast(ctx: Context, msg: String, long: Boolean = false) {
@@ -193,7 +250,7 @@ object Downloader {
 
     /**
      * 批量下载入口:同样二选一(1DM/本地)不丢。本地逐个进单队列排队下,
-     * 进度在设置→下载栏看;1DM 没有批量接口,逐个发过去(间隔发,别丢)。
+     * 进度在设置→下载栏看;1DM 用官方多文件接口一次发过去(逐个发会被后台限制吞集)。
      */
     fun startBatch(act: Activity, items: List<BatchItem>) {
         if (items.isEmpty()) { toast(act, "没有可下载的集数"); return }
@@ -202,7 +259,7 @@ object Downloader {
         val proxyN = items.count {
             it.url.contains("127.0.0.1") || it.url.contains("://localhost") }
         val magnetN = items.count { it.url.startsWith("magnet:") }
-        val idmLabel = "1DM 下载(逐个发给 1DM)" + when {
+        val idmLabel = "1DM 下载(多集一次发)" + when {
             !hasExternal(act) -> "(未安装)"
             proxyN > 0 -> "(${proxyN}集本地代理地址用不了)"
             last == "1dm" -> "(上次选择)"
@@ -261,17 +318,21 @@ object Downloader {
                     retry()
                 } else {
                     setMode(act, "1dm")
-                    toast(act, "正在逐个发给 1DM,先别关这个页面", true)
-                    var ok = 0; var fail = 0
-                    items.forEachIndexed { i, item ->
-                        main.postDelayed({
-                            if (tryExternal(act, item.url, item.headerJson,
-                                    item.title, quiet = true)) ok++ else fail++
-                            if (i == items.size - 1) toast(act,
-                                "已发给 1DM $ok 集" +
-                                    if (fail > 0) ",$fail 集发不了(本地代理/地址不对)" else "",
-                                true)
-                        }, i * 900L)
+                    // 多集一次发(官方 url_list 接口):逐个发会被后台启动限制吞掉后面的集
+                    val sent = tryExternalBatch(act, items)
+                    when {
+                        sent < 0 -> {
+                            toast(act, "1DM 没打开,选本地下载试试", true)
+                            retry()
+                        }
+                        sent == 0 -> {
+                            toast(act, "这些集都是本地代理地址,1DM 够不着,选本地下载吧", true)
+                            retry()
+                        }
+                        else -> toast(act, "已把 $sent 集一次发给 1DM" +
+                            if (sent < items.size)
+                                ",${items.size - sent} 集发不了(本地代理/地址不对)" else "",
+                            true)
                     }
                 }
             } else {
@@ -342,10 +403,12 @@ object Downloader {
             if (!quiet) toast(act, "本地代理地址不能直接下载,换个源试试", true)
             return false
         }
-        if (!active.add(url)) {
+        // 按集名+地址登记:多选时哪怕两集地址相同也不丢集
+        val taskKey = "$title|$url"
+        if (!active.add(taskKey)) {
             if (!quiet) toast(act, "这一集正在下载中"); return false
         }
-        val task = Task(title, url); task.note = "排队中…"; taskMap[url] = task
+        val task = Task(title, url); task.note = "排队中…"; taskMap[taskKey] = task
         if (Build.VERSION.SDK_INT >= 33 &&
             act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) {
@@ -362,7 +425,7 @@ object Downloader {
             task.state = "downloading"; task.note = "准备中…"
             var sink: Sink? = null
             var wake: PowerManager.WakeLock? = null
-            val notifId = 1000 + (url.hashCode() and 0x3FF)
+            val notifId = 1000 + (taskKey.hashCode() and 0x3FF)
             try {
                 ShellProxy.apply(appCtx)
                 try {
@@ -443,7 +506,7 @@ object Downloader {
                 notify(appCtx, notifId, title, "下载失败:${e.message}", -2, done = true)
                 toast(appCtx, "下载失败:${e.message ?: e.javaClass.simpleName}", true)
             } finally {
-                active.remove(url)
+                active.remove(taskKey)
                 try { if (wake?.isHeld == true) wake.release() } catch (e: Exception) { }
             }
         }
