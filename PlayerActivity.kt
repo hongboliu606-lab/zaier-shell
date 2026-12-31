@@ -105,6 +105,8 @@ class PlayerActivity : Activity() {
     private var curLine = 0
     private var danmakuOn = false
     private lateinit var danmakuLayer: FrameLayout
+    private lateinit var voiceSub: TextView // 语音翻译底部字幕
+    private var voiceSubHide: Runnable? = null
     private var castingDevice: Dlna.Device? = null
     private var longPressing = false
     private var exoListener: Player.Listener? = null
@@ -439,6 +441,34 @@ class PlayerActivity : Activity() {
             isClickable = false
         }
         root.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
+        // 语音翻译字幕:底部居中,黑底白字,控制层藏起来也不挡
+        voiceSub = TextView(this).apply {
+            textSize = 19f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setBackgroundColor(0x99000000.toInt())
+            setPadding(d(16), d(7), d(16), d(7))
+            visibility = View.GONE
+            isClickable = false
+        }
+        root.addView(voiceSub, FrameLayout.LayoutParams(-2, -2,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = d(86); leftMargin = d(24); rightMargin = d(24)
+        })
+        VoiceTranslate.onSubtitle = { zh ->
+            if (::voiceSub.isInitialized) {
+                voiceSubHide?.let { handler.removeCallbacks(it) }
+                if (zh.isEmpty()) voiceSub.visibility = View.GONE else {
+                    voiceSub.text = zh
+                    voiceSub.visibility = View.VISIBLE
+                    val r = Runnable { voiceSub.visibility = View.GONE }
+                    voiceSubHide = r; handler.postDelayed(r, 6000)
+                }
+            }
+        }
+        VoiceTranslate.onStatus = { s ->
+            Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+        }
+        if (VoiceTranslate.isOn(this)) VoiceTranslate.start(this)
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyRatio()
         }
@@ -1720,7 +1750,7 @@ class PlayerActivity : Activity() {
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(Ui.audioAttributes(), true)
             .setLoadControl(Ui.loadControl())
-            .setRenderersFactory(DefaultRenderersFactory(this)
+            .setRenderersFactory(VoiceTranslate.renderersFactory(this)
                 .setMediaCodecSelector(codecSelector())
                 .setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(
@@ -2014,6 +2044,8 @@ class PlayerActivity : Activity() {
             }
             override fun danmakuOn(): Boolean = this@PlayerActivity.danmakuOn
             override fun onDanmaku(on: Boolean) = setDanmaku(on)
+            override fun voiceOn(): Boolean = VoiceTranslate.isOn(this@PlayerActivity)
+            override fun onVoice(on: Boolean) = setVoice(on)
             override fun onDownload(): Boolean {
                 if (curUrl.isEmpty()) {
                     Toast.makeText(this@PlayerActivity, "还没开始播放",
@@ -2463,6 +2495,28 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** 语音翻译开关:存设置;只 EXO 内核能抓声音,别的内核先提示切 EXO。 */
+    private fun setVoice(on: Boolean) {
+        getSharedPreferences("zaier", MODE_PRIVATE).edit()
+            .putBoolean("voice_translate_on", on).apply()
+        if (on) {
+            if (kernel != "exo") {
+                Toast.makeText(this,
+                    "语音翻译要用 EXO 内核,已打开,切回 EXO 后生效",
+                    Toast.LENGTH_LONG).show()
+            }
+            val lang = VoiceTranslate.langOf(this)
+            Toast.makeText(this,
+                "语音翻译已开(${lang.name}→中文);首次要下载约${lang.sizeMb}MB模型," +
+                    "语言在设置→播放设置里换",
+                Toast.LENGTH_LONG).show()
+            VoiceTranslate.start(this)
+        } else {
+            VoiceTranslate.stop()
+            Toast.makeText(this, "语音翻译已关闭", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun spawnDanmaku(text: String) {
         if (!::danmakuLayer.isInitialized || danmakuLayer.width == 0) {
             danmakuLayer.post { if (danmakuOn) spawnDanmaku(text) }
@@ -2569,6 +2623,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        VoiceTranslate.stop() // 出全屏停识别省电,开关记住下次进全屏自动开
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         saveProgress()
         handler.removeCallbacksAndMessages(null)
