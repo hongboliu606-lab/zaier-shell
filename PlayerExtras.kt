@@ -286,7 +286,6 @@ object Downloader {
                     if (skipped > 0) ";$skipped 集跳过(正在下载/地址不能下)" else "",
                     true)
             }
-        }
     }
 
     /** 下载方式二选一弹窗(单集/批量共用,上次选择打勾,每次可改)。
