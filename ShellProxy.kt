@@ -207,10 +207,33 @@ object ShellProxy {
         return conn
     }
 
+    /** 系统原来的 ProxySelector(装直连优先之前那个),兜底走系统代理用。 */
+    fun systemSelector(): ProxySelector? =
+        if (selectorInstalled) origSelector else ProxySelector.getDefault()
+
+    /**
+     * 直连优先但不把路堵死:先直连,连不上(连接超时/拒绝)OkHttp 自动换
+     * 系统代理再试。饭太硬瓜子详情域名直连不通、走爸爸代理软件才通,
+     * 以前强制 NO_PROXY 把系统代理也绕了,详情就一直连接超时。
+     */
+    fun directFallbackSelector(): ProxySelector = object : ProxySelector() {
+        override fun select(uri: URI?): MutableList<Proxy> {
+            val out = mutableListOf<Proxy>(Proxy.NO_PROXY)
+            try {
+                systemSelector()?.select(uri)?.forEach {
+                    if (it.type() != Proxy.Type.DIRECT && it !in out) out.add(it)
+                }
+            } catch (e: Exception) { }
+            return out
+        }
+        override fun connectFailed(uri: URI?, sa: SocketAddress?,
+                                   ioe: IOException?) { }
+    }
+
     /** OkHttp builder 加代理(jar 源兼容层用);没开代理原样返回。 */
     fun applyOkHttp(b: OkHttpClient.Builder): OkHttpClient.Builder {
         val cfg = current ?: run {
-            if (directFirst) b.proxy(Proxy.NO_PROXY) // 直连优先不走系统代理
+            if (directFirst) b.proxySelector(directFallbackSelector())
             return b
         }
         b.proxy(cfg.javaProxy())
