@@ -1920,20 +1920,30 @@ class MainActivity : Activity() {
         override fun getItem(pos: Int) = items[pos]
         override fun getItemId(pos: Int) = pos.toLong()
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
-            val cell: FrameLayout
+            // 卡片照爸爸截图:海报在上,剧名在海报下面单独一行(不再压图),
+            // 长剧名横滚跑马灯看全名,短名居中;备注小字条压海报底保留。
+            val cols = posterColumns()
+            val screenW = resources.displayMetrics.widthPixels
+            val colW = (screenW - dp(24) - dp(12) * (cols - 1)) / cols
+            val posterH = colW * 4 / 3
+            val nameH = dp(27)
+            val cell: LinearLayout
+            val poster: FrameLayout
             val iv: ImageView
             val initial: TextView
-            val titleBar: TextView
-            if (convertView is FrameLayout) {
+            val remarksBar: TextView
+            val nameBar: TextView
+            if (convertView is LinearLayout && convertView.childCount == 2) {
                 cell = convertView
-                initial = cell.getChildAt(0) as TextView
-                iv = cell.getChildAt(1) as ImageView
-                titleBar = cell.getChildAt(2) as TextView
+                poster = cell.getChildAt(0) as FrameLayout
+                initial = poster.getChildAt(0) as TextView
+                iv = poster.getChildAt(1) as ImageView
+                remarksBar = poster.getChildAt(2) as TextView
+                nameBar = cell.getChildAt(1) as TextView
             } else {
-                val colW = resources.displayMetrics.widthPixels / 3
-                cell = FrameLayout(this@MainActivity).apply {
-                    layoutParams = AbsListView.LayoutParams(-1, colW * 4 / 3)
-                    background = Ui.round(Color.WHITE, 14, this@MainActivity)
+                cell = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = Ui.round(0x59000000, 14, this@MainActivity)
                     clipToOutline = true
                     outlineProvider = object : android.view.ViewOutlineProvider() {
                         override fun getOutline(v: View, o: android.graphics.Outline) {
@@ -1941,6 +1951,7 @@ class MainActivity : Activity() {
                         }
                     }
                 }
+                poster = FrameLayout(this@MainActivity)
                 initial = TextView(this@MainActivity).apply {
                     gravity = Gravity.CENTER; textSize = 44f
                     setTextColor(Color.WHITE)
@@ -1951,25 +1962,54 @@ class MainActivity : Activity() {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     layoutParams = FrameLayout.LayoutParams(-1, -1)
                 }
-                titleBar = TextView(this@MainActivity).apply {
-                    maxLines = 1; textSize = 13f; setTextColor(Color.WHITE)
+                // 备注(集数/年份等)小字条:照截图压海报左下,浅紫底深紫字
+                remarksBar = TextView(this@MainActivity).apply {
+                    maxLines = 1; textSize = 11f
+                    setTextColor(Color.parseColor("#4527A0"))
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(Color.TRANSPARENT, 0xB3000000.toInt()))
-                    setPadding(dp(10), dp(16), dp(10), dp(8))
-                    layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+                    background = GradientDrawable().apply {
+                        setColor(0xD9C5CAE9.toInt())
+                        cornerRadii = floatArrayOf(0f, 0f,
+                            dp(8).toFloat(), dp(8).toFloat(), 0f, 0f, 0f, 0f)
+                    }
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(
+                        -2, -2, Gravity.BOTTOM or Gravity.LEFT)
                 }
-                cell.addView(initial); cell.addView(iv); cell.addView(titleBar)
+                poster.addView(initial); poster.addView(iv); poster.addView(remarksBar)
+                nameBar = TextView(this@MainActivity).apply {
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(8), 0, dp(8), 0)
+                    includeFontPadding = false
+                }
+                cell.addView(poster); cell.addView(nameBar)
             }
+            // 列数设置(小4/中3/大2)联动:卡高随列宽走,回收格也按新尺寸重排
+            val totalH = posterH + nameH
+            val lp = cell.layoutParams as? AbsListView.LayoutParams
+            if (lp == null || lp.height != totalH)
+                cell.layoutParams = AbsListView.LayoutParams(-1, totalH)
+            val plp = poster.layoutParams as? LinearLayout.LayoutParams
+            if (plp == null || plp.height != posterH)
+                poster.layoutParams = LinearLayout.LayoutParams(-1, posterH)
+            val nlp = nameBar.layoutParams as? LinearLayout.LayoutParams
+            if (nlp == null || nlp.height != nameH)
+                nameBar.layoutParams = LinearLayout.LayoutParams(-1, nameH)
+            remarksBar.maxWidth = (colW * 0.88f).toInt()
             val vod = items[pos]
             val name = vod.optString("vod_name")
             val remarks = vod.optString("vod_remarks")
             initial.text = name.trim().take(1).ifEmpty { "影" }
+            initial.textSize = when (cols) { 2 -> 56f; 4 -> 34f; else -> 44f }
             initial.setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
+            remarksBar.text = remarks
+            remarksBar.visibility = if (remarks.isEmpty()) View.GONE else View.VISIBLE
             val siteTag = vod.optString("_siteName")
-            titleBar.text = (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name +
-                if (remarks.isNotEmpty()) " · $remarks" else ""
+            nameBar.textSize = when (cols) { 2 -> 15f; 4 -> 12f; else -> 13.5f }
+            // 飞滑中长名先静止不抢帧,停稳重绑(notifyDataSetChanged)再滚
+            Ui.setNameMarquee(nameBar,
+                (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name,
+                colW, animate = !ImageLoader.deferLoads)
             initial.visibility = View.VISIBLE
             ImageLoader.load(iv, vod.optString("vod_pic")) { ok ->
                 if (ok) initial.visibility = View.INVISIBLE // 图到了藏占位字,少一层叠加绘制
