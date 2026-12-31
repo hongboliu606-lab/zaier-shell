@@ -33,6 +33,12 @@ class DetailActivity : Activity() {
     private lateinit var metaView: TextView
     private lateinit var introView: TextView
     private lateinit var lineRow: LinearLayout
+    private lateinit var lineLabel: TextView
+    private var curApiUrl = ""
+    private var curExt = ""
+    private val triedSiteKeys = mutableSetOf<String>()
+    private var autoSwitching = false
+    private var autoSwitchSeq = 0
     private lateinit var epRow: LinearLayout
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
@@ -141,6 +147,8 @@ class DetailActivity : Activity() {
         val siteName = intent.getStringExtra("siteName") ?: ""
         curSiteName = siteName
         curPic = intent.getStringExtra("pic") ?: ""
+        curApiUrl = intent.getStringExtra("apiUrl") ?: ""
+        curExt = intent.getStringExtra("ext") ?: ""
         try {
             val arr = JSONArray(intent.getStringExtra("siblings") ?: "[]")
             siblings = (0 until arr.length()).map {
@@ -307,7 +315,7 @@ class DetailActivity : Activity() {
         status = Ui.label(this, "正在加载详情…", 14f).apply {
             setPadding(pad, 0, pad, d(6)); alpha = 0.85f
         }
-        val lineLabel = Ui.label(this, "线路", 20f, true).apply {
+        lineLabel = Ui.label(this, "线路", 20f, true).apply {
             setPadding(pad, d(8), pad, d(8))
         }
         val lineScroll = HorizontalScrollView(this).apply {
@@ -335,8 +343,8 @@ class DetailActivity : Activity() {
         favBtn.setOnClickListener {
             Store.addFav(this, Store.item(key, vodId, titleView.text.toString(),
                 curPic, curSiteName,
-                intent.getStringExtra("apiUrl") ?: "",
-                intent.getStringExtra("ext") ?: ""))
+                curApiUrl,
+                curExt))
             favBtn.text = "★ 已收藏"
             Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
         }
@@ -473,6 +481,7 @@ class DetailActivity : Activity() {
                 loadingView?.visibility = View.GONE
                 status.text = "详情加载失败: " + SpiderManager.resultError(result, err, "详情返回为空")
                 refreshSiblingBtns()
+                tryAutoSwitchSource()
                 return@call
             }
             titleView.text = vod.optString("vod_name", titleView.text.toString())
@@ -506,13 +515,202 @@ class DetailActivity : Activity() {
         }
     }
 
-    private fun parseLines(vod: JSONObject, autoPlay: Boolean = true) {
-        flags = vod.optString("vod_play_from").split("$$$")
-        episodes = vod.optString("vod_play_url").split("$$$").map { line ->
-            line.split("#").filter { it.isNotEmpty() }.map { ep ->
-                ep.substringBefore("$", ep) to ep.substringAfter("$", ep)
+
+    /** 网盘扫码登录弹窗:action 先调源拿二维码,qr 图片地址就加载、文本就生成二维码。 */
+    private fun showQrLogin(action: String, qr: String, msg: String,
+                            line: Int, epIdx: Int) {
+        loadingView?.visibility = View.GONE
+        status.text = msg.ifEmpty { "这条线路需要扫码登录" }
+        fun showDialog(qrText: String, qrImg: String, text: String) {
+            if (isFinishing || isDestroyed) return
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@DetailActivity, 260), Ui.dp(this@DetailActivity, 260))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(Color.WHITE)
+            }
+            when {
+                qrImg.startsWith("http") -> ImageLoader.load(iv, qrImg)
+                qrText.isNotEmpty() -> iv.setImageBitmap(
+                    com.github.catvod.utils.QRCode.createBitmap(qrText, 720))
+                else -> iv.visibility = View.GONE
+            }
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 12),
+                    Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 4))
+                addView(iv)
+                addView(Ui.label(this@DetailActivity,
+                    text.ifEmpty { "用对应网盘 App 扫码登录,扫好点重试" }, 14f).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, Ui.dp(this@DetailActivity, 10), 0, 0)
+                })
+            }
+            AlertDialog.Builder(this)
+                .setTitle("扫码登录")
+                .setView(box)
+                .setPositiveButton("扫好了,重试播放") { _, _ -> playEp(line, epIdx) }
+                .setNegativeButton("关闭", null)
+                .show()
+        }
+        if (action.isNotEmpty()) {
+            status.text = "正在获取登录二维码…"
+            SpiderManager.call(key, "action", JSONArray().put(action)) { result, _ ->
+                val r = result ?: JSONObject()
+                val img = listOf("qrcode", "qr", "image", "pic", "url")
+                    .map { r.optString(it) }.firstOrNull { it.startsWith("http") } ?: ""
+                val txt = listOf("qrcode", "qr", "text", "content", "url")
+                    .map { r.optString(it) }
+                    .firstOrNull { it.isNotEmpty() && !it.startsWith("http") } ?: ""
+                showDialog(txt.ifEmpty { qr }, img, r.optString("msg").ifEmpty { msg })
+            }
+        } else showDialog(qr, if (qr.startsWith("http")) qr else "", msg)
+    }
+
+    private fun normTitle(t: String): String =
+        t.lowercase().replace(Regex("[\s\p{Punct}·・\-—_《》「」【】()（）]"), "")
+
+    /**
+     * 播不出来自动切源:同片名去其他源搜,标题完全对上自动切过去并提示;
+     * 只有疑似同名时弹列表让爸爸选,防同名不同片。最多切 3 个源防死循环。
+     */
+    private fun tryAutoSwitchSource() {
+        if (autoSwitching || isFinishing || isDestroyed) return
+        val title = titleView.text.toString().trim()
+        if (title.isEmpty()) return
+        triedSiteKeys.add(key)
+        if (triedSiteKeys.size > 3) {
+            status.text = "换了几个源都没播出来,换一集或换个站试试"
+            return
+        }
+        val catalog = SpiderManager.siteCatalog
+            .filter { it.key.isNotEmpty() && it.key !in triedSiteKeys }
+        if (catalog.isEmpty()) return
+        autoSwitching = true
+        val seq = ++autoSwitchSeq
+        status.text = "这个源播不出来,去其他源找《$title》…"
+        loadingView?.visibility = View.VISIBLE
+        val norm = normTitle(title)
+        val fuzzy = mutableListOf<Pair<SpiderManager.SiteEntry, JSONObject>>()
+        var done = 0; var inFlight = 0; var next = 0
+        fun finishSearch() {
+            if (seq != autoSwitchSeq || !autoSwitching) return
+            autoSwitching = false
+            loadingView?.visibility = View.GONE
+            if (fuzzy.isEmpty()) {
+                status.text = "其他源也没找到《$title》,换一集或换个站试试"
+                return
+            }
+            val names = fuzzy.map {
+                "${it.first.name} · ${it.second.optString("vod_name")}" }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("找到疑似同名,选一个源播放")
+                .setItems(names) { _, which ->
+                    val (entry, vod) = fuzzy[which]
+                    switchToSource(entry, vod)
+                }
+                .setNegativeButton("不切了", null)
+                .show()
+        }
+        detailHandler.postDelayed({ finishSearch() }, 9000)
+        fun launch() {
+            while (inFlight < 12 && next < catalog.size &&
+                   seq == autoSwitchSeq && autoSwitching) {
+                val entry = catalog[next++]
+                inFlight++
+                var finished = false
+                fun finish(list: JSONArray?) {
+                    if (finished) return
+                    finished = true; inFlight--; done++
+                    if (seq != autoSwitchSeq || !autoSwitching) return
+                    if (list != null) {
+                        for (j in 0 until list.length()) {
+                            val vod = list.optJSONObject(j) ?: continue
+                            val n = normTitle(vod.optString("vod_name"))
+                            if (n.isEmpty()) continue
+                            if (n == norm) {
+                                autoSwitchSeq++
+                                autoSwitching = false
+                                switchToSource(entry, vod)
+                                return
+                            }
+                            if (n.contains(norm) || norm.contains(n)) {
+                                synchronized(fuzzy) {
+                                    if (fuzzy.size < 12 &&
+                                        fuzzy.none { it.first.key == entry.key })
+                                        fuzzy.add(entry to vod)
+                                }
+                            }
+                        }
+                    }
+                    if (done >= catalog.size) finishSearch() else launch()
+                }
+                detailHandler.postDelayed({ finish(null) }, 10000)
+                SpiderManager.loadSpider(this, entry.key, entry.apiUrl, entry.ext) { err ->
+                    if (finished) return@loadSpider
+                    if (err != null) { finish(null); return@loadSpider }
+                    SpiderManager.call(entry.key, "searchContent",
+                        JSONArray().put(title).put(true)) { result, _ ->
+                        finish(result?.optJSONArray("list"))
+                    }
+                }
             }
         }
+        launch()
+    }
+
+    /** 切到另一个源的同名片:换 key/vodId 重拉详情自动播,提示切到哪个源。 */
+    private fun switchToSource(entry: SpiderManager.SiteEntry, vod: JSONObject) {
+        triedSiteKeys.add(entry.key)
+        key = entry.key
+        vodId = vod.optString("vod_id")
+        curSiteName = entry.name
+        curApiUrl = entry.apiUrl; curExt = entry.ext
+        curPic = vod.optString("vod_pic")
+        siblings = emptyList(); siblingIndex = -1
+        curUrl = ""; curEp = -1; curLine = 0; curFallback = 0
+        flags = emptyList(); episodes = emptyList()
+        lineRow.removeAllViews(); epRow.removeAllViews()
+        metaView.text = "站源：${entry.name}"
+        favBtn.text = if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏"
+        status.text = "已自动切到 ${entry.name} 播放…"
+        Toast.makeText(this, "已切到 ${entry.name}", Toast.LENGTH_SHORT).show()
+        loadingView?.visibility = View.VISIBLE
+        SpiderManager.loadSpider(this, key, curApiUrl, curExt) { err ->
+            if (isFinishing || isDestroyed) return@loadSpider
+            if (err != null) {
+                status.text = "${entry.name} 加载失败,继续找其他源…"
+                tryAutoSwitchSource()
+            } else loadDetail()
+        }
+    }
+
+    private fun parseLines(vod: JSONObject, autoPlay: Boolean = true) {
+        // 线路一条不丢:from/url 条数对齐补齐,空线路也显示(网盘扫码线常空集占位),
+        // 不合并不去重不截断;集分隔 # 只认后面带 $ 的,防地址锚点切碎集。
+        val fromArr = vod.optJSONArray("vod_play_from")
+        val rawFlags = if (fromArr != null)
+            (0 until fromArr.length()).map { fromArr.optString(it) }
+        else vod.optString("vod_play_from").split("$$$")
+        val urlArr = vod.optJSONArray("vod_play_url")
+        val rawLines = if (urlArr != null)
+            (0 until urlArr.length()).map { urlArr.optString(it) }
+        else vod.optString("vod_play_url").split("$$$")
+        val n = maxOf(rawFlags.size, rawLines.size)
+        flags = (0 until n).map {
+            rawFlags.getOrNull(it)?.trim().orEmpty().ifEmpty { "线路${it + 1}" } }
+        episodes = (0 until n).map { li ->
+            val line = rawLines.getOrNull(li).orEmpty()
+            if (line.isBlank()) emptyList()
+            else line.split(Regex("#(?=[^#]*\\$)")).filter { it.isNotBlank() }.map { ep ->
+                val t = ep.trim()
+                if (t.contains("$")) t.substringBefore("$") to t.substringAfter("$")
+                else t to t
+            }
+        }
+        if (::lineLabel.isInitialized)
+            lineLabel.text = if (n > 1) "线路（共${n}条）" else "线路"
         detailOk = episodes.any { it.isNotEmpty() }
         refreshSiblingBtns()
         if (episodes.all { it.isEmpty() }) {
@@ -599,17 +797,28 @@ class DetailActivity : Activity() {
                 } else {
                     pendingFullscreen = false
                     status.text = "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空")
+                    tryAutoSwitchSource()
                 }
                 return@call
             }
             val url = result.optString("url")
             val headerJson = result.optJSONObject("header")?.toString() ?: "{}"
+            // 网盘扫码线路(夸父/优汐/嘟嘟等):源回 action/qrcode/扫码提示弹扫码登录
+            val act = result.optString("action")
+            val qr = result.optString("qrcode").ifEmpty { result.optString("qr") }
+            val msg = result.optString("msg").ifEmpty { result.optString("message") }
+            if (act.isNotEmpty() || qr.isNotEmpty() ||
+                (url.isEmpty() && (msg.contains("扫码") || msg.contains("登录")))) {
+                showQrLogin(act, qr, msg, line, epIdx)
+                return@call
+            }
             if (result.optInt("parse", 0) == 1 || url.isEmpty()) {
                 // parse=1:WebView 打开播放页嗅探 m3u8/mp4 直链
                 val pageUrl = url.ifEmpty { ep.second }
                 if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) {
                     pendingFullscreen = false
                     status.text = "解析失败: 源没给播放地址,换一集或换个站试试"
+                    tryAutoSwitchSource()
                     return@call
                 }
                 status.text = "正在嗅探 ${ep.first} …"
@@ -629,6 +838,7 @@ class DetailActivity : Activity() {
                             pendingFullscreen = false
                             loadingView?.visibility = View.GONE
                             status.text = "嗅探失败,换一集或换个站试试"
+                            tryAutoSwitchSource()
                         }
                         return@sniff
                     }
@@ -719,6 +929,7 @@ class DetailActivity : Activity() {
                 pendingFullscreen = false
                 loadingView?.visibility = View.GONE
                 status.text = "播放失败:这个站给的不是视频,换一集或换个站试试"
+                tryAutoSwitchSource()
             }
         }
     }
@@ -736,8 +947,8 @@ class DetailActivity : Activity() {
             vodId, titleView.text.toString(),
             curPic,
             curSiteName,
-            intent.getStringExtra("apiUrl") ?: "",
-            intent.getStringExtra("ext") ?: ""))
+            curApiUrl,
+            curExt))
         val resumePos = if (pendingPos > 0) pendingPos
             else Store.loadProgress(this, curProgressId())
         pendingPos = 0L
@@ -790,9 +1001,12 @@ class DetailActivity : Activity() {
             override fun onPlayerError(error: PlaybackException) {
                 if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
                     onBadStream(curLine, curEp, curFallback)
+                } else if (curFallback < 3) {
+                    onBadStream(curLine, curEp, maxOf(curFallback, 2))
                 } else {
                     loadingView?.visibility = View.GONE
                     status.text = Ui.plainPlayError(error)
+                    tryAutoSwitchSource()
                 }
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -932,8 +1146,8 @@ class DetailActivity : Activity() {
             putExtra("pos", pos)
             putExtra("speed", speed)
             putExtra("key", key)
-            putExtra("apiUrl", intent.getStringExtra("apiUrl") ?: "")
-            putExtra("ext", intent.getStringExtra("ext") ?: "")
+            putExtra("apiUrl", curApiUrl)
+            putExtra("ext", curExt)
             putExtra("flag", this@DetailActivity.flags.getOrNull(curLine) ?: "")
             putExtra("episodes", epsJson.toString())
             putExtra("lines", linesJson.toString())
