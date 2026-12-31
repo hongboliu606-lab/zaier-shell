@@ -1578,7 +1578,7 @@ class MainActivity : Activity() {
         SpiderManager.call(key, "homeContent", JSONArray().put(true)) { result, err ->
             if (key != curKey) return@call
             if (err != null || result == null) {
-                status.text = "分类加载失败: " + SpiderManager.resultError(result, err, "分类返回为空"); loadHomeVideo(); return@call
+                status.text = SpiderManager.friendlyError(err ?: SpiderManager.resultError(result, err, "分类返回为空"), siteNameTv.text.toString()); loadHomeVideo(); return@call
             }
             val classes = result.optJSONArray("class") ?: JSONArray()
             homeFilters = result.optJSONObject("filters")
@@ -1624,7 +1624,7 @@ class MainActivity : Activity() {
                 loadCategory(fallbackTid, 1, false)
             } else {
                 curTid = null; updateFilterBtn()
-                status.text = "首页推荐为空: " + SpiderManager.resultError(result, err, "推荐返回为空")
+                status.text = SpiderManager.friendlyError(err ?: SpiderManager.resultError(result, err, "推荐返回为空"), siteNameTv.text.toString())
             }
         }
     }
@@ -1690,7 +1690,7 @@ class MainActivity : Activity() {
             updateFilterBtn()
             val list = result?.optJSONArray("list")
             if (list == null) {
-                status.text = "列表加载失败: " + SpiderManager.resultError(result, err, "列表返回为空")
+                status.text = SpiderManager.friendlyError(err ?: SpiderManager.resultError(result, err, "列表返回为空"), siteNameTv.text.toString())
                 updateMoreBtn(); return@call
             }
             if (list.length() == 0) {
