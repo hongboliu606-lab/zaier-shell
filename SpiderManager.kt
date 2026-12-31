@@ -166,7 +166,7 @@ object SpiderManager {
     fun friendlyError(err: String?, siteName: String = ""): String {
         val e = err ?: ""
         val name = siteName.replace(Regex("^[^\u4e00-\u9fffA-Za-z0-9]+"), "")
-            .replace(Regex("^\[[^\]]+\]"), "").trim()
+            .replace(Regex("^\\[[^\\]]+\\]"), "").trim()
             .ifEmpty { "这个站" }
         return when {
             e.contains("人机验证") || e.contains("Just a moment") ||
