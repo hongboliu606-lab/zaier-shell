@@ -64,7 +64,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private val rowsBox: LinearLayout
     private val rows = mutableListOf<LinearLayout>()
     private val navViews = mutableMapOf<String, TextView>()
-    private var navSelected = "大图"
+    private var navSelected = "影院"
     private var programmaticSelect = false // 点上下排/网格定位时,滚动联动不抢选中
     private val cells = mutableListOf<View>()
     private val cellNames = mutableListOf<TextView>()
@@ -292,13 +292,13 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
             setOnClickListener {
                 // 点影视回网格,点大图停在当前选中海报;直播/设置跳走不改选中态
-                if (label == "大图") { navSelected = label; refreshNav() }
+                if (label == "影院") { navSelected = label; refreshNav() }
                 cb.onNav(label)
             }
             navViews[label] = this
         }
         listOf(
-            "🎬" to "影视", "📺" to "直播", "⚙" to "设置", "🖼" to "大图"
+            "🎬" to "影视", "📺" to "直播", "⚙" to "设置", "🖼" to "影院"
         ).forEach { (sym, label) -> capsule.addView(nav(sym, label)) }
         refreshNav()
         content.addView(capsule)
