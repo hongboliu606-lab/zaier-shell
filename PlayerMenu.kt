@@ -28,6 +28,9 @@ object PlayerMenu {
         fun onQuality(): Boolean
         fun danmakuOn(): Boolean
         fun onDanmaku(on: Boolean)
+        /** 语音翻译开关(全屏播放页实现,首页默认关)。 */
+        fun voiceOn(): Boolean = false
+        fun onVoice(on: Boolean) {}
         /** 下载当前集;返回 false 表示当前不可用。 */
         fun onDownload(): Boolean
         fun ratioLabel(): String
@@ -169,6 +172,15 @@ object PlayerMenu {
             val on = !host.danmakuOn()
             host.onDanmaku(on)
             (danmakuRow.tag as TextView).text = if (on) "开" else "关"
+        }
+        lateinit var voiceRow: LinearLayout
+        voiceRow = row("🎙", "语音翻译", "外语说话翻中文,底部出字幕(延迟约2~4秒)",
+            { if (host.voiceOn()) "开" else "关" }, host.playing) {
+            if (needPlay()) {
+                val on = !host.voiceOn()
+                host.onVoice(on)
+                (voiceRow.tag as TextView).text = if (on) "开" else "关"
+            }
         }
         row("⬇", "下载", if (host.playing) "选 1DM 下载 / 本地下载(壳子内置)" else "播放时下载当前集",
             enabled = host.playing) {
