@@ -787,6 +787,13 @@ class DetailActivity : Activity() {
                 setMargins(0, 0, 0, Ui.dp(this@DetailActivity, 8))
             }
             btn.setOnClickListener {
+                if (eps.size == 1) {
+                    // 只有一集:点一下直接默认切换大屏,不用点两下
+                    if (i == curLine && idx == curEp && curUrl.isNotEmpty())
+                        goFullscreen()
+                    else { pendingFullscreen = true; playEp(i, idx) }
+                    return@setOnClickListener
+                }
                 val key = "$i|$idx"
                 if (epTapArmed == key && i == curLine && idx == curEp) {
                     // 第二下点同一集:确认切换大屏(还在解析就解析完再进)
