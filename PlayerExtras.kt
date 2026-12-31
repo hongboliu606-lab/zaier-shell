@@ -216,10 +216,49 @@ object Downloader {
         }
         showChoice(act, "批量下载 ${items.size} 集", items.first().title,
             idmLabel, localLabel, last) { which ->
-            if (which == 0) {
+            dispatchBatch(act, items, if (which == 0) "1dm" else "local") {
+                startBatch(act, items)
+            }
+        }
+    }
+
+    /** 先选下载方式(全屏/详情点下载:选完方式再弹集数勾选页)。 */
+    fun chooseMode(act: Activity, title: String, cb: (String) -> Unit) {
+        if (act.isFinishing || act.isDestroyed) return
+        val last = mode(act)
+        val idmLabel = "1DM 下载" + when {
+            !hasExternal(act) -> "(未安装)"
+            last == "1dm" -> "(上次选择)"
+            else -> ""
+        }
+        val localLabel = "本地下载(壳子内置)" +
+            if (last == "local") "(上次选择)" else ""
+        showChoice(act, "下载方式", title, idmLabel, localLabel, last) { which ->
+            if (which == 0 && !hasExternal(act)) {
+                toast(act, "还没装 1DM,选本地下载吧", true)
+                chooseMode(act, title, cb)
+            } else {
+                val m = if (which == 0) "1dm" else "local"
+                setMode(act, m); cb(m)
+            }
+        }
+    }
+
+    /** 已选好方式的批量下载(集数勾选页确认后走这里,不再弹方式选择)。 */
+    fun startBatchWithMode(act: Activity, items: List<BatchItem>, mode: String) {
+        if (items.isEmpty()) { toast(act, "没有可下载的集数"); return }
+        if (act.isFinishing || act.isDestroyed) return
+        dispatchBatch(act, items, mode) {
+            chooseMode(act, items.first().title) { startBatchWithMode(act, items, it) }
+        }
+    }
+
+    private fun dispatchBatch(act: Activity, items: List<BatchItem>,
+                              mode: String, retry: () -> Unit) {
+            if (mode == "1dm") {
                 if (!hasExternal(act)) {
                     toast(act, "还没装 1DM,选本地下载吧", true)
-                    startBatch(act, items)
+                    retry()
                 } else {
                     setMode(act, "1dm")
                     toast(act, "正在逐个发给 1DM,先别关这个页面", true)
