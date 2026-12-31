@@ -64,6 +64,26 @@ class LiveActivity : Activity() {
     private var curChannel: Channel? = null
     private var curFormat = ""
     private var liveStarted = false // 已出画面(缓存/首批频道),后台补齐不打断
+    // 缓冲看门狗:20秒没出画面自动下一台(爸爸定)
+    private val stallRunnable = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        val ch = curChannel ?: return@Runnable
+        if (player?.playbackState == Player.STATE_READY) return@Runnable
+        failStreak++
+        if (failStreak < 10 && channels.size > 1) {
+            hint.text = "缓冲20秒没画面,自动下一台"
+            hint.visibility = View.VISIBLE
+            handler.postDelayed({ hint.visibility = View.GONE }, 3000)
+            step(1)
+        } else {
+            status.text = "缓冲太久没画面: ${ch.name},点屏幕换个台试试"
+            status.visibility = View.VISIBLE
+        }
+    }
+    private fun armStallWatchdog() {
+        handler.removeCallbacks(stallRunnable)
+        handler.postDelayed(stallRunnable, 20000)
+    }
     private val preloadedUrls = mutableSetOf<String>()
 
     companion object { private val GROUP_TITLE_RE = Regex("group-title=\"([^\"]*)\"") }
@@ -639,6 +659,7 @@ class LiveActivity : Activity() {
         status.visibility = View.VISIBLE
         prefs().edit().putString("live_last", ch.url).apply()
         adapter.notifyDataSetChanged()
+        armStallWatchdog() // 这台20秒没画面自动下一台
         startLive(ch, liveFormat(ch.url))
     }
 
@@ -701,7 +722,15 @@ class LiveActivity : Activity() {
                     }, 1500)
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_BUFFERING && curIndex >= 0 &&
+                    player?.playWhenReady == true) {
+                    // 播中卡住缓冲也算:20秒还没恢复自动下一台
+                    // (起播阶段不重计时,按选台起算20秒)
+                    if (failStreak == 0 && status.visibility != View.VISIBLE)
+                        armStallWatchdog()
+                }
                 if (state == Player.STATE_READY) {
+                    handler.removeCallbacks(stallRunnable)
                     failStreak = 0
                     preloadAdjacent()
                     status.visibility = View.GONE
@@ -748,6 +777,7 @@ class LiveActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        handler.removeCallbacks(stallRunnable)
         player?.pause()
     }
 
