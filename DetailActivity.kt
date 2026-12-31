@@ -672,7 +672,7 @@ class DetailActivity : Activity() {
                 if (false) exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         loadingView?.visibility = View.GONE
-                        status.text = Ui.plainPlayError(error)""
+                        status.text = Ui.plainPlayError(error)
                     }
                     override fun onPlaybackStateChanged(state: Int) {
                         loadingView?.visibility =
