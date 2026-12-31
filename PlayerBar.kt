@@ -187,6 +187,7 @@ class PlayerBar(
 object PlayIcons {
     const val PLAY = 0; const val PAUSE = 1; const val PREV = 2; const val NEXT = 3
     const val CAST = 4; const val INFO = 5; const val DOWNLOAD = 6
+    const val SLIDERS = 7 // 调节滑杆(全屏菜单)
     fun drawable(ctx: Context, kind: Int, sizeDp: Int, circle: Boolean): Drawable {
         val s = Ui.dp(ctx, sizeDp).coerceAtLeast(8)
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
@@ -272,6 +273,20 @@ object PlayIcons {
             NEXT -> {
                 tri(-s * 0.22f, s * 0.26f, s * 0.42f); tri(s * 0.02f, s * 0.26f, s * 0.42f)
                 c.drawRect(cx + s * 0.24f, cy - s * 0.22f, cx + s * 0.30f, cy + s * 0.22f, paint)
+            }
+            SLIDERS -> { // 调节滑杆:三条横线 + 错开的圆钮
+                val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; style = Paint.Style.STROKE
+                    strokeWidth = s * 0.08f; strokeCap = Paint.Cap.ROUND
+                }
+                val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF222222.toInt() }
+                val rows = listOf(0.26f to 0.68f, 0.50f to 0.34f, 0.74f to 0.58f)
+                for ((y, kx) in rows) {
+                    c.drawLine(s * 0.12f, s * y, s * 0.88f, s * y, stroke)
+                    c.drawCircle(s * kx, s * y, s * 0.115f, paint)
+                    c.drawCircle(s * kx, s * y, s * 0.045f, hole)
+                }
             }
         }
         return BitmapDrawable(ctx.resources, bmp)
