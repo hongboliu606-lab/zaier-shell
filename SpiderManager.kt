@@ -32,6 +32,10 @@ object SpiderManager {
     private val jarKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     @Volatile private var appCtx: Context? = null
+    /** 当前接口全部站点目录(key/站名/apiUrl/ext):详情播不出来自动切源搜索用。 */
+    data class SiteEntry(val key: String, val name: String,
+                         val apiUrl: String, val ext: String)
+    @Volatile var siteCatalog: List<SiteEntry> = emptyList()
     // 已加载源指纹(key|api|ext):重复进站/全局搜索直接复用,不再排队重下重载
     private val loadedSpiders = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     // 分类/推荐列表缓存(5分钟):切站回来/重进秒开,后台刷新
