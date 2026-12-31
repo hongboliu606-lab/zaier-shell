@@ -18,7 +18,9 @@ object ImageLoader {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val pool = Executors.newFixedThreadPool(8) // 可见海报优先
-    private val prefetchPool = Executors.newFixedThreadPool(3) // 预取低优先级,不抢可见图
+    private val prefetchPool = Executors.newFixedThreadPool(2) // 预取低优先级,不抢可见图
+    /** 快速滑动(惯性)中:新海报先不下载,停下再补,滑动跟手不掉帧。 */
+    @Volatile var deferLoads: Boolean = false
     // 同一地址只下载一次:大图背景/小海报/预取经常撞同一张图,重复下载是卡顿大头
     private val inFlight = java.util.concurrent.ConcurrentHashMap<String,
         MutableList<(Bitmap?) -> Unit>>()
@@ -49,7 +51,7 @@ object ImageLoader {
     }
     /** 预取一批海报进缓存(列表出来先把前几屏图拉好,低优先级不抢可见图)。 */
     fun prefetch(urls: List<String>) {
-        for (raw in urls.take(30)) {
+        for (raw in urls.take(12)) { // 预取只拉前一屏多,别和可见海报抢带宽
             var u = raw.trim(); if (u.startsWith("//")) u = "https:$u"
             if (u.isEmpty() || u.startsWith("data:") || cache.get(u) != null) continue
             requestBitmap(u, prefetchPool) { }
@@ -77,17 +79,24 @@ object ImageLoader {
             var bmp: Bitmap? = null
             for (attempt in 0..1) {
                 try {
-                    val bytes = if (u.startsWith("data:")) {
-                        Base64.decode(u.substringAfter("base64,", ""), Base64.DEFAULT)
+                    if (u.startsWith("data:")) {
+                        bmp = decode(Base64.decode(
+                            u.substringAfter("base64,", ""), Base64.DEFAULT))
                     } else {
                         val f = diskFile(u)
-                        if (attempt == 0 && f != null && f.exists() && f.length() > 0)
-                            f.readBytes()
-                        else fetch(u).also {
-                            if (it.isNotEmpty()) try { f?.writeBytes(it); maybeTrim() }
-                            catch (e: Exception) { } }
+                        if (attempt == 0 && f != null && f.exists() && f.length() > 0) {
+                            bmp = decode(f.readBytes())
+                            // 磁盘里存的是坏图/错误页:删掉,下一次尝试走网络
+                            if (bmp == null) try { f.delete() } catch (e: Exception) { }
+                        } else {
+                            val bytes = fetch(u)
+                            bmp = decode(bytes)
+                            // 解得开才落盘,免得把403错误页缓存住永远出不来
+                            if (bmp != null && bytes.isNotEmpty())
+                                try { f?.writeBytes(bytes); maybeTrim() }
+                                catch (e: Exception) { }
+                        }
                     }
-                    bmp = decode(bytes)
                 } catch (e: Exception) { bmp = null }
                 if (bmp != null) break
                 try { Thread.sleep(150) } catch (e: Exception) { }
@@ -106,21 +115,37 @@ object ImageLoader {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 540) sample *= 2
+        while (bounds.outWidth / (sample * 2) >= 480) sample *= 2 // 480宽足够三列海报,解码更快占内存更小
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
-    fun load(iv: ImageView, url: String?) {
+    fun load(iv: ImageView, url: String?, onResult: ((Boolean) -> Unit)? = null) {
         iv.setImageBitmap(null)
         iv.setBackgroundColor(Color.TRANSPARENT)
-        if (url.isNullOrEmpty()) { iv.tag = null; return }
+        if (url.isNullOrEmpty()) { iv.tag = null; onResult?.invoke(false); return }
         var u = url.trim()
         if (u.startsWith("//")) u = "https:$u"
+        else if (!u.startsWith("http") && !u.startsWith("data:") &&
+            u.contains(".") && !u.startsWith("/")) u = "https://$u" // 裸域名相对图补协议
         iv.tag = u
-        cache.get(u)?.let { iv.setImageBitmap(it); return }
+        cache.get(u)?.let { iv.setImageBitmap(it); onResult?.invoke(true); return }
+        if (deferLoads) { onResult?.invoke(false); return } // 惯性滑动中先占位,停下重绑补图
         requestBitmap(u, pool) { b ->
-            if (b != null && iv.tag == u) iv.setImageBitmap(b)
+            if (iv.tag != u) return@requestBitmap
+            if (b != null) { iv.setImageBitmap(b); onResult?.invoke(true) }
+            else {
+                onResult?.invoke(false)
+                // 失败不永不重试:1.5秒后同一格还显示这张图就再拉一次
+                iv.postDelayed({
+                    if (iv.tag == u && cache.get(u) == null && !deferLoads)
+                        requestBitmap(u, pool) { b2 ->
+                            if (b2 != null && iv.tag == u) {
+                                iv.setImageBitmap(b2); onResult?.invoke(true)
+                            }
+                        }
+                }, 1500)
+            }
         }
     }
 
@@ -134,21 +159,31 @@ object ImageLoader {
     }
 
     private fun fetch(u: String): ByteArray {
-        val conn = ShellProxy.openConnection(u)
-        conn.connectTimeout = 8000
-        conn.readTimeout = 10000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent",
-            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-        conn.setRequestProperty("Accept", "image/avif,image/webp,image/*,*/*;q=0.8")
-        try {
-            val origin = try {
-                val parsed = URL(u); "${parsed.protocol}://${parsed.host}/"
-            } catch (e: Exception) { "" }
-            if (origin.isNotEmpty() && !u.contains("127.0.0.1"))
-                conn.setRequestProperty("Referer", origin)
-            if (conn.responseCode !in 200..299) return ByteArray(0)
-            return conn.inputStream.readBytes()
-        } finally { conn.disconnect() }
+        // 先带图片站自己的 Referer;被防盗链拒(403/404)再不带 Referer 重试一次。
+        // Accept 不写 avif:很多手机 BitmapFactory 解不了 avif,CDN 给了 avif 就永远空白。
+        val origin = try {
+            val parsed = URL(u); "${parsed.protocol}://${parsed.host}/"
+        } catch (e: Exception) { "" }
+        val referers = if (origin.isNotEmpty() && !u.contains("127.0.0.1"))
+            listOf(origin, "") else listOf("")
+        for (ref in referers) {
+            val conn = ShellProxy.openConnection(u)
+            conn.connectTimeout = 6000
+            conn.readTimeout = 10000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+            conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
+            if (ref.isNotEmpty()) conn.setRequestProperty("Referer", ref)
+            try {
+                if (conn.responseCode in 200..299) {
+                    val bytes = conn.inputStream.readBytes()
+                    if (bytes.isNotEmpty()) return bytes
+                }
+            } catch (e: Exception) {
+                if (ref == referers.last()) throw e
+            } finally { conn.disconnect() }
+        }
+        return ByteArray(0)
     }
 }
