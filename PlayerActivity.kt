@@ -1177,7 +1177,7 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false) {
+    private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false, attempt: Int = 0) {
         val ep = episodes.getOrNull(idx) ?: return
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         val pos = if (posIn > 0 || idx == epIndex || key.isEmpty() || vodId.isEmpty()) posIn
@@ -1221,6 +1221,29 @@ class PlayerActivity : Activity() {
                             Toast.makeText(this, "解析失败: " + SpiderManager.resultError(result, loadErr, "源加载失败"), Toast.LENGTH_LONG).show()
                         }
                     }
+                } else if (attempt == 0) {
+                    // 解析加强:失败自动重试一次
+                    showHint("解析失败,自动重试 ${ep.first} …")
+                    handler.postDelayed({ resolveAndPlay(idx, pos, retried, 1) }, 600)
+                } else if (attempt == 1 && (ep.second.startsWith("http://") ||
+                        ep.second.startsWith("https://"))) {
+                    // 还失败:对集网页地址嗅探兜底
+                    showHint("解析失败,改嗅探 ${ep.first} …")
+                    sniffCancel?.invoke()
+                    val token = ++sniffToken
+                    sniffCancel = Sniffer.sniff(this, ep.second, "{}") { sniffed, headers, sniffErr ->
+                        if (isFinishing || isDestroyed || token != sniffToken) return@sniff
+                        sniffCancel = null; resolving = false; hideHint()
+                        if (sniffed.isNullOrEmpty()) {
+                            Toast.makeText(this, sniffErr ?: "解析和嗅探都失败,换一集或换个站试试",
+                                Toast.LENGTH_LONG).show()
+                            return@sniff
+                        }
+                        epIndex = idx; curUrl = sniffed; curHeader = headers
+                        curFormat = if (sniffed.contains(".m3u8", true)) "hls" else ""
+                        updateTitle(); refreshEpBtns()
+                        startPlay(curUrl, curHeader, pos); prefetchNext(idx)
+                    }
                 } else {
                     resolving = false
                     hideHint()
@@ -1247,9 +1270,15 @@ class PlayerActivity : Activity() {
                     resolving = false
                     hideHint()
                     if (sniffed.isNullOrEmpty()) {
-                        Toast.makeText(this,
-                            sniffErr ?: "嗅探失败,换一集或换个站试试",
-                            Toast.LENGTH_LONG).show()
+                        // 嗅探失败自动重新解析一次,互相兜底
+                        if (attempt == 0) {
+                            showHint("嗅探失败,重新解析 ${ep.first} …")
+                            resolveAndPlay(idx, pos, retried, 1)
+                        } else {
+                            Toast.makeText(this,
+                                sniffErr ?: "嗅探失败,换一集或换个站试试",
+                                Toast.LENGTH_LONG).show()
+                        }
                         return@sniff
                     }
                     epIndex = idx
