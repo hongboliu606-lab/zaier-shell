@@ -510,6 +510,8 @@ object JarSpider {
                     arrayOf<Any?>(args.optString(0), args.optString(1), vip),
                     arrayOf<Any?>(args.optString(0), args.optString(1))))
             }
+            "action" -> invokeAny(e.obj, method, listOf(
+                arrayOf<Any?>(args.optString(0))))
             "liveContent" -> invokeAny(e.obj, method, listOf(
                 arrayOf<Any?>(args.optString(0)), emptyArray()))
             else -> invokeAny(e.obj, method, listOf(emptyArray()))
