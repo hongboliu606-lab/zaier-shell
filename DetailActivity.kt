@@ -100,7 +100,6 @@ class DetailActivity : Activity() {
     private var curSiteName = ""
     private var detailSeq = 0 // 快速连切主播时只认最后一次详情返回
     private var detailOk = false // 详情加载成功才可能显示上一位/下一位
-    private lateinit var favBtn: Button
     private var batchResolving = false // 批量逐集解析中,防重复点
     private lateinit var sibRow: LinearLayout
     private lateinit var prevSibBtn: Button
@@ -354,17 +353,7 @@ class DetailActivity : Activity() {
             // 简介不限行:下半部分可上拉滚动,剧情简介完整看
             setPadding(pad, d(4), pad, d(24))
         }
-        favBtn = Ui.chip(this, if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏")
-        favBtn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-            setMargins(pad, d(6), 0, d(2)) }
-        favBtn.setOnClickListener {
-            Store.addFav(this, Store.item(key, vodId, titleView.text.toString(),
-                curPic, curSiteName,
-                curApiUrl,
-                curExt))
-            favBtn.text = "★ 已收藏"
-            Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
-        }
+        // 详情页收藏按钮已去掉(爸爸要求),全屏收藏星保留
         // 上一位/下一位:按进详情前的列表顺序切(半糖等直播源换主播不用返回列表),
         // 下一位按钮带名字,一眼知道换到谁;没有列表上下文(收藏/最近进的)不显示。
         sibRow = LinearLayout(this).apply {
@@ -392,7 +381,7 @@ class DetailActivity : Activity() {
         val lower = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        lower.addView(titleView); lower.addView(metaView); lower.addView(favBtn)
+        lower.addView(titleView); lower.addView(metaView)
         lower.addView(sibRow)
         lower.addView(status)
         lower.addView(lineLabel); lower.addView(lineScroll)
@@ -467,7 +456,6 @@ class DetailActivity : Activity() {
             titleView.text = sib.second
             title = sib.second
         }
-        favBtn.text = if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏"
         status.text = "正在切换:${sib.second} …"
         loadingView?.visibility = View.VISIBLE
         detailOk = false
@@ -714,7 +702,6 @@ class DetailActivity : Activity() {
         flags = emptyList(); episodes = emptyList()
         lineRow.removeAllViews(); epRow.removeAllViews()
         metaView.text = "站源：${entry.name}"
-        favBtn.text = if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏"
         status.text = "已自动切到 ${entry.name} 播放…"
         Toast.makeText(this, "已切到 ${entry.name}", Toast.LENGTH_SHORT).show()
         loadingView?.visibility = View.VISIBLE
