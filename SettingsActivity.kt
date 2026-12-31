@@ -889,6 +889,19 @@ class SettingsActivity : Activity() {
                     Toast.LENGTH_SHORT).show()
             })
         }
+        // 壁纸透明度:档位调壁纸图淡浓,立即生效记住(底下透主题色)
+        val alphaNow = prefs().getInt("wallpaper_alpha", 100)
+        section("壁纸透明度", "$alphaNow%") { box, setCur ->
+            box.addView(hintLabel("数字越小壁纸越淡,100%是不透明(没设壁纸图时看不出变化)"))
+            box.addView(choiceRow(listOf("100%", "80%", "60%", "40%", "20%"),
+                "$alphaNow%") { pick ->
+                val v = pick.removeSuffix("%").toIntOrNull() ?: 100
+                prefs().edit().putInt("wallpaper_alpha", v).apply()
+                setCur(pick)
+                Ui.applyBackground(this@SettingsActivity, body.rootView)
+                Toast.makeText(this, "壁纸透明度:$pick", Toast.LENGTH_SHORT).show()
+            })
+        }
         // 重置 App:弹确认,确认才执行,只保留壳
         section("重置 App", "") { box, _ ->
             box.addView(hintLabel("只保留壳,接口/历史/收藏/设置/缓存全清,点之前先确认"))
