@@ -195,6 +195,10 @@ class PlayerActivity : Activity() {
     private var curHeader = "{}"
     private var curFormat = ""
     private var resolving = false
+    // 拿到图片/坏清单的兜底链:0正常 1重新解析 2嗅探 3换线路,防死循环
+    private var curFallback = 0
+    private var badHandling = false
+    private val triedLines = mutableSetOf<Int>()
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
     private var vodId = ""
@@ -1177,9 +1181,14 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false, attempt: Int = 0) {
+    private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false,
+                               attempt: Int = 0, fallback: Int = 0) {
         val ep = episodes.getOrNull(idx) ?: return
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
+        badHandling = false
+        curFallback = fallback
+        if (fallback == 0 && attempt == 0) triedLines.clear()
+        triedLines.add(curLine)
         val pos = if (posIn > 0 || idx == epIndex || key.isEmpty() || vodId.isEmpty()) posIn
             else Store.loadProgress(this, Store.progressId(key, vodId, ep.second))
         resolving = true
@@ -1195,6 +1204,7 @@ class PlayerActivity : Activity() {
         }
         // 预解析命中(10分钟内):直接播,不等源解析
         if (idx == prefetchIdx && prefetchUrl.isNotEmpty() &&
+            !Ui.isImageUrl(prefetchUrl) && fallback == 0 &&
             System.currentTimeMillis() - prefetchAt < 10 * 60 * 1000) {
             resolving = false
             epIndex = idx; curUrl = prefetchUrl
@@ -1214,7 +1224,7 @@ class PlayerActivity : Activity() {
                 // 源可能没加载(如进程重启):加载一次再重试
                 if (!retried && apiUrl.isNotEmpty()) {
                     SpiderManager.loadSpider(this, key, apiUrl, ext) { loadErr ->
-                        if (loadErr == null) resolveAndPlay(idx, pos, true)
+                        if (loadErr == null) resolveAndPlay(idx, pos, true, 0, fallback)
                         else {
                             resolving = false
                             hideHint()
@@ -1224,7 +1234,7 @@ class PlayerActivity : Activity() {
                 } else if (attempt == 0) {
                     // 解析加强:失败自动重试一次
                     showHint("解析失败,自动重试 ${ep.first} …")
-                    handler.postDelayed({ resolveAndPlay(idx, pos, retried, 1) }, 600)
+                    handler.postDelayed({ resolveAndPlay(idx, pos, retried, 1, fallback) }, 600)
                 } else if (attempt == 1 && (ep.second.startsWith("http://") ||
                         ep.second.startsWith("https://"))) {
                     // 还失败:对集网页地址嗅探兜底
@@ -1234,9 +1244,8 @@ class PlayerActivity : Activity() {
                     sniffCancel = Sniffer.sniff(this, ep.second, "{}") { sniffed, headers, sniffErr ->
                         if (isFinishing || isDestroyed || token != sniffToken) return@sniff
                         sniffCancel = null; resolving = false; hideHint()
-                        if (sniffed.isNullOrEmpty()) {
-                            Toast.makeText(this, sniffErr ?: "解析和嗅探都失败,换一集或换个站试试",
-                                Toast.LENGTH_LONG).show()
+                        if (sniffed.isNullOrEmpty() || Ui.isImageUrl(sniffed)) {
+                            onBadStream(idx, maxOf(fallback, 2), pos)
                             return@sniff
                         }
                         epIndex = idx; curUrl = sniffed; curHeader = headers
@@ -1269,14 +1278,14 @@ class PlayerActivity : Activity() {
                     sniffCancel = null
                     resolving = false
                     hideHint()
-                    if (sniffed.isNullOrEmpty()) {
+                    if (sniffed.isNullOrEmpty() || Ui.isImageUrl(sniffed)) {
+                        if (fallback >= 2) { onBadStream(idx, fallback, pos); return@sniff }
                         // 嗅探失败自动重新解析一次,互相兜底
                         if (attempt == 0) {
                             showHint("嗅探失败,重新解析 ${ep.first} …")
-                            resolveAndPlay(idx, pos, retried, 1)
+                            resolveAndPlay(idx, pos, retried, 1, fallback)
                         } else {
-                            Toast.makeText(this,
-                                sniffErr ?: "嗅探失败,换一集或换个站试试",
+                            Toast.makeText(this, "嗅探失败,换一集或换个站试试",
                                 Toast.LENGTH_LONG).show()
                         }
                         return@sniff
@@ -1289,6 +1298,11 @@ class PlayerActivity : Activity() {
                     startPlay(curUrl, curHeader, pos)
                     prefetchNext(idx)
                 }
+                return@call
+            }
+            if (Ui.isImageUrl(url)) {
+                resolving = false; hideHint()
+                onBadStream(idx, fallback, pos)
                 return@call
             }
             resolving = false
@@ -1311,7 +1325,8 @@ class PlayerActivity : Activity() {
         val args = JSONArray().put(flag).put(next.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, _ ->
             val url = result?.optString("url") ?: ""
-            if (url.isNotEmpty() && result?.optInt("parse", 0) != 1 &&
+            if (url.isNotEmpty() && !Ui.isImageUrl(url) &&
+                result?.optInt("parse", 0) != 1 &&
                 epIndex == idx) {
                 prefetchIdx = target; prefetchUrl = url
                 prefetchHeader = result?.optJSONObject("header")?.toString() ?: "{}"
@@ -1340,11 +1355,12 @@ class PlayerActivity : Activity() {
         analyticsListener = al; exo.addAnalyticsListener(al)
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(this@PlayerActivity,
-                    "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
-                        if (ProxyServer.lastSnippet.isNotEmpty())
-                            "\n代理响应: ${ProxyServer.lastSnippet}" else "",
-                    Toast.LENGTH_LONG).show()
+                if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
+                    onBadStream(epIndex, curFallback, ctl()?.currentPosition ?: 0L)
+                } else {
+                    Toast.makeText(this@PlayerActivity, Ui.plainPlayError(error),
+                        Toast.LENGTH_LONG).show()
+                }
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (manualOrientation) return
@@ -1365,13 +1381,91 @@ class PlayerActivity : Activity() {
                 if (isPlaying && controlsShown) poke()
             }
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    curFallback = 0; triedLines.clear(); triedLines.add(curLine)
+                }
                 if (state == Player.STATE_ENDED) onEnded()
             }
         }
         exoListener = l; exo.addListener(l)
     }
 
+    /**
+     * 拿到图片/坏清单自动兜底:重新解析 -> 嗅探播放页 -> 换线路 -> 大白话。
+     */
+    private fun onBadStream(idx: Int, fallback: Int, pos: Long) {
+        if (isFinishing || isDestroyed || badHandling) return
+        if (idx !in episodes.indices || key.isEmpty()) {
+            Toast.makeText(this, "播放失败:这个地址不是视频,换一集或换个线路试试",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+        badHandling = true
+        resolving = false
+        val ep = episodes[idx]
+        when {
+            fallback < 1 -> {
+                showHint("拿到的是图片,重新解析 ${ep.first} …")
+                handler.postDelayed({
+                    badHandling = false; resolveAndPlay(idx, pos, false, 0, 1)
+                }, 500)
+            }
+            fallback < 2 -> {
+                val page = ep.second
+                if ((page.startsWith("http://") || page.startsWith("https://")) &&
+                    !Ui.isImageUrl(page) && !Sniffer.isMedia(page)) {
+                    showHint("拿到的是图片,改嗅探 ${ep.first} …")
+                    sniffCancel?.invoke()
+                    val token = ++sniffToken
+                    sniffCancel = Sniffer.sniff(this, page, "{}") { sniffed, headers, _ ->
+                        if (isFinishing || isDestroyed || token != sniffToken)
+                            return@sniff
+                        sniffCancel = null; badHandling = false; hideHint()
+                        if (sniffed.isNullOrEmpty() || Ui.isImageUrl(sniffed)) {
+                            onBadStream(idx, 2, pos); return@sniff
+                        }
+                        curFallback = 2
+                        epIndex = idx; curUrl = sniffed; curHeader = headers
+                        curFormat = if (sniffed.contains(".m3u8", true)) "hls" else ""
+                        updateTitle(); refreshEpBtns()
+                        startPlay(curUrl, curHeader, pos); prefetchNext(idx)
+                    }
+                } else {
+                    badHandling = false
+                    onBadStream(idx, 2, pos)
+                }
+            }
+            fallback < 3 -> {
+                val nextLine = lines.indices.firstOrNull {
+                    it !in triedLines && lines[it].second.isNotEmpty()
+                }
+                if (nextLine == null) {
+                    badHandling = false
+                    onBadStream(idx, 3, pos)
+                } else {
+                    val line = lines[nextLine]
+                    var target = line.second.indexOfFirst { it.first == ep.first }
+                    if (target < 0) target = idx.coerceIn(0, line.second.size - 1)
+                    showHint("这条线路给的不是视频,换线路播放 ${ep.first} …")
+                    handler.postDelayed({
+                        badHandling = false
+                        curLine = nextLine; flag = line.first; episodes = line.second
+                        resolveAndPlay(target, pos, false, 0, 3)
+                    }, 500)
+                }
+            }
+            else -> {
+                badHandling = false
+                hideHint()
+                Toast.makeText(this, "播放失败:这个站给的不是视频,换一集或换个站试试",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun startPlay(url: String, headerJson: String, pos: Long) {
+        // 图片地址不喂播放器,直接进兜底链
+        if (Ui.isImageUrl(url)) { onBadStream(epIndex, curFallback, pos); return }
         endedHandled = false
         if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
         if (kernel == "mpv") { startMpv(url, headerJson, pos); return }
@@ -1442,11 +1536,13 @@ class PlayerActivity : Activity() {
                 })
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
-                        Toast.makeText(this@PlayerActivity,
-                            "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
-                                if (ProxyServer.lastSnippet.isNotEmpty())
-                                    "\n代理响应: ${ProxyServer.lastSnippet}" else "",
-                            Toast.LENGTH_LONG).show()
+                        if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
+                            onBadStream(epIndex, curFallback,
+                                ctl()?.currentPosition ?: 0L)
+                        } else {
+                            Toast.makeText(this@PlayerActivity,
+                                Ui.plainPlayError(error), Toast.LENGTH_LONG).show()
+                        }
                     }
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         if (manualOrientation) return
@@ -1531,15 +1627,16 @@ class PlayerActivity : Activity() {
                     rotateBtn.text = if (landscape) "竖屏" else "横屏"
                 }
             }
-            p.setOnErrorListener { _, what, extra ->
-                Toast.makeText(this, "IJK播放失败: $what/$extra", Toast.LENGTH_LONG).show()
+            p.setOnErrorListener { _, _, _ ->
+                // IJK 分不清图片/清单坏,统一进兜底链(重新解析/嗅探/换线路)
+                onBadStream(epIndex, curFallback, pos)
                 true
             }
             p.setOnCompletionListener { refreshPlayBtn(); onEnded() }
             if (headers.isNotEmpty()) p.setDataSource(url, headers) else p.setDataSource(url)
             p.prepareAsync()
         } catch (e: Exception) {
-            Toast.makeText(this, "IJK启动失败: ${SpiderManager.describeError(e)}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "播放失败,换个内核或换一集试试", Toast.LENGTH_LONG).show()
         }
         applyRatio(); refreshPlayBtn()
     }
@@ -1649,8 +1746,7 @@ class PlayerActivity : Activity() {
                 refreshPlayBtn(); poke()
             }, 1200)
         } catch (e: Throwable) {
-            Toast.makeText(this, "MPV启动失败: ${SpiderManager.describeError(e)}",
-                Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "播放失败,换个内核或换一集试试", Toast.LENGTH_LONG).show()
         }
         applyRatio(); refreshPlayBtn()
     }
