@@ -784,225 +784,165 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- 个性设置(主题卡已移除,主题在壁纸页选) ----------
+    // 每项和播放设置同款:单独白底圆角行「标题 · 当前值 ›」,点开选项
     private fun panelTheme(body: LinearLayout) {
-        val cardP = card()
-        // 折叠区:默认收起,点标题展开,再点收起
-        fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
-            val wrap = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL }
-            val content = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = View.GONE }
-            val head = TextView(this).apply {
-                text = Ui.t(this@SettingsActivity, title) + "  ›"; textSize = 15f
-                setTextColor(Color.parseColor("#222222"))
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(0, dp(16), 0, dp(6))
-                setOnClickListener {
-                    val open = content.visibility != View.VISIBLE
-                    content.visibility = if (open) View.VISIBLE else View.GONE
-                    text = Ui.t(this@SettingsActivity, title) + if (open) "  ⌄" else "  ›"
-                }
-            }
-            build(content)
-            wrap.addView(head); wrap.addView(content)
-            return wrap
-        }
-        // 主页样式折叠板块:网格/大图切换开关,和底栏大图切换共用
-        // home_style 同步,回主页立即生效
-        cardP.addView(fold("主页样式") { box ->
-            box.addView(hintLabel("网格是普通海报墙,影院是全屏大海报+三排小海报"))
-            val styleLabel = TextView(this@SettingsActivity).apply {
-                textSize = 15f; setTextColor(Color.parseColor("#222222"))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            }
-            fun paintStyle(big: Boolean) {
-                styleLabel.text = Ui.t(this@SettingsActivity,
-                    if (big) "影院" else "网格") +
-                    if (Ui.lang(this@SettingsActivity) == "en")
-                        " (off=Grid, on=Cinema)" else "(关=网格,开=影院)"
-            }
-            val bigNow = prefs().getString("home_style", "grid") == "big"
-            paintStyle(bigNow)
-            box.addView(LinearLayout(this@SettingsActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, 0)
-                addView(styleLabel)
-                addView(Switch(this@SettingsActivity).apply {
-                    isChecked = bigNow
-                    setOnCheckedChangeListener { _, on ->
-                        prefs().edit().putString("home_style",
-                            if (on) "big" else "grid").apply()
-                        paintStyle(on)
-                        Toast.makeText(this@SettingsActivity,
-                            Ui.t(this@SettingsActivity, "主页样式") + ":" +
-                                Ui.t(this@SettingsActivity,
-                                    if (on) "影院" else "网格"),
-                            Toast.LENGTH_SHORT).show()
-                    }
-                })
-            })
-        })
-        // 下拉刷新:和别的折叠开关一样,标题+当前值,点开是开关
-        run {
-            val content = LinearLayout(this).apply {
+        fun section(title: String, cur: String,
+                    build: (LinearLayout, (String) -> Unit) -> Unit) {
+            val c = card()
+            val (head, arrow) = foldHead(Ui.t(this@SettingsActivity,
+                if (cur.isEmpty()) title else "$title · $cur"))
+            val titleTv = head.getChildAt(0) as TextView
+            val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 visibility = View.GONE
+                setPadding(0, dp(6), 0, 0)
             }
-            val head = TextView(this).apply {
-                textSize = 15f; setTextColor(Color.parseColor("#222222"))
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(0, dp(16), 0, dp(6))
-            }
-            fun paintHead() {
-                val open = content.visibility == View.VISIBLE
-                head.text = Ui.t(this@SettingsActivity, "下拉刷新") + " · " +
-                    Ui.t(this@SettingsActivity,
-                        if (prefs().getBoolean("pull_refresh", true)) "开" else "关") +
-                    if (open) "  ⌄" else "  ›"
-            }
-            head.setOnClickListener {
-                content.visibility =
-                    if (content.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                paintHead()
-            }
-            content.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)",
-                "pull_refresh", true).apply {
-                // 开关拨动后标题当前值跟着变
-                (getChildAt(1) as? Switch)?.setOnCheckedChangeListener { _, on ->
-                    prefs().edit().putBoolean("pull_refresh", on).apply()
-                    paintHead()
-                }
-            })
-            paintHead()
-            cardP.addView(head); cardP.addView(content)
+            head.setPadding(0, dp(2), 0, dp(2))
+            head.setOnClickListener { toggleFold(box, arrow) }
+            build(box) { v -> titleTv.text = Ui.t(this@SettingsActivity,
+                if (v.isEmpty()) title else "$title · $v") }
+            c.addView(head); c.addView(box)
+            body.addView(c)
         }
-        // 去广告:和播放设置同一个开关(adblock),两处同步不打架
-        cardP.addView(switchRow("🚫 去广告(和播放设置同一个开关)", "adblock", true))
-        // 语言:中文/英文切换,记住选择;点选立即重绘本页,回主页也立即生效
-        cardP.addView(hintLabel("语言").apply { setPadding(0, dp(16), 0, dp(2)) })
-        cardP.addView(hintLabel("界面语言(源站剧名/分类不翻)"))
-        val curLang = if (prefs().getString("ui_lang", "zh") == "en") "English" else "中文"
-        cardP.addView(choiceRow(listOf("中文", "English"), curLang) { pick ->
-            val v = if (pick == "English") "en" else "zh"
-            if (v != prefs().getString("ui_lang", "zh")) {
-                prefs().edit().putString("ui_lang", v).apply()
-                Toast.makeText(this, if (v == "en") "Language: English"
-                    else "语言:中文", Toast.LENGTH_SHORT).show()
-                intent.putExtra("open_panel", "个性设置")
-                recreate() // 立即生效,重开后还停在个性设置
-            }
-        })
-        // 重置 App:弹确认说清清什么,确认才执行,防误触
-        cardP.addView(hintLabel("重置 App").apply { setPadding(0, dp(16), 0, dp(2)) })
-        cardP.addView(Ui.chip(this, "重置 App").apply {
-            setTextColor(Color.parseColor("#C62828"))
-            layoutParams = LinearLayout.LayoutParams(-2, -2)
-            setOnClickListener {
-                val en = Ui.lang(this@SettingsActivity) == "en"
-                android.app.AlertDialog.Builder(this@SettingsActivity)
-                    .setTitle(if (en) "Reset App?" else "重置 App?")
-                    .setMessage(if (en)
-                        "Only the empty shell remains, like first launch. " +
-                        "This clears:\n• VOD/live sources and history\n" +
-                        "• Favorites, watch history and progress\n" +
-                        "• All settings, cache and local sources\n" +
-                        "• Downloaded voice-translate models\n" +
-                        "Files in the public Download folder are kept."
-                    else
-                        "重置后只保留壳,回到第一次打开的空壳样子。会清掉:\n" +
-                        "• 点播/直播接口和接口历史\n" +
-                        "• 收藏、观看历史、播放进度\n" +
-                        "• 全部设置、缓存、本地导入的源\n" +
-                        "• 下载的语音翻译模型\n" +
-                        "公共下载文件夹里的文件不删。")
-                    .setNegativeButton(if (en) "Cancel" else "取消", null)
-                    .setPositiveButton(if (en) "Reset" else "确认重置") { _, _ ->
-                        // 只保留壳:接口/历史/收藏/设置/缓存/本地源/模型全清
-                        listOf("zaier", "zaier_store", "catvod").forEach {
-                            getSharedPreferences(it, MODE_PRIVATE)
-                                .edit().clear().commit() }
-                        listOf(filesDir, cacheDir, codeCacheDir,
-                            noBackupFilesDir, externalCacheDir,
-                            getExternalFilesDir(null)).forEach { dir ->
-                            dir?.listFiles()?.forEach { it.deleteRecursively() }
+        fun switchSection(title: String, key: String, def: Boolean = true,
+                          hint: String? = null) {
+            section(title, if (prefs().getBoolean(key, def)) "开" else "关") { box, setCur ->
+                if (hint != null) box.addView(hintLabel(hint))
+                box.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = Ui.t(this@SettingsActivity, title); textSize = 15f
+                        setTextColor(Color.parseColor("#222222"))
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    })
+                    addView(Switch(this@SettingsActivity).apply {
+                        isChecked = prefs().getBoolean(key, def)
+                        setOnCheckedChangeListener { _, on ->
+                            prefs().edit().putBoolean(key, on).apply()
+                            setCur(if (on) "开" else "关")
                         }
-                        try {
-                            android.webkit.CookieManager.getInstance()
-                                .removeAllCookies(null)
-                            android.webkit.WebStorage.getInstance().deleteAllData()
-                        } catch (e: Exception) { }
-                        Ui.loadTheme(this@SettingsActivity)
-                        Toast.makeText(this@SettingsActivity,
-                            if (en) "Reset done" else "已重置,恢复出厂",
-                            Toast.LENGTH_LONG).show()
-                        startActivity(Intent(this@SettingsActivity,
-                            MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_CLEAR_TASK
-                        })
-                        finish()
-                    }
-                    .show()
+                    })
+                })
             }
-        })
-        // 图片板块:和别的折叠开关一样,标题+当前值,点开选大小/清晰度
-        run {
-            val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium",
-                "大 · 2列" to "large")
-            val qualityMap = mapOf("省流" to "saver", "标准" to "standard",
-                "高清" to "hd")
-            fun curSize() = sizeMap.entries.firstOrNull {
-                it.value == prefs().getString("poster_size", "medium") }?.key
-                ?: "中 · 3列"
-            fun curQuality() = qualityMap.entries.firstOrNull {
-                it.value == prefs().getString("image_quality", "standard") }?.key
-                ?: "标准"
-            val content = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = View.GONE
-            }
-            val head = TextView(this).apply {
-                textSize = 15f; setTextColor(Color.parseColor("#222222"))
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(0, dp(16), 0, dp(6))
-            }
-            fun paintHead() {
-                val open = content.visibility == View.VISIBLE
-                head.text = Ui.t(this@SettingsActivity, "🖼 图片") + " · " +
-                    Ui.t(this@SettingsActivity, curSize()) + "/" +
-                    Ui.t(this@SettingsActivity, curQuality()) +
-                    if (open) "  ⌄" else "  ›"
-            }
-            head.setOnClickListener {
-                content.visibility =
-                    if (content.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                paintHead()
-            }
-            content.addView(hintLabel("图片大小(首页网格列数)").apply {
-                setPadding(0, dp(8), 0, dp(8)) })
-            content.addView(choiceRow(sizeMap.keys.toList(), curSize()) { pick ->
+        }
+        // 主页样式:网格/影院切换,和底栏影院切换共用 home_style
+        val bigNow = prefs().getString("home_style", "grid") == "big"
+        section("主页样式", if (bigNow) "影院" else "网格") { box, setCur ->
+            box.addView(hintLabel("网格是普通海报墙,影院是全屏大海报+三排小海报"))
+            box.addView(choiceRow(listOf("网格", "影院"),
+                if (bigNow) "影院" else "网格") { pick ->
+                prefs().edit().putString("home_style",
+                    if (pick == "影院") "big" else "grid").apply()
+                setCur(pick)
+                Toast.makeText(this, Ui.t(this, "主页样式") + ":" +
+                    Ui.t(this, pick), Toast.LENGTH_SHORT).show()
+            })
+        }
+        switchSection("下拉刷新", "pull_refresh", true,
+            "主页顶部下拉刷新当前分类")
+        // 去广告:和播放设置同一个开关(adblock),两处同步
+        switchSection("🚫 去广告", "adblock", true, "和播放设置同一个开关")
+        // 语言:中文/英文切换
+        val curLang = if (prefs().getString("ui_lang", "zh") == "en")
+            "English" else "中文"
+        section("语言", curLang) { box, setCur ->
+            box.addView(hintLabel("界面语言(源站剧名/分类不翻)"))
+            box.addView(choiceRow(listOf("中文", "English"), curLang) { pick ->
+                val v = if (pick == "English") "en" else "zh"
+                if (v != prefs().getString("ui_lang", "zh")) {
+                    prefs().edit().putString("ui_lang", v).apply()
+                    Toast.makeText(this, if (v == "en") "Language: English"
+                        else "语言:中文", Toast.LENGTH_SHORT).show()
+                    intent.putExtra("open_panel", "个性设置")
+                    recreate()
+                }
+            })
+        }
+        // 图片:大小/清晰度
+        val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium",
+            "大 · 2列" to "large")
+        val qualityMap = mapOf("省流" to "saver", "标准" to "standard",
+            "高清" to "hd")
+        fun curSize() = sizeMap.entries.firstOrNull {
+            it.value == prefs().getString("poster_size", "medium") }?.key
+            ?: "中 · 3列"
+        fun curQuality() = qualityMap.entries.firstOrNull {
+            it.value == prefs().getString("image_quality", "standard") }?.key
+            ?: "标准"
+        section("🖼 图片", "${curSize()}/${curQuality()}") { box, setCur ->
+            box.addView(hintLabel("图片大小(首页网格列数)"))
+            box.addView(choiceRow(sizeMap.keys.toList(), curSize()) { pick ->
                 prefs().edit().putString("poster_size", sizeMap[pick]).apply()
-                paintHead()
+                setCur("$pick/${curQuality()}")
                 Toast.makeText(this, "图片大小:$pick,回主页生效",
                     Toast.LENGTH_SHORT).show()
             })
-            content.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
+            box.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
                 setPadding(0, dp(16), 0, dp(8)) })
-            content.addView(choiceRow(qualityMap.keys.toList(), curQuality()) { pick ->
+            box.addView(choiceRow(qualityMap.keys.toList(), curQuality()) { pick ->
                 val v = qualityMap[pick] ?: "standard"
                 prefs().edit().putString("image_quality", v).apply()
                 ImageLoader.setQuality(v)
-                paintHead()
+                setCur("${curSize()}/$pick")
                 Toast.makeText(this, "图片清晰度:$pick,回主页生效",
                     Toast.LENGTH_SHORT).show()
             })
-            paintHead()
-            cardP.addView(head); cardP.addView(content)
         }
-        // 个性设置里不再重复壁纸板块(设置页壁纸单独行保留)
-        body.addView(cardP)
+        // 重置 App:弹确认,确认才执行,只保留壳
+        section("重置 App", "") { box, _ ->
+            box.addView(hintLabel("只保留壳,接口/历史/收藏/设置/缓存全清,点之前先确认"))
+            box.addView(Ui.chip(this, "重置 App").apply {
+                setTextColor(Color.parseColor("#C62828"))
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                setOnClickListener {
+                    val en = Ui.lang(this@SettingsActivity) == "en"
+                    android.app.AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle(if (en) "Reset App?" else "重置 App?")
+                        .setMessage(if (en)
+                            "Only the empty shell remains, like first launch. " +
+                            "This clears:\n• VOD/live sources and history\n" +
+                            "• Favorites, watch history and progress\n" +
+                            "• All settings, cache and local sources\n" +
+                            "• Downloaded voice-translate models\n" +
+                            "Files in the public Download folder are kept."
+                        else
+                            "重置后只保留壳,回到第一次打开的空壳样子。会清掉:\n" +
+                            "• 点播/直播接口和接口历史\n" +
+                            "• 收藏、观看历史、播放进度\n" +
+                            "• 全部设置、缓存、本地导入的源\n" +
+                            "• 下载的语音翻译模型\n" +
+                            "公共下载文件夹里的文件不删。")
+                        .setNegativeButton(if (en) "Cancel" else "取消", null)
+                        .setPositiveButton(if (en) "Reset" else "确认重置") { _, _ ->
+                            listOf("zaier", "zaier_store", "catvod").forEach {
+                                getSharedPreferences(it, MODE_PRIVATE)
+                                    .edit().clear().commit() }
+                            listOf(filesDir, cacheDir, codeCacheDir,
+                                noBackupFilesDir, externalCacheDir,
+                                getExternalFilesDir(null)).forEach { dir ->
+                                dir?.listFiles()?.forEach { it.deleteRecursively() }
+                            }
+                            try {
+                                android.webkit.CookieManager.getInstance()
+                                    .removeAllCookies(null)
+                                android.webkit.WebStorage.getInstance().deleteAllData()
+                            } catch (e: Exception) { }
+                            Ui.loadTheme(this@SettingsActivity)
+                            Toast.makeText(this@SettingsActivity,
+                                if (en) "Reset done" else "已重置,恢复出厂",
+                                Toast.LENGTH_LONG).show()
+                            startActivity(Intent(this@SettingsActivity,
+                                MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            })
+                            finish()
+                        }
+                        .show()
+                }
+            })
+        }
     }
 
     // ---------- 播放设置 ----------
