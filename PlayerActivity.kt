@@ -537,7 +537,7 @@ class PlayerActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(d(36), d(40))
                 setOnClickListener { click(); poke() }
             }
-        // 顺序:投屏 -> 下载 -> 视频数据 -> 横竖屏 -> ⋮
+        // 顺序:投屏 -> 下载 -> 视频数据 -> 横竖屏 -> 调节滑杆菜单
         topBar.addView(topIcon(PlayIcons.CAST, "投屏") { doCast() })
         topBar.addView(topIcon(PlayIcons.DOWNLOAD, "下载") { doDownload() })
         topBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showVideoInfo() })
@@ -553,12 +553,8 @@ class PlayerActivity : Activity() {
             }
         }
         topBar.addView(rotateBtn)
-        topBar.addView(menuText("⋮", 18f).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, d(6), 0, d(6))
-            layoutParams = LinearLayout.LayoutParams(d(32), d(40))
-            setOnClickListener { showMenu(); poke() }
-        })
+        // 菜单图标:调节滑杆(原三点),功能不变
+        topBar.addView(topIcon(PlayIcons.SLIDERS, "菜单") { showMenu() })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         // 左上角画质(真分辨率):在顶栏下方,不挡返回和剧名
         resLabel = TextView(this).apply {
