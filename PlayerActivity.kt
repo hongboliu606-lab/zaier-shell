@@ -258,7 +258,7 @@ class PlayerActivity : Activity() {
     private fun curProgressId(): String {
         val ep = episodes.getOrNull(epIndex) ?: return ""
         if (key.isEmpty() || vodId.isEmpty()) return ""
-        return Store.progressId(key, vodId, ep.second)
+        return Store.progressId(key, vodId, ep.first)
     }
     private fun saveProgress() {
         val c = ctl() ?: return
@@ -1471,7 +1471,7 @@ class PlayerActivity : Activity() {
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(curLine)
         val pos = if (posIn > 0 || idx == epIndex || key.isEmpty() || vodId.isEmpty()) posIn
-            else Store.loadProgress(this, Store.progressId(key, vodId, ep.second))
+            else Store.loadProgress(this, Store.progressId(key, vodId, ep.first))
         resolving = true
         if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
         // 直播换台:集 id 本身就是播放地址,无需源解析
