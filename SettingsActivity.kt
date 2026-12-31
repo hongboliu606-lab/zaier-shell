@@ -37,7 +37,7 @@ class SettingsActivity : Activity() {
     private var urlEdit: EditText? = null
     private var liveEditRef: EditText? = null
     private var histBox: LinearLayout? = null
-    private var histSection: LinearLayout? = null // 点播接口历史:默认藏起,点📂展开
+    private var histSection: LinearLayout? = null // 点播接口历史:默认藏起,点「历史」展开
     private var pySub: TextView? = null
     private var jsSub: TextView? = null
     private var jarSub: TextView? = null
@@ -87,10 +87,11 @@ class SettingsActivity : Activity() {
         setOnClickListener { pickImportFile(kind) }
     }
 
-    /** 点播输入框后面的文件夹图标:点开/收起接口历史列表。 */
-    private fun vodHistIcon() = TextView(this).apply {
-        text = "📂"; textSize = 22f; gravity = Gravity.CENTER
-        setPadding(dp(10), dp(4), dp(2), dp(4))
+    /** 点播输入框旁的「历史」小按键:点开/收起接口历史列表(文件夹图标是导入本地接口)。 */
+    private fun vodHistIcon() = Ui.chip(this, "历史").apply {
+        textSize = 13f
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+            setMargins(dp(6), 0, 0, 0) }
         contentDescription = "接口历史"
         setOnClickListener {
             val sec = histSection ?: return@setOnClickListener
@@ -300,6 +301,7 @@ class SettingsActivity : Activity() {
             { showPanel("点播") { panelVod(it) } }) {
             showPanel("点播") { panelVod(it) }
         }
+        menuRow("本地源导入", "") { showPanel("本地源导入") { panelLocal(it) } }
         val live = prefs().getString("live_url", "") ?: ""
         menuRow("直播", if (live.isEmpty()) "用接口 lives" else live, "🕐",
             { showPanel("直播") { panelLive(it) } }) {
@@ -368,6 +370,7 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(edit)
+            addView(importIcon("vod"))
             addView(vodHistIcon())
         })
         val btnRow = LinearLayout(this).apply {
@@ -408,11 +411,11 @@ class SettingsActivity : Activity() {
         })
         card1.addView(btnRow)
         card1.addView(TextView(this).apply {
-            text = "点输入框后面的📂看接口历史"; textSize = 12f
+            text = "点📂导入本地接口文件,点「历史」看接口历史"; textSize = 12f
             setTextColor(Color.parseColor("#999999"))
             setPadding(0, dp(10), 0, 0)
         })
-        // 接口历史默认藏起:点播页只剩输入框,点📂才展开(开关切换/删除照旧)
+        // 接口历史默认藏起:点播页只剩输入框和保存加载,点「历史」才展开(开关切换/删除照旧)
         val hb = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
@@ -430,15 +433,13 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(16), 0, dp(4))
         })
         sec.addView(hb)
-        sec.addView(Ui.chip(this, "📂 导入本地接口文件").apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, dp(4), 0, 0) }
-            setOnClickListener { pickImportFile("vod") }
-        })
         card1.addView(sec)
         body.addView(card1)
         renderHist()
+    }
 
+    // ---------- 本地源导入(设置主页单独一栏)+批量检测 ----------
+    private fun panelLocal(body: LinearLayout) {
         // 本地源导入:单体 py / py 文件夹 / JS 包 / JS 批量(文件夹)
         val cardLocal = card()
         cardLocal.addView(TextView(this).apply {
@@ -1001,7 +1002,7 @@ class SettingsActivity : Activity() {
             "壳子没有 Node 运行时,依赖 Node 内置模块(fs/http/crypto/child_process等)" +
             "或 npm 包的 NodeJS 包跑不了。\n" +
             "能跑的 JS 包:CatVod 风格 JS 源(export default / module.exports 的 spider)," +
-            "在设置→点播→本地源导入里「导入JS包/批量导入JS包」," +
+            "在设置→本地源导入里「导入JS包/批量导入JS包」," +
             "用现有 WebView/QuickJS 引擎运行;跑不了的导入和批量检测时会明确提示原因。")
         pluginRow(cardP, "🎬 MPV 插件", "✅ 已接入 · 全屏内核可选 MPV(安卓8.0+)",
             "libmpv 0.5.1(Maven dev.jdtech.mpv:libmpv,含 FFmpeg)。\n" +
