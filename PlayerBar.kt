@@ -196,7 +196,11 @@ object PlayIcons {
             val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x73000000 }
             c.drawCircle(s / 2f, s / 2f, s / 2f, bg)
         }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            // 没圆背景时白图标靠一层淡淡阴影在亮画面上也看得清
+            if (!circle) setShadowLayer(s * 0.045f, 0f, s * 0.02f, 0xB3000000.toInt())
+        }
         val cx = s / 2f; val cy = s / 2f
         fun tri(xOff: Float, w: Float, h: Float) {
             val path = Path().apply {
