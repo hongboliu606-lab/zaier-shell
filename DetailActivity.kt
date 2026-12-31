@@ -262,8 +262,9 @@ class DetailActivity : Activity() {
         }
         playerBox.addView(qualityView, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.START).apply {
-            leftMargin = d(10); topMargin = d(52)
+            leftMargin = d(10); topMargin = d(10)
         })
+        qualityView.translationY = Ui.dp(this, 42).toFloat()
         // 点小屏切换顶栏显隐
         playerView.setOnClickListener { setDetailTop(!detailTopShown) }
         pokeDetailTop()
@@ -827,6 +828,14 @@ class DetailActivity : Activity() {
         detailTopShown = show
         if (::detailTopBar.isInitialized)
             detailTopBar.visibility = if (show) View.VISIBLE else View.GONE
+        // 顶栏出来画质顺滑往下拉避开返回/剧名,藏起来回左上角
+        if (::qualityView.isInitialized) {
+            qualityView.animate()
+                .translationY(if (show) Ui.dp(this, 42).toFloat() else 0f)
+                .setDuration(250)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
         if (show) pokeDetailTop() else detailHandler.removeCallbacks(detailHideTop)
     }
     private fun pokeDetailTop() {
