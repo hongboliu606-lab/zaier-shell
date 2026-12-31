@@ -726,7 +726,8 @@ class MainActivity : Activity() {
                 loadConfig()
             }
         }
-        syncBigHome() // 回主页按记住的样式:网格或大图,位置都保留
+        bigSuppressed = false; bigManualGrid = !homeStyleBig()
+        syncBigHome() // 回主页/重启按记住的模式:影视或影院固定,位置保留
     }
 
     /** 空壳默认启动页:崽壳图标+名字+填接口入口,背景随主题渐变。 */
@@ -1483,9 +1484,9 @@ class MainActivity : Activity() {
         if (::searchPage.isInitialized && searchPage.visibility == View.VISIBLE) {
             closeSearchPage(); return
         }
-        // 大图主页按返回:先回网格主页面,不直接退出
+        // 影院模式固定:返回键不切回影视模式,直接退出;切回走底栏影视/个性设置模式切换
         if (::bigHome.isInitialized && bigHome.visibility == View.VISIBLE) {
-            exitBigHome(); return
+            super.onBackPressed(); return
         }
         if (restoreSearchSnapshot()) return
         if (searchRow.visibility == View.VISIBLE) {
