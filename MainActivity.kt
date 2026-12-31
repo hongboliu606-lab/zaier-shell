@@ -871,6 +871,15 @@ class MainActivity : Activity() {
         for (i in 0 until cfgSites.length()) cfgSites.optJSONObject(i)?.let {
             if (seenKeys.add(it.optString("key"))) arr.put(it) }
         sites = arr
+        SpiderManager.siteCatalog = (0 until arr.length()).mapNotNull { i ->
+            val st = arr.optJSONObject(i) ?: return@mapNotNull null
+            val api0 = st.optString("api").substringBefore("?")
+            if (!api0.endsWith(".py") && !api0.endsWith(".js") &&
+                !api0.endsWith(".hjs") && !api0.startsWith("csp_"))
+                return@mapNotNull null
+            SpiderManager.SiteEntry(st.optString("key"), st.optString("name"),
+                apiUrlOf(st), extOf(st))
+        }
         if (!switch) return // 后台刷新只更新站列表,不打断正在看的站
         val lastKey = prefs().getString("lastSiteKey_" + configUrl.hashCode(), null)
             ?: prefs().getString("lastSiteKey", "") ?: ""
