@@ -64,12 +64,12 @@ class MainActivity : Activity() {
     private var loadSeq = 0 // 丢弃过期分类请求回调
     private lateinit var rootLayout: LinearLayout
     private var setupBox: LinearLayout? = null
-    private lateinit var bigHome: BigHomeView // 大图主页层(设置开关,默认开)
+    private lateinit var bigHome: BigHomeView // 大图主页层(与网格主页并存,顶栏/个性设置切换)
     private lateinit var searchPage: SearchPageView // 独立搜索页面(边搜边显示)
-    private var bigSuppressed = false // 大图里点搜索时临时让开,回搜索前页面恢复
-    private var bigManualGrid = false // 爸爸手动返回网格主页后停在网格,点影视/重开开关再进大图
+    private var bigSuppressed = false // 临时让开大图(搜索恢复等),不改主页样式选择
+    private var bigManualGrid = false // 兼容旧逻辑:手动回网格后不再被旧回调拉回大图
     private var bigExiting = false // 大图淡出动画中,sync别抢着隐藏
-    private var lastBigPref: Boolean? = null
+    private var bigAnimSeq = 0 // 快速来回切时旧动画的收尾别藏掉新页面
     private lateinit var filterBtn: FrameLayout // 右下漏斗悬浮钮
     private lateinit var filterBadge: TextView
     private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
@@ -160,7 +160,8 @@ class MainActivity : Activity() {
         CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
-        // 爸爸不要大屏页面了:强制关大图主页,主页就是普通网格(只迁一次)
+        // 两种主页并存:网格是默认,大图在顶栏/个性设置里切换并记住选择。
+        // 老版本的大图开关不再决定主页样式,没选过样式的一律先网格。
         if (!prefs().getBoolean("big_home_removed_v1", false)) {
             prefs().edit().putBoolean("big_home", false)
                 .putBoolean("big_home_removed_v1", true).apply()
@@ -197,6 +198,17 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(36))
             setOnClickListener { act() }
         }
+        // 主页样式切换:网格顶栏点「大图」进大图主页,大图页左上点「网格」回来
+        topBar.addView(TextView(this).apply {
+            text = "大图"; textSize = 13f; setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER; includeFontPadding = false
+            background = Ui.round(0x55000000, 14, this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(30)).apply {
+                setMargins(0, 0, dp(2), 0) }
+            contentDescription = "切换大图主页"
+            setOnClickListener { setHomeStyle(big = true) }
+        })
         topBar.addView(iconBtn("🔍", 16f) { openSearchPage() }) // 独立搜索页面
         topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
@@ -441,7 +453,7 @@ class MainActivity : Activity() {
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", "影视", true) {
-            // 普通网格主页,不再跳大屏页
+            // 已在影视主页(网格/大图样式由顶栏切换键决定),不重置列表和滚动位置
         })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
@@ -463,32 +475,14 @@ class MainActivity : Activity() {
             override fun onFav() = Store.showList(this@MainActivity, "收藏", "favs")
             override fun onMenu() = showTopMenu()
             override fun onNearEnd() = loadMore()
-            override fun onHome() = exitBigHome() // 返回网格主页面
+            override fun onHome() = exitBigHome() // 切回网格主页(记住样式选择)
             override fun onNav(label: String) {
+                // 大图底部导航照咱们自己的:影视/直播/设置
                 when (label) {
-                    "综合" -> Unit // 已在大屏主页
+                    "影视" -> Unit // 已在大图影视主页,停在当前选中海报不回顶部
                     "直播" -> startActivity(Intent(this@MainActivity, LiveActivity::class.java))
-                    "刷刷" -> { // 切到下一个分类刷
-                        if (catRow.childCount > 0) {
-                            val next = ((if (curCatIndex >= 0) curCatIndex else 0) + 1) % catRow.childCount
-                            catRow.getChildAt(next).performClick()
-                        } else Toast.makeText(this@MainActivity, "分类还没加载好", Toast.LENGTH_SHORT).show()
-                    }
-                    "服务", "设置" ->
+                    "设置" ->
                         startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-                    "音乐", "短剧" -> {
-                        var hit = -1
-                        for (i in 0 until catRow.childCount) {
-                            val n = (catRow.getChildAt(i) as? TextView)?.text?.toString() ?: ""
-                            if (n.contains(label)) { hit = i; break }
-                        }
-                        if (hit >= 0) catRow.getChildAt(hit).performClick()
-                        else openSearchPage(label, autoSearch = true)
-                    }
-                    "影视" -> exitBigHome()
-                    "分类" -> showCategoryPanel()
-                    "收藏" -> Store.showList(this@MainActivity, "收藏", "favs")
-                    "搜索" -> openSearchPage()
                 }
             }
         }).apply {
@@ -590,7 +584,7 @@ class MainActivity : Activity() {
         setContentView(frame)
 
         grid.setOnItemClickListener { _, _, pos, _ ->
-            // 点哪个海报直接进哪个详情,不再跳大屏页
+            // 网格主页点哪个海报直接进哪个详情
             openVod(pos)
         }
         if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
@@ -641,24 +635,68 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 大图主页显隐同步:开关开+有列表+不在搜索/空壳页才盖上,数据跟当前列表走。 */
-    /** 大图返回网格主页:淡出缩小,网格就在下面,无缝衔接不闪屏。 */
-    private fun exitBigHome() {
-        if (!::bigHome.isInitialized || bigHome.visibility != View.VISIBLE) return
-        bigManualGrid = true; bigSuppressed = true; bigExiting = true
-        bigHome.animate().cancel()
-        bigHome.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(280)
-            .setInterpolator(android.view.animation.DecelerateInterpolator())
-            .withEndAction {
-                bigHome.visibility = View.GONE
-                bigHome.alpha = 1f; bigHome.scaleX = 1f; bigHome.scaleY = 1f
-                bigExiting = false; updateFilterBtn()
-            }.start()
+    /** 主页样式:网格(默认)/大图,两种并存,选择记住。 */
+    private fun homeStyleBig(): Boolean =
+        prefs().getString("home_style", "grid") == "big"
+
+    /** 顶栏/设置切换主页样式:只换样式层,不重载源/分类/列表,
+     *  网格滚动位置和大图选中海报都保留,来回切不回顶部。 */
+    private fun setHomeStyle(big: Boolean) {
+        prefs().edit().putString("home_style", if (big) "big" else "grid").apply()
+        bigManualGrid = !big; bigSuppressed = false
+        if (!big) {
+            // 切回网格:大图淡出,网格就在下面原位置,不闪屏不回顶
+            if (::bigHome.isInitialized && bigHome.visibility == View.VISIBLE) {
+                bigExiting = true
+                val seq = ++bigAnimSeq
+                bigHome.animate().cancel()
+                bigHome.animate().alpha(0f).scaleX(0.98f).scaleY(0.98f).setDuration(240)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction {
+                        if (seq != bigAnimSeq) return@withEndAction
+                        bigHome.visibility = View.GONE
+                        bigHome.alpha = 1f; bigHome.scaleX = 1f; bigHome.scaleY = 1f
+                        bigExiting = false; updateFilterBtn()
+                    }.start()
+                return
+            }
+        }
+        if (big && ::bigHome.isInitialized) {
+            bigAnimSeq++; bigExiting = false
+            bigHome.animate().cancel()
+            bigHome.alpha = 1f; bigHome.scaleX = 1f; bigHome.scaleY = 1f
+        }
+        syncBigHome()
     }
 
+    /** 大图左上「网格」/返回键:切回网格主页并记住,下次打开还是网格。 */
+    private fun exitBigHome() {
+        if (!::bigHome.isInitialized || bigHome.visibility != View.VISIBLE) return
+        setHomeStyle(big = false)
+    }
+
+    /** 大图主页显隐同步:样式选大图+有列表+不在空壳页才盖上,数据跟当前列表走。
+     *  列表没换时 setItems 只追加不重置,大图停在滑到的那张;网格在下面不动。 */
     private fun syncBigHome() {
-        // 大屏页面已取消:永远隐藏,主页就是普通网格
-        if (::bigHome.isInitialized) bigHome.visibility = View.GONE
+        if (!::bigHome.isInitialized) return
+        if (bigExiting) return // 淡出动画中别抢
+        val setupShowing = setupBox?.visibility == View.VISIBLE
+        val show = homeStyleBig() && !bigSuppressed && !setupShowing &&
+            items.isNotEmpty() && curSite != null
+        if (show) {
+            bigHome.setItems(items, curSite?.optString("name") ?: "")
+            if (bigHome.visibility != View.VISIBLE) {
+                bigHome.animate().cancel()
+                bigHome.alpha = 0f; bigHome.scaleX = 0.98f; bigHome.scaleY = 0.98f
+                bigHome.visibility = View.VISIBLE
+                bigHome.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .start()
+            }
+        } else if (bigHome.visibility == View.VISIBLE) {
+            bigHome.visibility = View.GONE
+            bigHome.alpha = 1f; bigHome.scaleX = 1f; bigHome.scaleY = 1f
+        }
         updateFilterBtn()
     }
 
@@ -693,7 +731,7 @@ class MainActivity : Activity() {
                 loadConfig()
             }
         }
-        syncBigHome() // 回主页就是普通网格,不进大屏
+        syncBigHome() // 回主页按记住的样式:网格或大图,位置都保留
     }
 
     /** 空壳默认启动页:崽壳图标+名字+填接口入口,背景随主题渐变。 */
