@@ -15,12 +15,15 @@ interface PlayCtl {
     val isPlaying: Boolean
     val duration: Long
     val currentPosition: Long
+    /** 已缓冲到的位置(ms);拿不到返回 -1,进度条就不画缓冲段,不造假。 */
+    val bufferedPosition: Long get() = -1L
     fun play(); fun pause(); fun seekTo(pos: Long); fun setPlaybackSpeed(s: Float)
 }
 class ExoCtl(private val p: ExoPlayer) : PlayCtl {
     override val isPlaying get() = p.isPlaying
     override val duration get() = p.duration
     override val currentPosition get() = p.currentPosition
+    override val bufferedPosition get() = try { p.bufferedPosition } catch (e: Exception) { -1L }
     override fun play() = p.play()
     override fun pause() = p.pause()
     override fun seekTo(pos: Long) = p.seekTo(pos)
@@ -88,6 +91,12 @@ class PlayerBar(
         curText = btn("00:00", if (seekOnly) 12f else 11f); addView(curText)
         seek = SeekBar(ctx).apply {
             max = 1000
+            // 缓冲段:播放进度(青)后面跟一段浅白=已缓冲到的位置,实时涨
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF35C4B5.toInt())
+            secondaryProgressTintList =
+                android.content.res.ColorStateList.valueOf(0x8CFFFFFF.toInt())
+            progressBackgroundTintList =
+                android.content.res.ColorStateList.valueOf(0x59FFFFFF)
             layoutParams = LayoutParams(0, -2, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -149,6 +158,9 @@ class PlayerBar(
                 curText.text = fmt(p.currentPosition)
                 seek.progress = (p.currentPosition * 1000 / dur).toInt()
             }
+            val buf = p.bufferedPosition
+            seek.secondaryProgress = if (buf > 0)
+                (buf * 1000 / dur).toInt().coerceIn(0, 1000) else 0
         }
     }
 
