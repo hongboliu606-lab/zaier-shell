@@ -297,7 +297,9 @@ class PlayerActivity : Activity() {
         override val duration get() = try { p.duration } catch (e: Exception) { 0L }
         override val currentPosition get() = try { p.currentPosition } catch (e: Exception) { 0L }
         override val bufferedPosition get() = try {
-            val pct = p.bufferedPercentage
+            // IJK 只有缓冲百分比(反射拿,不同版本没有就返回-1不造假)
+            val pct = p.javaClass.getMethod("getBufferedPercentage")
+                .invoke(p) as? Int ?: -1
             if (pct > 0 && p.duration > 0) p.duration * pct / 100 else -1L
         } catch (e: Exception) { -1L }
         override fun play() { try { p.start() } catch (e: Exception) { } }
