@@ -111,6 +111,11 @@ class PlayerActivity : Activity() {
     private lateinit var voiceSub: TextView // 语音翻译底部字幕
     private lateinit var cueSub: SubtitleView // 视频自带字幕:贴屏幕最底部,不跟画面框走
     private var voiceSubHide: Runnable? = null
+    private var lastCueAt = 0L // 最近有自带字幕轨的时间(语音字幕让位/OCR不抢)
+    private var lastCueText = ""
+    private var cueSeq = 0
+    private var lastOcrText = ""
+    private var ocrBusy = false
     private var castingDevice: Dlna.Device? = null
     private var longPressing = false
     private var exoListener: Player.Listener? = null
@@ -486,16 +491,12 @@ class PlayerActivity : Activity() {
         }
         root.addView(cueSub, FrameLayout.LayoutParams(-1, -1, Gravity.BOTTOM))
         VoiceTranslate.onSubtitle = { zh ->
-            if (::voiceSub.isInitialized) {
-                voiceSubHide?.let { handler.removeCallbacks(it) }
-                if (zh.isEmpty()) voiceSub.visibility = View.GONE else {
-                    voiceSub.text = zh
-                    voiceSub.visibility = View.VISIBLE
-                    val r = Runnable { voiceSub.visibility = View.GONE }
-                    voiceSubHide = r; handler.postDelayed(r, 6000)
-                }
-            }
+            // 有自带字幕轨在翻时语音字幕让位,免得两条轮着闪
+            if (zh.isNotEmpty() &&
+                System.currentTimeMillis() - lastCueAt < 5000) return@onSubtitle
+            showTransSub(zh)
         }
+        startBurnedSubOcr() // 烧死字幕:截画面底部OCR翻译(开关开时才跑)
         VoiceTranslate.onStatus = { s ->
             Toast.makeText(this, s, Toast.LENGTH_LONG).show()
         }
@@ -1630,7 +1631,32 @@ class PlayerActivity : Activity() {
                 }
             }
             override fun onCues(cueGroup: CueGroup) {
-                if (::cueSub.isInitialized) cueSub.setCues(cueGroup.cues)
+                if (!::cueSub.isInitialized) return
+                val text = cueGroup.cues.mapNotNull { it.text?.toString() }
+                    .joinToString(" ")
+                    .replace(Regex("<[^>]+>"), "")
+                    .replace(Regex("\\s+"), " ").trim()
+                val cjk = text.count { it.code in 0x4E00..0x9FFF }
+                val kana = text.count { it.code in 0x3040..0x30FF }
+                val foreign = text.isNotEmpty() && !(cjk > 0 && kana == 0 &&
+                    cjk >= text.count { it.isLetter() } / 2)
+                if (foreign && VoiceTranslate.isOn(this@PlayerActivity)) {
+                    // 外语字幕轨:藏原文,翻成中文贴底部显示
+                    cueSub.setCues(null)
+                    lastCueAt = System.currentTimeMillis()
+                    if (text == lastCueText) return
+                    lastCueText = text
+                    val seq = ++cueSeq
+                    VoiceTranslate.translateText(this@PlayerActivity, text) { zh ->
+                        if (seq == cueSeq &&
+                            VoiceTranslate.isOn(this@PlayerActivity))
+                            showTransSub(zh)
+                    }
+                } else {
+                    if (text.isNotEmpty())
+                        lastCueAt = System.currentTimeMillis()
+                    cueSub.setCues(cueGroup.cues)
+                }
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 updateQuality(videoSize.width, videoSize.height)
@@ -2891,6 +2917,90 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** 翻译字幕统一显示:贴底部白字描边,6秒没新句自动藏。 */
+    private fun showTransSub(zh: String) {
+        if (!::voiceSub.isInitialized) return
+        voiceSubHide?.let { handler.removeCallbacks(it) }
+        if (zh.isEmpty()) voiceSub.visibility = View.GONE else {
+            voiceSub.text = zh
+            voiceSub.visibility = View.VISIBLE
+            val r = Runnable { voiceSub.visibility = View.GONE }
+            voiceSubHide = r; handler.postDelayed(r, 6000)
+        }
+    }
+
+    /**
+     * 烧死在画面里的外语字幕:每1.5秒截视频画面底部一条做OCR,翻中文显示。
+     * 只在翻译开关开、正在播、没有自带字幕轨时跑;截的是视频画面本身,
+     * 不含控制层和咱们的字幕,不会把自己的译文再认一遍。
+     * 局限:字幕太小/太花/滚动字幕认不准;中文识别器认英文可以,
+     * 日韩烧死字幕认得差;加密画面截不到就自动放弃。
+     */
+    private fun startBurnedSubOcr() {
+        val tick = object : Runnable {
+            override fun run() {
+                handler.postDelayed(this, 1500)
+                if (ocrBusy || !VoiceTranslate.isOn(this@PlayerActivity)) return
+                if (ctl()?.isPlaying != true) return
+                if (System.currentTimeMillis() - lastCueAt < 5000) return
+                val sv: SurfaceView? = if (kernel == "exo")
+                    playerView.videoSurfaceView as? SurfaceView else ijkSurface
+                val surface = try { sv?.holder?.surface } catch (e: Exception) { null }
+                if (sv == null || surface == null || !surface.isValid) return
+                val w = sv.width; val h = sv.height
+                if (w <= 0 || h <= 0) return
+                val rect = android.graphics.Rect(0, (h * 0.70f).toInt(), w, (h * 0.995f).toInt())
+                val bw = minOf(w, 960)
+                val bh = (bw.toFloat() * rect.height() / w).toInt().coerceAtLeast(8)
+                val bmp = try {
+                    android.graphics.Bitmap.createBitmap(bw, bh,
+                        android.graphics.Bitmap.Config.ARGB_8888)
+                } catch (e: Exception) { return }
+                ocrBusy = true
+                try {
+                    android.view.PixelCopy.request(surface, rect, bmp, { res ->
+                        if (res != android.view.PixelCopy.SUCCESS) {
+                            ocrBusy = false; bmp.recycle(); return@request
+                        }
+                        val img = com.google.mlkit.vision.common.InputImage
+                            .fromBitmap(bmp, 0)
+                        com.google.mlkit.vision.text.TextRecognition.getClient(
+                            com.google.mlkit.vision.text.chinese
+                                .ChineseTextRecognizerOptions.Builder().build())
+                            .process(img)
+                            .addOnSuccessListener { result ->
+                                ocrBusy = false; bmp.recycle()
+                                val lines = result.textBlocks.flatMap { it.lines }
+                                    .map { it.text.trim() }
+                                    .filter { ln ->
+                                        ln.length >= 2 &&
+                                            ln.count { it.isLetter() } >= 2
+                                    }
+                                val text = lines.joinToString(" ")
+                                    .replace(Regex("\\s+"), " ").trim()
+                                if (text.isEmpty() || text == lastOcrText) return@addOnSuccessListener
+                                // 中文为主说明是中文字幕/画面文字,不翻也不显示
+                                val cjk = text.count { it.code in 0x4E00..0x9FFF }
+                                val kana = text.count { it.code in 0x3040..0x30FF }
+                                if (cjk > 0 && kana == 0 &&
+                                    cjk >= text.count { it.isLetter() } / 2)
+                                    return@addOnSuccessListener
+                                lastOcrText = text
+                                VoiceTranslate.translateText(
+                                    this@PlayerActivity, text) { zh ->
+                                    if (VoiceTranslate.isOn(this@PlayerActivity) &&
+                                        zh.isNotBlank() && zh != text)
+                                        showTransSub(zh)
+                                }
+                            }
+                            .addOnFailureListener { ocrBusy = false; bmp.recycle() }
+                    }, handler)
+                } catch (e: Exception) { ocrBusy = false; bmp.recycle() }
+            }
+        }
+        handler.postDelayed(tick, 2000)
+    }
+
     /** 语音翻译开关:存设置;只 EXO 内核能抓声音,别的内核先提示切 EXO。 */
     private fun setVoice(on: Boolean) {
         getSharedPreferences("zaier", MODE_PRIVATE).edit()
@@ -2903,13 +3013,14 @@ class PlayerActivity : Activity() {
             }
             val lang = VoiceTranslate.langOf(this)
             Toast.makeText(this,
-                "语音翻译已开(${lang.name}→中文);首次要下载约${lang.sizeMb}MB模型," +
-                    "语言在设置→播放设置里换",
+                "语音/字幕翻译已开(${lang.name}→中文);外语字幕轨和烧死字幕也会翻," +
+                    "首次要下载约${lang.sizeMb}MB模型,语言在设置→播放设置里换",
                 Toast.LENGTH_LONG).show()
             VoiceTranslate.start(this)
         } else {
             VoiceTranslate.stop()
-            Toast.makeText(this, "语音翻译已关闭", Toast.LENGTH_SHORT).show()
+            showTransSub("")
+            Toast.makeText(this, "语音/字幕翻译已关闭", Toast.LENGTH_SHORT).show()
         }
     }
 
