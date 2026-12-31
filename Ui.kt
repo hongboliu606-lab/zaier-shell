@@ -198,10 +198,27 @@ object Ui {
      * 同时最大缓冲1分钟减少中途卡顿;回退缓冲15秒方便拖回。
      */
     fun loadControl(): LoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(15000, 60000, 1000, 2000)
+        // 爸爸报很多站缓冲慢:最大缓冲60秒->90秒,网速一抖有存货顶着少转圈;
+        // 起播等0.8秒、卡后1.5秒续播,起播不拖。内存缓冲不落盘,不涨缓存。
+        .setBufferDurationsMs(25000, 90000, 800, 1500)
         .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(15000, true)
         .build()
+
+    /** 播放 HTTP 工厂统一入口:源没给 UA 时补浏览器 UA(ExoPlayerLib 的 UA
+     *  常被 CDN 限速/拦),连接超时6秒快失败快重试,读超时30秒容忍慢分片。 */
+    fun httpFactory(headers: Map<String, String>):
+            androidx.media3.datasource.DefaultHttpDataSource.Factory {
+        val merged = LinkedHashMap<String, String>()
+        merged["User-Agent"] = "Mozilla/5.0 (Linux; Android 13) " +
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+        merged["Accept-Language"] = "zh-CN,zh;q=0.9"
+        merged.putAll(headers) // 源给的头优先,同名覆盖默认
+        return androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(6000).setReadTimeoutMs(30000)
+            .setDefaultRequestProperties(merged)
+    }
 
     // 详情小屏 <-> 全屏共用同一个 EXO 实例交接:缓冲不断,切换秒出画面
     var handedPlayer: ExoPlayer? = null
@@ -236,6 +253,9 @@ object Ui {
         return CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
+            // 不再边播边写盘:每段分片落盘+64MB封顶淘汰在慢闪存上拖缓冲;
+            // 已有缓存仍可读,小屏<->全屏交接靠内存缓冲不断,封顶不变。
+            .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
