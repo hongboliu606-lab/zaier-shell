@@ -39,6 +39,9 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.common.text.CueGroup
 import org.json.JSONArray
 import tv.danmaku.ijk.media.player.IjkMediaPlayer
 import tv.danmaku.ijk.media.player.IMediaPlayer
@@ -106,6 +109,7 @@ class PlayerActivity : Activity() {
     private var danmakuOn = false
     private lateinit var danmakuLayer: FrameLayout
     private lateinit var voiceSub: TextView // 语音翻译底部字幕
+    private lateinit var cueSub: SubtitleView // 视频自带字幕:贴屏幕最底部,不跟画面框走
     private var voiceSubHide: Runnable? = null
     private var castingDevice: Dlna.Device? = null
     private var longPressing = false
@@ -448,7 +452,8 @@ class PlayerActivity : Activity() {
             isClickable = false
         }
         root.addView(danmakuLayer, FrameLayout.LayoutParams(-1, -1))
-        // 语音翻译字幕:底部居中,黑底白字,控制层藏起来也不挡
+        // 字幕全都靠底部:翻译字幕贴屏幕最底部(控制层出现时上移避开底栏),
+        // 不悬在中间
         voiceSub = TextView(this).apply {
             textSize = 19f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -459,8 +464,21 @@ class PlayerActivity : Activity() {
         }
         root.addView(voiceSub, FrameLayout.LayoutParams(-2, -2,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = d(86); leftMargin = d(24); rightMargin = d(24)
+            bottomMargin = d(14); leftMargin = d(24); rightMargin = d(24)
         })
+        // 视频自带字幕:不用 PlayerView 里跟画面框走的那层(竖屏悬中间),
+        // 单独一层贴屏幕最底部,onCues 喂进来
+        playerView.subtitleView?.visibility = View.GONE
+        cueSub = SubtitleView(this).apply {
+            isClickable = false
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setBottomPaddingFraction(0.015f)
+            setStyle(CaptionStyleCompat(Color.WHITE, 0x99000000.toInt(),
+                Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                Color.BLACK, null))
+        }
+        root.addView(cueSub, FrameLayout.LayoutParams(-1, -1, Gravity.BOTTOM))
         VoiceTranslate.onSubtitle = { zh ->
             if (::voiceSub.isInitialized) {
                 voiceSubHide?.let { handler.removeCallbacks(it) }
@@ -962,6 +980,18 @@ class PlayerActivity : Activity() {
         controlsShown = show
         val v = if (show) View.VISIBLE else View.GONE
         topBar.visibility = v; bottomBox.visibility = v
+        // 字幕贴最底部;控制层出现时上移避开底栏,藏起来落回最底部
+        if (::voiceSub.isInitialized && ::cueSub.isInitialized) {
+            val lift = if (show)
+                -((bottomBox.height.takeIf { it > 0 } ?: Ui.dp(this, 96)) +
+                    Ui.dp(this, 6)).toFloat() else 0f
+            voiceSub.animate().translationY(lift).setDuration(250)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+            cueSub.animate().translationY(lift).setDuration(250)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
         if (::resLabel.isInitialized) {
             resLabel.animate()
                 .translationY(if (show) Ui.dp(this, 42).toFloat() else 0f)
@@ -1588,6 +1618,9 @@ class PlayerActivity : Activity() {
                         Toast.LENGTH_LONG).show()
                 }
             }
+            override fun onCues(cueGroup: CueGroup) {
+                if (::cueSub.isInitialized) cueSub.setCues(cueGroup.cues)
+            }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 updateQuality(videoSize.width, videoSize.height)
                 if (manualOrientation) return
@@ -1866,6 +1899,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun startIjk(url: String, headerJson: String, pos: Long) {
+        if (::cueSub.isInitialized) cueSub.setCues(null)
         stopMpv()
         player?.release(); player = null
         playerView.visibility = View.GONE
@@ -1971,6 +2005,7 @@ class PlayerActivity : Activity() {
         ijk?.let { try { it.stop(); it.release() } catch (e: Exception) { } }; ijk = null
         playerView.visibility = View.GONE
         ijkSurface.visibility = View.VISIBLE
+        if (::cueSub.isInitialized) cueSub.setCues(null)
         val headers = mutableMapOf<String, String>()
         try {
             val obj = JSONObject(headerJson)
