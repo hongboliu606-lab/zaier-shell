@@ -98,6 +98,11 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             super.onScrollChanged(l, t, oldl, oldt)
             onScrollCb?.invoke(l)
         }
+        // 手感:横滑惯性放大一点(摩擦感调回中间),划得动、松手自然减速,
+        // 停稳后照旧只吸附最近一张定格,不回弹不回顶部。
+        override fun fling(velocityX: Int) {
+            super.fling((velocityX * 1.3f).roundToInt())
+        }
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> removeCallbacks(settleCheck)
