@@ -662,7 +662,13 @@ class MainActivity : Activity() {
         val themeKey = prefs().getString("theme", "teal")
         if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
-        if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 海报大小设置
+        if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 图片大小设置
+        // 图片清晰度换档:同步到加载器并重绑网格,回主页立即看得出变化
+        val imgQ = prefs().getString("image_quality", "standard") ?: "standard"
+        if (imgQ != ImageLoader.quality) {
+            ImageLoader.setQuality(imgQ)
+            if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+        }
         val saved = prefs().getString("config_url", "") ?: ""
         val force = prefs().getBoolean("force_reload_config", false)
         if (force) prefs().edit().remove("force_reload_config").apply()
