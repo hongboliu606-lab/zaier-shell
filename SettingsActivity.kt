@@ -870,29 +870,35 @@ class SettingsActivity : Activity() {
                 android.app.AlertDialog.Builder(this@SettingsActivity)
                     .setTitle(if (en) "Reset App?" else "重置 App?")
                     .setMessage(if (en)
+                        "Only the empty shell remains, like first launch. " +
                         "This clears:\n• VOD/live sources and history\n" +
                         "• Favorites, watch history and progress\n" +
-                        "• Locally imported sources\n" +
-                        "• All settings (theme, wallpaper, language, " +
-                        "playback, proxy) back to factory\n" +
-                        "Downloaded files on the phone are kept."
+                        "• All settings, cache and local sources\n" +
+                        "• Downloaded voice-translate models\n" +
+                        "Files in the public Download folder are kept."
                     else
-                        "确认后会清掉:\n• 点播/直播接口和接口历史\n" +
+                        "重置后只保留壳,回到第一次打开的空壳样子。会清掉:\n" +
+                        "• 点播/直播接口和接口历史\n" +
                         "• 收藏、观看历史、播放进度\n" +
-                        "• 本地导入的源\n" +
-                        "• 全部设置(主题/壁纸/语言/播放/代理等)恢复出厂\n" +
-                        "下载到手机里的文件不删。")
+                        "• 全部设置、缓存、本地导入的源\n" +
+                        "• 下载的语音翻译模型\n" +
+                        "公共下载文件夹里的文件不删。")
                     .setNegativeButton(if (en) "Cancel" else "取消", null)
                     .setPositiveButton(if (en) "Reset" else "确认重置") { _, _ ->
-                        prefs().edit().clear().commit()
-                        getSharedPreferences("zaier_store", MODE_PRIVATE)
-                            .edit().clear().commit()
-                        listOf("local_sources", "spiders", "jars").forEach {
-                            java.io.File(filesDir, it).deleteRecursively() }
-                        java.io.File(filesDir, "wallpaper.jpg").delete()
-                        java.io.File(filesDir, "wallpaper_local.jpg").delete()
-                        cacheDir.deleteRecursively()
-                        externalCacheDir?.deleteRecursively()
+                        // 只保留壳:接口/历史/收藏/设置/缓存/本地源/模型全清
+                        listOf("zaier", "zaier_store", "catvod").forEach {
+                            getSharedPreferences(it, MODE_PRIVATE)
+                                .edit().clear().commit() }
+                        listOf(filesDir, cacheDir, codeCacheDir,
+                            noBackupFilesDir, externalCacheDir,
+                            getExternalFilesDir(null)).forEach { dir ->
+                            dir?.listFiles()?.forEach { it.deleteRecursively() }
+                        }
+                        try {
+                            android.webkit.CookieManager.getInstance()
+                                .removeAllCookies(null)
+                            android.webkit.WebStorage.getInstance().deleteAllData()
+                        } catch (e: Exception) { }
                         Ui.loadTheme(this@SettingsActivity)
                         Toast.makeText(this@SettingsActivity,
                             if (en) "Reset done" else "已重置,恢复出厂",
