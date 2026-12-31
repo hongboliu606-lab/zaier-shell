@@ -892,8 +892,40 @@ class SettingsActivity : Activity() {
                 })
             })
         })
-        // 下拉刷新开关(从设置主页挪进来,功能/记住选择不变)
-        cardP.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)", "pull_refresh", true))
+        // 下拉刷新:和别的折叠开关一样,标题+当前值,点开是开关
+        run {
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
+            val head = TextView(this).apply {
+                textSize = 15f; setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(16), 0, dp(6))
+            }
+            fun paintHead() {
+                val open = content.visibility == View.VISIBLE
+                head.text = Ui.t(this@SettingsActivity, "下拉刷新") + " · " +
+                    Ui.t(this@SettingsActivity,
+                        if (prefs().getBoolean("pull_refresh", true)) "开" else "关") +
+                    if (open) "  ⌄" else "  ›"
+            }
+            head.setOnClickListener {
+                content.visibility =
+                    if (content.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                paintHead()
+            }
+            content.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)",
+                "pull_refresh", true).apply {
+                // 开关拨动后标题当前值跟着变
+                (getChildAt(1) as? Switch)?.setOnCheckedChangeListener { _, on ->
+                    prefs().edit().putBoolean("pull_refresh", on).apply()
+                    paintHead()
+                }
+            })
+            paintHead()
+            cardP.addView(head); cardP.addView(content)
+        }
         // 去广告:和播放设置同一个开关(adblock),两处同步不打架
         cardP.addView(switchRow("🚫 去广告(和播放设置同一个开关)", "adblock", true))
         // 语言:中文/英文切换,记住选择;点选立即重绘本页,回主页也立即生效
