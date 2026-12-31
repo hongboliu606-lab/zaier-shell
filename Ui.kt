@@ -266,6 +266,37 @@ object Ui {
         exoCache = null
     }
 
+    /** 地址本身就是图片(海报/封面被当视频给):播放前先拦下走兜底,别喂播放器。 */
+    fun isImageUrl(url: String): Boolean {
+        val u = url.substringBefore("@Referer=").substringBefore("@User-Agent=")
+            .substringBefore('?').substringBefore('#').lowercase()
+        if (u.contains(".m3u8") || u.contains(".mpd") || u.contains(".mp4")) return false
+        return Regex("\\.(jpg|jpeg|png|gif|webp|avif|bmp|svg|ico)$")
+            .containsMatchIn(u)
+    }
+
+    /** 播放器报错是不是「拿到的不是视频」:清单/容器解析坏,或代理刚回了图片。 */
+    fun isBadStreamError(error: androidx.media3.common.PlaybackException): Boolean {
+        val n = error.errorCodeName
+        return n.contains("PARSING_MANIFEST") || n.contains("PARSING_CONTAINER") ||
+            ProxyServer.lastWasImage()
+    }
+
+    /** 播放失败只说大白话一句,不显示错误码和代理响应乱码。 */
+    fun plainPlayError(error: androidx.media3.common.PlaybackException): String {
+        val n = error.errorCodeName
+        return when {
+            n.contains("PARSING") || ProxyServer.lastWasImage() ->
+                "播放失败:这个地址不是视频,换一集或换个线路试试"
+            n.contains("BAD_HTTP_STATUS") -> "播放失败:视频地址失效了,换一集或换个线路试试"
+            n.contains("NETWORK") || n.contains("TIMEOUT") ->
+                "播放失败:网络连不上,检查网络后重试"
+            n.contains("DECODER") || n.contains("DECODING") ->
+                "播放失败:这个视频解不了,换个内核或换一集试试"
+            else -> "播放失败,换一集或换个线路试试"
+        }
+    }
+
     fun mediaItem(url: String, format: String = ""): MediaItem {
         val f = format.lowercase()
         val u = url.lowercase()
