@@ -220,7 +220,8 @@ class PlayerActivity : Activity() {
     // 列表上下文(详情页带入):单集直播类源观看中直接切上一位/下一位主播
     private var siblings = listOf<Triple<String, String, String>>() // id/名字/海报
     private var siblingIndex = -1
-    private var liveStreamer = false // 详情页判定:单集直播主播源才切上一位/下一位
+    private var liveStreamer = false
+    private var autoSwitchBack = false // 详情页判定:单集直播主播源才切上一位/下一位
     private var curPic = ""
     private var sibSeq = 0 // 快速连切只认最后一次
     private lateinit var nextSibLabel: TextView // 中央按钮下方:下一位名字,可点
@@ -408,7 +409,8 @@ class PlayerActivity : Activity() {
                     .getBoolean("loop_one", false)) "loop_one" else "order"
         ratio = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("player_ratio", "裁剪") ?: "裁剪"
-        kernel = getSharedPreferences("zaier", MODE_PRIVATE)
+        kernel = intent.getStringExtra("kernel")
+            ?: getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("default_player", "exo") ?: "exo"
         decodeMode = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("decode_mode", "硬解") ?: "硬解"
@@ -1534,7 +1536,10 @@ class PlayerActivity : Activity() {
         analyticsListener = al; exo.addAnalyticsListener(al)
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
+                if (Ui.isDecoderError(error) && kernel == "exo") {
+                    showHint("这个格式 EXO 解不了,换 MPV 内核…")
+                    switchKernel("mpv")
+                } else if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
                     onBadStream(epIndex, curFallback, ctl()?.currentPosition ?: 0L)
                 } else {
                     Toast.makeText(this@PlayerActivity, Ui.plainPlayError(error),
@@ -1618,30 +1623,31 @@ class PlayerActivity : Activity() {
                     onBadStream(idx, 2, pos)
                 }
             }
-            fallback < 3 -> {
+            else -> { // 逐条线路试,全试完回详情切源
                 val nextLine = lines.indices.firstOrNull {
                     it !in triedLines && lines[it].second.isNotEmpty()
                 }
                 if (nextLine == null) {
                     badHandling = false
-                    onBadStream(idx, 3, pos)
+                    hideHint()
+                    Toast.makeText(this, "所有线路都放不出来,自动切别的源…",
+                        Toast.LENGTH_LONG).show()
+                    autoSwitchBack = true
+                    finish()
                 } else {
+                    triedLines.add(nextLine)
                     val line = lines[nextLine]
                     var target = line.second.indexOfFirst { it.first == ep.first }
                     if (target < 0) target = idx.coerceIn(0, line.second.size - 1)
-                    showHint("这条线路给的不是视频,换线路播放 ${ep.first} …")
+                    val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
+                        .getInt("switch_interval_sec", 10)
+                    showHint("这条线路放不出来,${waitSec}秒后自动切到「${line.first}」…")
                     handler.postDelayed({
                         badHandling = false
                         curLine = nextLine; flag = line.first; episodes = line.second
                         resolveAndPlay(target, pos, false, 0, 3)
-                    }, 500)
+                    }, waitSec * 1000L)
                 }
-            }
-            else -> {
-                badHandling = false
-                hideHint()
-                Toast.makeText(this, "播放失败:这个站给的不是视频,换一集或换个站试试",
-                    Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1719,7 +1725,10 @@ class PlayerActivity : Activity() {
                 })
                 exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
-                        if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
+                        if (Ui.isDecoderError(error) && kernel == "exo") {
+                            showHint("这个格式 EXO 解不了,换 MPV 内核…")
+                            switchKernel("mpv")
+                        } else if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
                             onBadStream(epIndex, curFallback,
                                 ctl()?.currentPosition ?: 0L)
                         } else {
@@ -2353,6 +2362,7 @@ class PlayerActivity : Activity() {
             putExtra("pos", backPos)
             putExtra("speed", speed)
             putExtra("playing", backPlaying)
+            putExtra("autoSwitch", autoSwitchBack)
         })
         super.finish()
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
