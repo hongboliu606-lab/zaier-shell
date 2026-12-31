@@ -15,11 +15,20 @@ import kotlin.concurrent.thread
 object ProxyServer {
     @Volatile private var running = false
 
-    /** 最近一次代理响应片段(状态/类型/前几行):播放解析失败时拼进报错定位。 */
+    /** 最近一次代理响应片段:只留内部定位,不显示给爸爸(报错只说大白话)。 */
     @Volatile var lastSnippet: String = ""
         private set
 
-    private fun recordSnippet(status: Int, ctype: String, body: ByteArray) {
+    /** 最近一次「播放请求」拿到图片的时间:播放报错时判断是不是图片当视频。
+     *  只认带播放提示的请求(清单/视频参数或 Range),海报代理不算,防误判。 */
+    @Volatile private var lastImageAt: Long = 0L
+    fun lastWasImage(): Boolean =
+        lastImageAt > 0 && System.currentTimeMillis() - lastImageAt < 30_000L
+
+    private fun recordSnippet(status: Int, ctype: String, body: ByteArray,
+                              playHint: Boolean = false) {
+        if (playHint && ctype.contains("image/", true))
+            lastImageAt = System.currentTimeMillis()
         try {
             val head = body.copyOfRange(0, minOf(body.size, 600))
                 .toString(Charsets.UTF_8)
@@ -172,7 +181,13 @@ object ProxyServer {
             var status = resp.status
             val (fixedCtype, fixedBody) = fixM3u8(params, resp.ctype, resp.body)
             var body = fixedBody
-            recordSnippet(status, fixedCtype, body)
+            val playHint = reqHeaders.containsKey("range") ||
+                listOf("type", "format", "url").any {
+                    val v = params.optString(it).lowercase()
+                    v.contains("m3u8") || v.contains("hls") || v.contains("mp4") ||
+                        v.contains("play") || v.contains("video")
+                }
+            recordSnippet(status, fixedCtype, body, playHint)
             val extra = StringBuilder()
             for ((k, v) in resp.headers) {
                 if (k.equals("Content-Length", true) ||
