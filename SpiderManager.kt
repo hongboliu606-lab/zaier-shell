@@ -469,11 +469,17 @@ object SpiderManager {
             if (url.isEmpty()) continue
             val type = m.optString("type", "source")
             if (type.isNotEmpty() && type != "source") continue
+            // .hjs 是 AES-256-GCM 加密源,密钥在 Hamo 客户端里壳子没有;
+            // 与崽源同名的站改走崽源同名 py 源(爸爸自己的源),点站能出列表。
+            // 没同名的保留 .hjs,进站时 JsSpider 给大白话报错,不假装能播。
+            val mapped = HAWK_MAP[normSiteName(m.optString("name", ""))]
             sites.put(JSONObject()
-                .put("key", m.optString("id", "hawk$i"))
+                .put("key", mapped?.first ?: m.optString("id", "hawk$i"))
                 .put("name", m.optString("name", "站点$i"))
                 .put("type", 3)
-                .put("api", url)
+                .put("api", if (mapped != null)
+                    "https://cdn.jsdelivr.net/gh/hongboliu606-lab/tvbox@main/" +
+                        mapped.second else url)
                 .put("searchable", 1)
                 .put("quickSearch", 1)
                 .put("filterable", 1)
@@ -872,6 +878,8 @@ object SpiderManager {
             // 嗷呜/饭太硬等接口按 UA 分流:okhttp 才给配置,浏览器 UA 只给网页
             conn.setRequestProperty("User-Agent", ua.ifEmpty { "okhttp/4.12.0" })
             conn.setRequestProperty("Accept-Encoding", "gzip")
+            // hawk 订阅按 Accept 分流:不带 json 头只给说明网页
+            conn.setRequestProperty("Accept", "application/json, */*")
             conn.setRequestProperty("Connection", "keep-alive")
             if (hostHeader != null) conn.setRequestProperty("Host", hostHeader)
             conn.instanceFollowRedirects = false
@@ -897,4 +905,147 @@ object SpiderManager {
             }
         }
     }
+
+    /** 站名归一:去分类前缀/后缀说明/符号,供 hawk 同名站匹配崽源。 */
+    private fun normSiteName(name: String): String =
+        name.split(Regex("[｜|·]"))[0]
+            .replace(Regex("\\[[^\\]]*\\]"), "")
+            .replace(Regex("[^一-龥A-Za-z0-9]"), "")
+            .lowercase()
+
+    // hawk 同名站 -> 崽源 (key, py文件名)。key 必须与源内 siteKey 一致海报才出。
+    private val HAWK_MAP: Map<String, Pair<String, String>> by lazy {
+        HAWK_MAP_TEXT.lines().mapNotNull { line ->
+            val p = line.split("\t")
+            if (p.size == 3) p[0] to (p[1] to p[2]) else null
+        }.toMap()
+    }
+
+    private const val HAWK_MAP_TEXT = """吃瓜全家桶	hd034	hd034.py
+吃瓜网	hd035	hd035.py
+51吃瓜	hd026	hd026.py
+57吃瓜	hd028	hd028.py
+91吃瓜	hd029	hd029.py
+718吃瓜	hd030	hd030.py
+1024吃瓜	hd032	hd032.py
+抖音吃瓜	hd036	hd036.py
+黑料不打烊	hd037	hd037.py
+黑料网	hd039	hd039.py
+黑料帝	hd038	hd038.py
+爱黑料	hd033	hd033.py
+911爆料	hd031	hd031.py
+今日看料	hd040	hd040.py
+51暗网	hd025	hd025.py
+2048成人短剧	dj2048	dj2048.py
+野果短剧	yeguoduanju	yeguoduanju.py
+橙果短剧	chengguoduanju	chengguoduanju2.py
+黄果短剧	huangguoai	huangguoai.py
+黄果漫剧	hd006	hd006.py
+禁果短剧	jinguoduanju	jinguoduanju.py
+红果黄剧	hongguohuang18	hongguohuang18.py
+夜社短剧	yesheduanju	yesheduanju.py
+短剧one	duanjuone18	duanjuone18.py
+稀饭动漫	hd045	hd045.py
+觅番社动漫	hd044	hd044.py
+成人卡通	hd043	hd043.py
+xanimu卡通	hd048	hd048.py
+cam4直播	hd020	hd020.py
+chaturbate直播	hd022	hd022.py
+chaturbate2直播	hd021	hd021.py
+myfreecams直播	hd023	hd023.py
+stripchat直播	hd024	hd024.py
+韩国pandalive直播	hd015	hd015.py
+百年直播	hd013	hd013.py
+色直播聚合	hd016	hd016.py
+欲火聚合直播	hd017	hd017.py
+直播录屏	hd018	hd018.py
+半糖直播	bantang	bantang.py
+蝴蝶影院	hd117	hd117.py
+missav	hd146	hd146.py
+missavcn	hd147	hd147.py
+lissav国产区	hd144	hd144.py
+lissav日产区	hd145	hd145.py
+getav	hd138	hd138.py
+avtoday	hd132	hd132.py
+av星球	hd131	hd131.py
+123av	hd108	hd108.py
+591av	hd109	hd109.py
+rouav	hd150	hd150.py
+疯猫av	hd113	hd113.py
+91porn	hd106	hd106.py
+91大赛	hd103	hd103.py
+91hub	hd105	hd105.py
+爱微社区	hd110	hd110.py
+麻豆社	hd122	hd122.py
+玩偶姐姐	hd125	hd125.py
+肉视频	hd124	hd124.py
+蘑菇视频	hd123	hd123.py
+黄色仓库	hd119	hd119.py
+尤物百科	hd127	hd127.py
+sweetporn	hd152	hd152.py
+tiktok	hd154	hd154.py
+nuditok	hd148	hd148.py
+chx站	hd135	hd135.py
+b里b里	hd133	hd133.py
+好色tv	hd115	hd115.py
+大哥视频	hd112	hd112.py
+18av	hd102	hd102.py
+beeg	hd134	hd134.py
+jable	hd141	hd141.py
+ikanx	hd089	hd089.py
+乱伦伊甸园	hd120	hd120.py
+小处女	hd126	hd126.py
+uu黄站	hd156	hd156.py
+九合一	hd066	hd066.py
+久久网	hd067	hd067.py
+经典老片	hd065	hd065.py
+高考模拟	hd061	hd061.py
+快感研究所	hd068	hd068.py
+午夜剧场	hd077	hd077.py
+午夜影院	hd079	hd079.py
+浮生影院	hd060	hd060.py
+星空中文影院	hd080	hd080.py
+bb影速播	hd085	hd085.py
+5x5x影院	hd049	hd049.py
+66在线	hd053	hd053.py
+8x8x	hd050	hd050.py
+9g8xx	hd051	hd051.py
+djhole	hd086	hd086.py
+pornhub	hd149	hd149.py
+xvideos	hd099	hd099.py
+eporner	hd136	hd136.py
+xnxx	hd098	hd098.py
+redtube	hd091	hd091.py
+superporn	hd151	hd151.py
+xhamster	hd097	hd097.py
+汤头条	hd041	hd041.py
+海角社区	hd063	hd063.py
+海角乱伦	hd062	hd062.py
+套路影视	hd076	hd076.py
+花街影院	hd064	hd064.py
+51黑料	hd027	hd027.py
+蛋蛋魔法影视	hd058	hd058.py
+涩里番	hd074	hd074.py
+av01	hd130	hd130.py
+神秘电影	hd075	hd075.py
+快猫视频	hd069	hd069.py
+kanav	hd142	hd142.py
+asmr音声	hd082	hd082.py
+h有声小说	hd088	hd088.py
+fikfap	hd087	hd087.py
+情色小说论坛	hd072	hd072.py
+twixive	hd094	hd094.py
+asmr月亮	hd083	hd083.py
+kissjav	hd143	hd143.py
+asmrhoney	hd084	hd084.py
+47o	hd052	hd052.py
+草莓视频	hd057	hd057.py
+porn吃瓜网	hd042	hd042.py
+粉蛇短视频	hd059	hd059.py
+thexxx	hd093	hd093.py
+uaa有爱爱	hd095	hd095.py
+暗网天堂	anwang	anwang.py
+teenxy	hd092	hd092.py
+vv视频	hd096	hd096.py
+快搜tv	hd070	hd070.py"""
 }
