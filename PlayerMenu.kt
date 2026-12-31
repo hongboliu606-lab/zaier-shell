@@ -41,6 +41,8 @@ object PlayerMenu {
         /** 进小窗(画中画);返回 false 表示当前不可用。 */
         fun onPip(): Boolean
         fun onSettings()
+        /** 播放信息面板(全屏播放页实现);返回 false 表示当前不可用。 */
+        fun onPlayInfo(): Boolean = false
         /** 当前倍速(首页为默认倍速,播放页为当前播放倍速)。 */
         fun speed(): Float = 1f
         /** 点选倍速档位即改。 */
@@ -201,6 +203,10 @@ object PlayerMenu {
         divider()
         row("⚙", "设置") {
             dialog.dismiss(); host.onSettings()
+        }
+        row("ℹ", "播放信息", if (host.playing) "编码/解码/网速/内存/设备" else "播放时查看",
+            enabled = host.playing) {
+            if (needPlay() && host.onPlayInfo()) dialog.dismiss()
         }
 
         dialog = AlertDialog.Builder(act)
