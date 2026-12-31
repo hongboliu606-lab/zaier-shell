@@ -91,7 +91,6 @@ open class Spider {
             // guard 载荷拿 Spider.client() 直连上游时,旧版默认校验+okhttp UA
             // 常被源站拒(upstream unavailable)。
             return com.github.catvod.net.OkHttp.getBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
                 .addInterceptor { chain ->
                     val req = chain.request()
                     if (req.header("User-Agent").isNullOrBlank())
@@ -104,7 +103,7 @@ open class Spider {
         }
 
         @JvmStatic
-        fun safeDns(): Dns = Dns.SYSTEM
+        fun safeDns(): Dns = com.github.catvod.net.SafeDns
 
         @JvmStatic
         fun client(): OkHttpClient {
