@@ -49,6 +49,104 @@ object Ui {
             "#33205E", "#6D4FB0", "#E8DEF8", "#3D2A63", "#FFD166")
     )
 
+    /** 内置壁纸:本地画出来,不依赖外网图床,国内直连也能看。 */
+    data class BuiltinWallpaper(val name: String, val emoji: String,
+                                val top: String, val mid: String,
+                                val bottom: String, val sun: String,
+                                val kind: String)
+
+    val WALLPAPERS = listOf(
+        BuiltinWallpaper("星空山峦", "🌌", "#0B1026", "#1B2A52", "#0A0E1A", "#F5F3CE", "stars"),
+        BuiltinWallpaper("海上日出", "🌅", "#FDE8C8", "#F7A56B", "#2E6DA4", "#FFF3B0", "sea"),
+        BuiltinWallpaper("森林晨雾", "🌲", "#DDEBD2", "#7FB069", "#2D5016", "#FFFDE7", "forest"),
+        BuiltinWallpaper("沙漠落日", "🏜️", "#FBE3B9", "#ED9B5A", "#9C4A1F", "#FFE8A3", "dune"),
+        BuiltinWallpaper("极光之夜", "🌠", "#04121E", "#0B3D4A", "#06202B", "#B8FFD9", "aurora"),
+        BuiltinWallpaper("湖畔晚霞", "🏞️", "#FBDCE5", "#C86B98", "#3E4A7A", "#FFE3EC", "sea"),
+        BuiltinWallpaper("云海之巅", "☁️", "#D6EAF8", "#85B8E8", "#4A6FA5", "#FFFFFF", "cloud"),
+        BuiltinWallpaper("竹林清风", "🎋", "#E3F2D8", "#8FCB9B", "#2E6B4F", "#F1FFD6", "forest"),
+        BuiltinWallpaper("雪山星河", "🏔️", "#1A2340", "#3E5C8A", "#DCE9F5", "#FFFFFF", "stars")
+    )
+
+    /** 本地生成一张壁纸图:渐变天空 + 太阳/月亮 + 山峦/海浪/云层剪影。 */
+    fun renderWallpaper(wp: BuiltinWallpaper, w: Int, h: Int): android.graphics.Bitmap {
+        val bmp = android.graphics.Bitmap.createBitmap(
+            w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h.toFloat(),
+            intArrayOf(Color.parseColor(wp.top), Color.parseColor(wp.mid),
+                Color.parseColor(wp.bottom)), null,
+            android.graphics.Shader.TileMode.CLAMP)
+        cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        paint.shader = null
+        val rnd = kotlin.random.Random(wp.name.hashCode())
+        if (wp.kind == "stars" || wp.kind == "aurora") {
+            paint.color = Color.WHITE
+            repeat(220) {
+                paint.alpha = 90 + rnd.nextInt(165)
+                cv.drawCircle(rnd.nextFloat() * w, rnd.nextFloat() * h * 0.62f,
+                    1f + rnd.nextFloat() * w * 0.0022f, paint)
+            }
+            paint.alpha = 255
+        }
+        if (wp.kind == "aurora") {
+            paint.color = Color.parseColor("#3DFFA8"); paint.alpha = 70
+            val path = android.graphics.Path()
+            path.moveTo(0f, h * 0.30f)
+            path.cubicTo(w * 0.3f, h * 0.08f, w * 0.6f, h * 0.38f, w.toFloat(), h * 0.16f)
+            path.lineTo(w.toFloat(), h * 0.34f)
+            path.cubicTo(w * 0.6f, h * 0.52f, w * 0.3f, h * 0.24f, 0f, h * 0.46f)
+            path.close(); cv.drawPath(path, paint)
+            paint.alpha = 255
+        }
+        // 太阳/月亮(带光晕)
+        val sunX = w * 0.72f; val sunY = h * 0.30f; val sunR = w * 0.085f
+        paint.color = Color.parseColor(wp.sun); paint.alpha = 60
+        cv.drawCircle(sunX, sunY, sunR * 2.1f, paint)
+        paint.alpha = 255
+        cv.drawCircle(sunX, sunY, sunR, paint)
+        // 远近山峦/沙丘/云层三层剪影,越近越深
+        val layers = listOf(0.58f to 90, 0.70f to 150, 0.83f to 225)
+        for ((base, alpha) in layers) {
+            paint.color = Color.parseColor(wp.bottom); paint.alpha = alpha
+            val path = android.graphics.Path()
+            path.moveTo(0f, h.toFloat())
+            var x = 0f
+            path.lineTo(0f, h * base)
+            while (x < w) {
+                val nx = x + w * (0.14f + rnd.nextFloat() * 0.16f)
+                val ny = h * (base - 0.05f - rnd.nextFloat() * 0.10f)
+                path.quadTo(x + (nx - x) / 2, ny, nx, h * (base + rnd.nextFloat() * 0.03f))
+                x = nx
+            }
+            path.lineTo(w.toFloat(), h.toFloat()); path.close()
+            cv.drawPath(path, paint)
+        }
+        paint.alpha = 255
+        if (wp.kind == "sea") {
+            paint.color = Color.WHITE; paint.alpha = 110
+            paint.strokeWidth = h * 0.0022f; paint.style = android.graphics.Paint.Style.STROKE
+            repeat(9) { i ->
+                val y = h * (0.78f + i * 0.022f)
+                cv.drawLine(w * (0.08f + rnd.nextFloat() * 0.5f), y,
+                    w * (0.55f + rnd.nextFloat() * 0.4f), y, paint)
+            }
+            paint.style = android.graphics.Paint.Style.FILL; paint.alpha = 255
+        }
+        if (wp.kind == "cloud") {
+            paint.color = Color.WHITE
+            repeat(26) {
+                paint.alpha = 70 + rnd.nextInt(110)
+                cv.drawOval(rnd.nextFloat() * w * 0.85f,
+                    h * (0.62f + rnd.nextFloat() * 0.32f),
+                    w * (0.25f + rnd.nextFloat() * 0.4f),
+                    h * (0.70f + rnd.nextFloat() * 0.32f), paint)
+            }
+            paint.alpha = 255
+        }
+        return bmp
+    }
+
     var theme: Theme = THEMES[0]
         private set
 
