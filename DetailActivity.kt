@@ -41,6 +41,8 @@ class DetailActivity : Activity() {
     private var autoSwitchSeq = 0
     private var watchSeq = 0 // 出画面看门狗序号
     private lateinit var epRow: LinearLayout
+    private lateinit var epLabel: TextView
+    private var epExpanded = false // 选集默认折叠,点标题展开竖排
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
     private var flags = listOf<String>()
@@ -327,21 +329,27 @@ class DetailActivity : Activity() {
         }
         lineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         lineScroll.addView(lineRow)
-        val epLabel = Ui.label(this, "选集", 20f, true).apply {
+        epLabel = Ui.label(this, "▸ 选集", 20f, true).apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
+        // 选集折叠:默认只露标题(带当前集),点开集数从上到下竖排
         val epHeadRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(pad, d(14), pad, d(8))
+            isClickable = true
             addView(epLabel)
+            setOnClickListener {
+                epExpanded = !epExpanded
+                epRow.visibility = if (epExpanded) View.VISIBLE else View.GONE
+                updateEpHead()
+            }
         }
-        val epScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
+        epRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
             setPadding(pad, 0, pad, d(6))
         }
-        epRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        epScroll.addView(epRow)
         introView = Ui.label(this, "", 15f).apply {
             // 简介不限行:下半部分可上拉滚动,剧情简介完整看
             setPadding(pad, d(4), pad, d(24))
@@ -388,7 +396,7 @@ class DetailActivity : Activity() {
         lower.addView(sibRow)
         lower.addView(status)
         lower.addView(lineLabel); lower.addView(lineScroll)
-        lower.addView(epHeadRow); lower.addView(epScroll)
+        lower.addView(epHeadRow); lower.addView(epRow)
         lower.addView(introView)
         lowerScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -777,8 +785,9 @@ class DetailActivity : Activity() {
                 btn.background = Ui.round(Ui.BG_DARK, 10, this)
                 btn.setTextColor(Ui.ACCENT)
             }
-            btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, 0, Ui.dp(this@DetailActivity, 10), 0)
+            btn.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            btn.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, 0, 0, Ui.dp(this@DetailActivity, 8))
             }
             btn.setOnClickListener {
                 if (i == curLine && idx == curEp && curUrl.isNotEmpty()) goFullscreen()
@@ -786,6 +795,17 @@ class DetailActivity : Activity() {
             }
             epRow.addView(btn)
         }
+        updateEpHead()
+    }
+
+    /** 选集折叠标题:▸/▾ 选集 · 当前集(共N集),点标题展开/收起竖排集数。 */
+    private fun updateEpHead() {
+        if (!::epLabel.isInitialized) return
+        val eps = episodes.getOrNull(curLine) ?: emptyList()
+        val cur = eps.getOrNull(curEp)?.first ?: ""
+        epLabel.text = (if (epExpanded) "▾ 选集" else "▸ 选集") +
+            (if (cur.isNotEmpty()) " · $cur" else "") +
+            (if (eps.size > 1) "（共${eps.size}集）" else "")
     }
 
     private fun playEp(line: Int, epIdx: Int, attempt: Int = 0, fallback: Int = 0) {
