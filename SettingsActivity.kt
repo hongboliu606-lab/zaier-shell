@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
 
 /**
  * 设置页(按 FongMi 参考图):渐变背景 + 大标题 + 右上导出/导入,
- * 半透明深色圆角行:配置管理(折叠,内含点播/直播/本地源导入)/壁纸/播放设置/插件/个性设置/备份恢复/DoH/缓存/版本/关于,
+ * 半透明深色圆角行:配置管理(单独页,内含点播/直播/本地源导入)/壁纸/播放设置/插件/个性设置/备份恢复/DoH/缓存/版本/关于,
  * 点行进子面板(复用原有全部功能),底部影视/直播/设置导航。
  * 存储:SharedPreferences "zaier"(接口/播放/主题/DoH 等)+"zaier_store"(收藏/历史/进度)。
  */
@@ -32,7 +32,8 @@ class SettingsActivity : Activity() {
     private var mainScrollY = 0
     private lateinit var titleTv: TextView
     private var inPanel = false
-    private var configOpen = false // 配置管理折叠状态,刷新/返回设置主页不丢
+    private var panelName = "" // 当前子面板名
+    private var fromConfig = false // 从配置管理页进的子面板,返回先回配置管理页
 
     // 子面板控件引用(异步回调刷新用)
     private var urlEdit: EditText? = null
@@ -104,7 +105,7 @@ class SettingsActivity : Activity() {
             text = "设置"; textSize = 26f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            setOnClickListener { if (inPanel) showMain() }
+            setOnClickListener { if (inPanel) backFromPanel() }
         }
         top.addView(titleTv)
         top.addView(topIcon("⬆", "导出") { exportBackup() })
@@ -131,7 +132,7 @@ class SettingsActivity : Activity() {
         bottom.addView(navBtn("🎬", "影视", false) { finish() })
         bottom.addView(navBtn("📺", "直播", false) {
             startActivity(Intent(this, LiveActivity::class.java)) })
-        bottom.addView(navBtn("⚙", "设置", true) { if (inPanel) showMain() })
+        bottom.addView(navBtn("⚙", "设置", true) { if (inPanel) backFromPanel() })
         root.addView(bottom)
 
         Ui.applyBarInsets(root)
@@ -146,7 +147,13 @@ class SettingsActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (inPanel) showMain() else super.onBackPressed()
+        if (inPanel) backFromPanel() else super.onBackPressed()
+    }
+
+    /** 子面板返回:从配置管理进的先回配置管理页,否则回设置主页原位置。 */
+    private fun backFromPanel() {
+        if (fromConfig && panelName != "配置管理") showConfigPage()
+        else showMain()
     }
 
     private fun topIcon(sym: String, label: String, act: () -> Unit) = TextView(this).apply {
@@ -278,35 +285,11 @@ class SettingsActivity : Activity() {
         val keepY = if (::scrollView.isInitialized)
             (if (inPanel) mainScrollY else scrollView.scrollY) else 0
         inPanel = false
+        panelName = ""; fromConfig = false
         titleTv.text = "设置"
         body.removeAllViews()
-        // 配置管理:折叠板块,点开依次是点播/直播/本地源导入,功能照旧
-        val configBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            // 三行原封不动,只换位置顺序:不缩进、不改样子
-            visibility = if (configOpen) View.VISIBLE else View.GONE
-        }
-        var configArrow: TextView? = null
-        configArrow = menuRow("配置管理", if (configOpen) "▾" else "▸") {
-            configOpen = !configOpen
-            configBox.visibility = if (configOpen) View.VISIBLE else View.GONE
-            configArrow?.text = if (configOpen) "▾" else "▸"
-        }
-        body.addView(configBox)
-        val cfg = prefs().getString("config_url", "") ?: ""
-        menuRow("点播", if (cfg.isEmpty()) "未设置接口" else cfg, "🕐",
-            { showPanel("接口历史") { panelHist(it) } },
-            parent = configBox) {
-            showVodDialog()
-        }
-        val live = prefs().getString("live_url", "") ?: ""
-        menuRow("直播", if (live.isEmpty()) "用接口 lives" else live, "🕐",
-            { showPanel("直播") { panelLive(it) } },
-            parent = configBox) {
-            showPanel("直播") { panelLive(it) }
-        }
-        menuRow("本地源导入", "", parent = configBox) {
-            showPanel("本地源导入") { panelLocal(it) } }
+        // 配置管理:像壁纸一样点开进单独页,不在设置页展开
+        menuRow("配置管理", "") { showConfigPage() }
         val wp = prefs().getString("wallpaper_url", "") ?: ""
         menuRow("壁纸", if (wp.isEmpty()) "${Ui.theme.emoji} ${Ui.theme.name}" else wp,
             "⟳", {
@@ -340,10 +323,34 @@ class SettingsActivity : Activity() {
             scrollView.post { scrollView.scrollTo(0, keepY) }
     }
 
-    /** 子面板:标题变「‹ 名称」,内容填进 body,点标题/返回回主列表。 */
+    /** 配置管理单独页:里面点播/直播/本地源导入原样三行,顺序照旧;
+     *  返回回设置主页原位置。 */
+    private fun showConfigPage() {
+        showPanel("配置管理") { box ->
+            val cfg = prefs().getString("config_url", "") ?: ""
+            menuRow("点播", if (cfg.isEmpty()) "未设置接口" else cfg, "🕐",
+                { showPanel("接口历史") { panelHist(it) } },
+                parent = box) {
+                showVodDialog()
+            }
+            val live = prefs().getString("live_url", "") ?: ""
+            menuRow("直播", if (live.isEmpty()) "用接口 lives" else live, "🕐",
+                { showPanel("直播") { panelLive(it) } },
+                parent = box) {
+                showPanel("直播") { panelLive(it) }
+            }
+            menuRow("本地源导入", "", parent = box) {
+                showPanel("本地源导入") { panelLocal(it) } }
+        }
+    }
+
+    /** 子面板:标题变「‹ 名称」,内容填进 body,点标题/返回回上一页。 */
     private fun showPanel(name: String, build: (LinearLayout) -> Unit) {
         if (!inPanel && ::scrollView.isInitialized) mainScrollY = scrollView.scrollY
+        if (!inPanel) fromConfig = false
+        if (panelName == "配置管理" && name != "配置管理") fromConfig = true
         inPanel = true
+        panelName = name
         titleTv.text = "‹ $name"
         body.removeAllViews()
         build(body)
