@@ -783,56 +783,8 @@ class SettingsActivity : Activity() {
         body.addView(cardLive)
     }
 
-    // ---------- 个性设置:主题 ----------
+    // ---------- 个性设置(主题卡已移除,主题在壁纸页选) ----------
     private fun panelTheme(body: LinearLayout) {
-        val cardT = card()
-        cardT.addView(hintLabel("点选立即生效,首页/详情/设置背景和主色随主题变"))
-        var rowT: LinearLayout? = null
-        Ui.THEMES.forEachIndexed { i, t ->
-            if (i % 3 == 0) {
-                rowT = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    if (i > 0) setPadding(0, dp(10), 0, 0)
-                }
-                cardT.addView(rowT)
-            }
-            val sel = t.key == Ui.theme.key
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.parseColor(t.top), Color.parseColor(t.mid),
-                        Color.parseColor(t.bottom))).apply {
-                    cornerRadius = dp(14).toFloat()
-                    if (sel) setStroke(dp(3), Color.parseColor(t.accent))
-                }
-                setPadding(dp(6), dp(14), dp(6), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (i % 3 != 0) setMargins(dp(10), 0, 0, 0)
-                }
-                setOnClickListener {
-                    if (t.key != Ui.theme.key) {
-                        Ui.setTheme(this@SettingsActivity, t.key)
-                        Toast.makeText(this@SettingsActivity,
-                            "已切换主题:${t.name}", Toast.LENGTH_SHORT).show()
-                        recreate()
-                    }
-                }
-            }
-            cell.addView(TextView(this).apply {
-                text = t.emoji; textSize = 26f; gravity = Gravity.CENTER
-            })
-            cell.addView(TextView(this).apply {
-                text = if (sel) "✓ ${t.name}" else t.name
-                textSize = 13f; gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(0, dp(4), 0, 0)
-            })
-            rowT?.addView(cell)
-        }
-        body.addView(cardT)
         val cardP = card()
         // 折叠区:默认收起,点标题展开,再点收起
         fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
