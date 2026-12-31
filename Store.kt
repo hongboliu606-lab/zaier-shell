@@ -75,7 +75,8 @@ object Store {
     /** 保存进度;接近结尾(剩<10秒或>95%)或刚开头(<3秒)则清掉,下次从头播。 */
     fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {
         if (!resumeEnabled(ctx) || id.isBlank()) return
-        if (pos < 3000 || (dur > 0 && (dur - pos < 10_000 || pos > dur * 95 / 100))) {
+        if (pos < 3000) return // 刚开头不保存也不清旧记忆,防重进时抹掉
+        if (dur > 0 && (dur - pos < 10_000 || pos > dur * 95 / 100)) {
             clearProgress(ctx, id); return
         }
         val old = read(ctx, "progress")
