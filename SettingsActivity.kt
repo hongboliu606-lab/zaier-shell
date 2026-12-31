@@ -123,8 +123,8 @@ class SettingsActivity : Activity() {
             setOnClickListener { if (inPanel) showMain() }
         }
         top.addView(titleTv)
-        top.addView(topIcon("⬆") { exportBackup() })
-        top.addView(topIcon("⬇") { importBackup() })
+        top.addView(topIcon("⬆", "导出") { exportBackup() })
+        top.addView(topIcon("⬇", "导入") { importBackup() })
         root.addView(top)
 
         val scroll = ScrollView(this).apply {
@@ -165,10 +165,17 @@ class SettingsActivity : Activity() {
         if (inPanel) showMain() else super.onBackPressed()
     }
 
-    private fun topIcon(sym: String, act: () -> Unit) = TextView(this).apply {
-        text = sym; textSize = 22f; setTextColor(Color.WHITE)
+    private fun topIcon(sym: String, label: String, act: () -> Unit) = TextView(this).apply {
+        // 箭头下面标小字(导出/导入),免得看不懂
+        text = android.text.SpannableString("$sym\n$label").apply {
+            setSpan(android.text.style.AbsoluteSizeSpan(20, true), 0, sym.length, 0)
+            setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
+        }
+        setTextColor(Color.WHITE)
         gravity = Gravity.CENTER
-        setPadding(dp(14), dp(6), dp(14), dp(6))
+        setLineSpacing(0f, 1f)
+        setPadding(dp(12), dp(2), dp(12), dp(2))
+        contentDescription = label
         setOnClickListener { act() }
     }
 
