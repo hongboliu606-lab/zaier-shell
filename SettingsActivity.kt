@@ -761,13 +761,24 @@ class SettingsActivity : Activity() {
         }
         body.addView(cardT)
         val cardP = card()
-        cardP.addView(hintLabel("海报图片大小(首页网格列数)"))
+        cardP.addView(hintLabel("图片大小(首页网格列数)"))
         val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium", "大 · 2列" to "large")
         val curSize = sizeMap.entries.firstOrNull {
             it.value == prefs().getString("poster_size", "medium") }?.key ?: "中 · 3列"
         cardP.addView(choiceRow(sizeMap.keys.toList(), curSize) { pick ->
             prefs().edit().putString("poster_size", sizeMap[pick]).apply()
-            Toast.makeText(this, "海报大小:$pick", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "图片大小:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+        })
+        cardP.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
+            setPadding(0, dp(16), 0, dp(8)) })
+        val qualityMap = mapOf("省流" to "saver", "标准" to "standard", "高清" to "hd")
+        val curQuality = qualityMap.entries.firstOrNull {
+            it.value == prefs().getString("image_quality", "standard") }?.key ?: "标准"
+        cardP.addView(choiceRow(qualityMap.keys.toList(), curQuality) { pick ->
+            val v = qualityMap[pick] ?: "standard"
+            prefs().edit().putString("image_quality", v).apply()
+            ImageLoader.setQuality(v)
+            Toast.makeText(this, "图片清晰度:$pick,回主页生效", Toast.LENGTH_SHORT).show()
         })
         body.addView(cardP)
         val wpBtn = Ui.chip(this, "🖼 壁纸图片", true).apply {
