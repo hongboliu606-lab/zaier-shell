@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
 
 /**
  * 设置页(按 FongMi 参考图):渐变背景 + 大标题 + 右上导出/导入,
- * 半透明深色圆角行:点播/直播/壁纸/播放设置/插件/个性设置/备份恢复/DoH/缓存/版本/关于,
+ * 半透明深色圆角行:配置管理(折叠,内含点播/直播/本地源导入)/壁纸/播放设置/插件/个性设置/备份恢复/DoH/缓存/版本/关于,
  * 点行进子面板(复用原有全部功能),底部影视/直播/设置导航。
  * 存储:SharedPreferences "zaier"(接口/播放/主题/DoH 等)+"zaier_store"(收藏/历史/进度)。
  */
@@ -32,6 +32,7 @@ class SettingsActivity : Activity() {
     private var mainScrollY = 0
     private lateinit var titleTv: TextView
     private var inPanel = false
+    private var configOpen = false // 配置管理折叠状态,刷新/返回设置主页不丢
 
     // 子面板控件引用(异步回调刷新用)
     private var urlEdit: EditText? = null
@@ -187,7 +188,8 @@ class SettingsActivity : Activity() {
      * 返回右值 TextView 供异步刷新。
      */
     private fun menuRow(label: String, value: String, side: String? = null,
-                        sideAct: (() -> Unit)? = null, act: () -> Unit): TextView {
+                        sideAct: (() -> Unit)? = null,
+                        parent: LinearLayout = body, act: () -> Unit): TextView {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -225,7 +227,7 @@ class SettingsActivity : Activity() {
                 setOnClickListener { sideAct?.invoke() }
             })
         }
-        body.addView(wrap)
+        parent.addView(wrap)
         return valTv
     }
 
@@ -278,17 +280,33 @@ class SettingsActivity : Activity() {
         inPanel = false
         titleTv.text = "设置"
         body.removeAllViews()
+        // 配置管理:折叠板块,点开依次是点播/直播/本地源导入,功能照旧
+        val configBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+            visibility = if (configOpen) View.VISIBLE else View.GONE
+        }
+        var configArrow: TextView? = null
+        configArrow = menuRow("配置管理", if (configOpen) "▾" else "▸") {
+            configOpen = !configOpen
+            configBox.visibility = if (configOpen) View.VISIBLE else View.GONE
+            configArrow?.text = if (configOpen) "▾" else "▸"
+        }
+        body.addView(configBox)
         val cfg = prefs().getString("config_url", "") ?: ""
         menuRow("点播", if (cfg.isEmpty()) "未设置接口" else cfg, "🕐",
-            { showPanel("接口历史") { panelHist(it) } }) {
+            { showPanel("接口历史") { panelHist(it) } },
+            parent = configBox) {
             showVodDialog()
         }
-        menuRow("本地源导入", "") { showPanel("本地源导入") { panelLocal(it) } }
         val live = prefs().getString("live_url", "") ?: ""
         menuRow("直播", if (live.isEmpty()) "用接口 lives" else live, "🕐",
-            { showPanel("直播") { panelLive(it) } }) {
+            { showPanel("直播") { panelLive(it) } },
+            parent = configBox) {
             showPanel("直播") { panelLive(it) }
         }
+        menuRow("本地源导入", "", parent = configBox) {
+            showPanel("本地源导入") { panelLocal(it) } }
         val wp = prefs().getString("wallpaper_url", "") ?: ""
         menuRow("壁纸", if (wp.isEmpty()) "${Ui.theme.emoji} ${Ui.theme.name}" else wp,
             "⟳", {
