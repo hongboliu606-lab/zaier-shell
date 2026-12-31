@@ -806,35 +806,62 @@ class SettingsActivity : Activity() {
             prefs().edit().putString("home_style", styleMap[pick]).apply()
             Toast.makeText(this, "主页样式:$pick,回主页生效", Toast.LENGTH_SHORT).show()
         })
-        cardP.addView(hintLabel("图片大小(首页网格列数)").apply {
-            setPadding(0, dp(16), 0, dp(8)) })
-        val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium", "大 · 2列" to "large")
-        val curSize = sizeMap.entries.firstOrNull {
-            it.value == prefs().getString("poster_size", "medium") }?.key ?: "中 · 3列"
-        cardP.addView(choiceRow(sizeMap.keys.toList(), curSize) { pick ->
-            prefs().edit().putString("poster_size", sizeMap[pick]).apply()
-            Toast.makeText(this, "图片大小:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+        // 折叠区:默认收起,点标题展开,再点收起
+        fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE }
+            val head = TextView(this).apply {
+                text = "$title  ›"; textSize = 15f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(16), 0, dp(6))
+                setOnClickListener {
+                    val open = content.visibility != View.VISIBLE
+                    content.visibility = if (open) View.VISIBLE else View.GONE
+                    text = if (open) "$title  ⌄" else "$title  ›"
+                }
+            }
+            build(content)
+            wrap.addView(head); wrap.addView(content)
+            return wrap
+        }
+        // 图片(大小/清晰度)折叠,默认收起
+        cardP.addView(fold("🖼 图片") { box ->
+            box.addView(hintLabel("图片大小(首页网格列数)").apply {
+                setPadding(0, dp(8), 0, dp(8)) })
+            val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium", "大 · 2列" to "large")
+            val curSize = sizeMap.entries.firstOrNull {
+                it.value == prefs().getString("poster_size", "medium") }?.key ?: "中 · 3列"
+            box.addView(choiceRow(sizeMap.keys.toList(), curSize) { pick ->
+                prefs().edit().putString("poster_size", sizeMap[pick]).apply()
+                Toast.makeText(this, "图片大小:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+            })
+            box.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
+                setPadding(0, dp(16), 0, dp(8)) })
+            val qualityMap = mapOf("省流" to "saver", "标准" to "standard", "高清" to "hd")
+            val curQuality = qualityMap.entries.firstOrNull {
+                it.value == prefs().getString("image_quality", "standard") }?.key ?: "标准"
+            box.addView(choiceRow(qualityMap.keys.toList(), curQuality) { pick ->
+                val v = qualityMap[pick] ?: "standard"
+                prefs().edit().putString("image_quality", v).apply()
+                ImageLoader.setQuality(v)
+                Toast.makeText(this, "图片清晰度:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+            })
         })
-        cardP.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
-            setPadding(0, dp(16), 0, dp(8)) })
-        val qualityMap = mapOf("省流" to "saver", "标准" to "standard", "高清" to "hd")
-        val curQuality = qualityMap.entries.firstOrNull {
-            it.value == prefs().getString("image_quality", "standard") }?.key ?: "标准"
-        cardP.addView(choiceRow(qualityMap.keys.toList(), curQuality) { pick ->
-            val v = qualityMap[pick] ?: "standard"
-            prefs().edit().putString("image_quality", v).apply()
-            ImageLoader.setQuality(v)
-            Toast.makeText(this, "图片清晰度:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+        // 壁纸折叠,默认收起,展开后点按钮进壁纸页
+        cardP.addView(fold("🌆 壁纸") { box ->
+            box.addView(Ui.chip(this, "🖼 壁纸图片", true).apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    setMargins(0, dp(8), 0, 0) }
+                setOnClickListener {
+                    startActivity(Intent(this@SettingsActivity,
+                        WallpaperActivity::class.java)) }
+            })
         })
         body.addView(cardP)
-        val wpBtn = Ui.chip(this, "🖼 壁纸图片", true).apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, dp(16), 0, 0) }
-            setOnClickListener {
-                startActivity(Intent(this@SettingsActivity,
-                    WallpaperActivity::class.java)) }
-        }
-        body.addView(wpBtn)
     }
 
     // ---------- 播放设置 ----------
