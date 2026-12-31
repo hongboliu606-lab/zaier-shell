@@ -99,7 +99,6 @@ class DetailActivity : Activity() {
     private var detailSeq = 0 // 快速连切主播时只认最后一次详情返回
     private var detailOk = false // 详情加载成功才可能显示上一位/下一位
     private lateinit var favBtn: Button
-    private lateinit var batchBtn: Button // 选集区「批量下载」入口
     private var batchResolving = false // 批量逐集解析中,防重复点
     private lateinit var sibRow: LinearLayout
     private lateinit var prevSibBtn: Button
@@ -331,15 +330,11 @@ class DetailActivity : Activity() {
         val epLabel = Ui.label(this, "选集", 20f, true).apply {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        batchBtn = Ui.chip(this, "⬇ 批量下载").apply {
-            visibility = View.GONE // 有集数才显示(showLine 里更新)
-            setOnClickListener { showBatchDownload() }
-        }
         val epHeadRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(pad, d(14), pad, d(8))
-            addView(epLabel); addView(batchBtn)
+            addView(epLabel)
         }
         val epScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -775,8 +770,6 @@ class DetailActivity : Activity() {
             lineRow.addView(btn)
         }
         val eps = episodes.getOrNull(i) ?: emptyList()
-        if (::batchBtn.isInitialized)
-            batchBtn.visibility = if (eps.isNotEmpty()) View.VISIBLE else View.GONE
         epRow.removeAllViews()
         eps.forEachIndexed { idx, ep ->
             val btn = Ui.chip(this, ep.first)
@@ -1300,7 +1293,7 @@ class DetailActivity : Activity() {
     }
 
     /** 批量下载:多选当前线路集数(默认全选,全选/反选),逐集解析后入队。 */
-    private fun showBatchDownload(defaultAll: Boolean = true, mode: String? = null) {
+    private fun showBatchDownload(defaultAll: Boolean = false, mode: String? = null) {
         val eps = episodes.getOrNull(curLine) ?: emptyList()
         if (eps.isEmpty()) {
             Toast.makeText(this, "这一条线路没有集数", Toast.LENGTH_SHORT).show(); return
