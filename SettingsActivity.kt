@@ -1190,9 +1190,11 @@ class SettingsActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 })
                 addView(Switch(this@SettingsActivity).apply {
-                    isChecked = VoiceTranslate.isOn(this@SettingsActivity)
+                    isChecked = VoiceTranslate.isOn(this@SettingsActivity) ||
+                        VoiceTranslate.isSubOn(this@SettingsActivity)
                     setOnCheckedChangeListener { _, on ->
                         prefs().edit().putBoolean("voice_translate_on", on).apply()
+                        VoiceTranslate.setSubOn(this@SettingsActivity, on)
                         if (!on) VoiceTranslate.stop()
                         setCur("${if (on) "开" else "关"} · " +
                             "${VoiceTranslate.langOf(this@SettingsActivity).name}→中文")
