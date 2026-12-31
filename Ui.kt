@@ -189,10 +189,18 @@ object Ui {
             try {
                 val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
                 if (bmp != null) {
-                    root.background = android.graphics.drawable.BitmapDrawable(
+                    // 壁纸透明度(个性设置 wallpaper_alpha 百分比,默认100不透明):
+                    // 壁纸图按档位变淡,底下垫主题渐变透出来
+                    val alphaPct = prefs.getInt("wallpaper_alpha", 100)
+                        .coerceIn(10, 100)
+                    val wp = android.graphics.drawable.BitmapDrawable(
                         ctx.resources, bmp).apply {
                         gravity = android.view.Gravity.FILL
+                        alpha = alphaPct * 255 / 100
                     }
+                    root.background = if (alphaPct >= 100) wp else
+                        android.graphics.drawable.LayerDrawable(
+                            arrayOf(bgGradient(), wp))
                     return
                 }
             } catch (e: Exception) { }
