@@ -227,14 +227,17 @@ object Ui {
      */
     fun setNameMarquee(tv: TextView, text: String, availPx: Int,
                        animate: Boolean = true) {
-        tv.isSingleLine = true; tv.maxLines = 1
+        if (!tv.isSingleLine) tv.isSingleLine = true
+        if (tv.maxLines != 1) tv.maxLines = 1
         val inner = availPx - tv.paddingLeft - tv.paddingRight
         val tooLong = inner > 0 && tv.paint.measureText(text) > inner
         if (!tooLong) {
+            // 值没变就不重设:setText/setGravity 都会触发重排重绘,滑动重绑时就是闪
             if (tv.text.toString() != text) tv.text = text
-            tv.gravity = Gravity.CENTER
-            tv.ellipsize = android.text.TextUtils.TruncateAt.END
-            tv.isSelected = false
+            if (tv.gravity != Gravity.CENTER) tv.gravity = Gravity.CENTER
+            if (tv.ellipsize != android.text.TextUtils.TruncateAt.END)
+                tv.ellipsize = android.text.TextUtils.TruncateAt.END
+            if (tv.isSelected) tv.isSelected = false
             return
         }
         val same = tv.text.toString() == text &&
