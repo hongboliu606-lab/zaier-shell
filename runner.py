@@ -76,8 +76,9 @@ def call(key, method, args_json):
         result = fn(*args)
         return json.dumps({"ok": True, "result": _jsonable(result)}, ensure_ascii=False)
     except Exception:
-        return json.dumps({"ok": False, "error": traceback.format_exc(limit=3)},
-                          ensure_ascii=False)
+        lines = [ln.strip() for ln in traceback.format_exc(limit=3).splitlines() if ln.strip()]
+        msg = lines[-1] if lines else "调用失败"
+        return json.dumps({"ok": False, "error": msg}, ensure_ascii=False)
 
 
 def proxy(key, params_json):
