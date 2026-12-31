@@ -222,7 +222,7 @@ object Ui {
 
     private val EN = mapOf(
         "设置" to "Settings", "影视" to "Movies", "直播" to "Live",
-        "大图" to "Poster", "网格" to "Grid", "推荐" to "Featured",
+        "影院" to "Cinema", "网格" to "Grid", "推荐" to "Featured",
         "配置管理" to "Sources", "点播" to "VOD Source",
         "本地源导入" to "Local Import", "壁纸" to "Wallpaper",
         "播放设置" to "Playback", "插件" to "Plugins",
@@ -237,7 +237,7 @@ object Ui {
         "🚫 去广告(和播放设置同一个开关)" to "🚫 Ad Block (same as Playback)",
         "🚫 去广告" to "🚫 Ad Block", "语言" to "Language",
         "界面语言(源站剧名/分类不翻)" to "UI language (source titles stay as-is)",
-        "主页样式(网格是普通海报墙,大图是全屏大海报+三排小海报)" to "Home style (Grid / Poster)",
+        "主页样式(网格是普通海报墙,影院是全屏大海报+三排小海报)" to "Home style (Grid / Cinema)",
         "点选立即生效,首页/详情/设置背景和主色随主题变" to "Tap to apply theme",
         "🖼 图片" to "🖼 Images", "🌆 壁纸" to "🌆 Wallpaper",
         "🖼 壁纸图片" to "🖼 Wallpaper Image",
@@ -300,7 +300,7 @@ object Ui {
         "下拉刷新" to "Pull Refresh",
         "长按一条可以删除" to "Long-press to delete",
         "下拉刷新(主页顶部下拉刷新当前分类)" to "Pull to refresh home",
-        "网格是普通海报墙,大图是全屏大海报+三排小海报" to "Grid wall / full-screen poster"
+        "网格是普通海报墙,影院是全屏大海报+三排小海报" to "Grid wall / Cinema full-screen poster"
     )
 
     /** 翻界面文字:中文模式原样;英文模式查词典+常见前缀,查不到原样。 */
