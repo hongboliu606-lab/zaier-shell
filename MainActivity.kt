@@ -449,7 +449,7 @@ class MainActivity : Activity() {
         })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
-        bottom.addView(navBtn("🖼", "大图", false) { setHomeStyle(big = true) })
+        bottom.addView(navBtn("🖼", "影院", false) { setHomeStyle(big = true) })
         root.addView(bottom)
         Ui.applyBarInsets(root)
         // 右下漏斗悬浮钮:当前分类有细分类筛选时才显示
@@ -473,7 +473,7 @@ class MainActivity : Activity() {
                 // 大图底部导航四图标:影视回网格/直播/设置/大图(当前)
                 when (label) {
                     "影视" -> exitBigHome() // 点影视回网格主页
-                    "大图" -> Unit // 已在大图页,停在当前选中海报
+                    "影院" -> Unit // 已在影院页,停在当前选中海报
                     "直播" -> startActivity(Intent(this@MainActivity, LiveActivity::class.java))
                     "设置" ->
                         startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
