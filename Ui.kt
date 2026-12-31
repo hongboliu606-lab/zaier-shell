@@ -337,6 +337,30 @@ object Ui {
         root.requestApplyInsets()
     }
 
+    /**
+     * 详情字段清洗:源把导演/演员给成 ["游源"] 这种原始数组时拆成顿号分隔,
+     * 状态英文翻中文(completed->已完结),别把原始数据糊脸上。
+     */
+    fun cleanField(raw: String?): String {
+        var t = raw?.trim().orEmpty()
+        if (t.isEmpty() || t == "null" || t == "[]") return ""
+        if (t.startsWith("[") && t.endsWith("]")) {
+            t = try {
+                val arr = org.json.JSONArray(t)
+                (0 until arr.length()).map { arr.optString(it).trim() }
+                    .filter { it.isNotEmpty() }.joinToString("、")
+            } catch (e: Exception) {
+                t.trim('[', ']').split(",").map { it.trim().trim('"', '\'') }
+                    .filter { it.isNotEmpty() }.joinToString("、")
+            }
+        }
+        return when (t.lowercase()) {
+            "completed", "complete", "finished", "ended" -> "已完结"
+            "ongoing", "updating", "airing" -> "连载中"
+            else -> t
+        }
+    }
+
     fun label(ctx: Context, text: String, size: Float, bold: Boolean = false): TextView =
         TextView(ctx).apply {
             this.text = text
