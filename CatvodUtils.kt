@@ -535,16 +535,30 @@ class FileUtil {
 
 class QRCode {
     companion object {
-        /** 壳子无二维码库:返回空白图占位,登录类源扫码功能不可用但不崩。 */
+        /** 真二维码(ZXing):网盘扫码登录线路靠它出码,以前空白图根本扫不了。 */
         @JvmStatic
         fun createBitmap(text: String, size: Int): Bitmap =
-            Bitmap.createBitmap(size.coerceAtLeast(1), size.coerceAtLeast(1),
-                Bitmap.Config.ARGB_8888)
+            createBitmap(text, size, size)
 
         @JvmStatic
-        fun createBitmap(text: String, width: Int, height: Int): Bitmap =
-            Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1),
-                Bitmap.Config.ARGB_8888)
+        fun createBitmap(text: String, width: Int, height: Int): Bitmap {
+            val w = width.coerceAtLeast(1); val h = height.coerceAtLeast(1)
+            return try {
+                val hints = mapOf(
+                    com.google.zxing.EncodeHintType.CHARACTER_SET to "UTF-8",
+                    com.google.zxing.EncodeHintType.MARGIN to 1)
+                val matrix = com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(text, com.google.zxing.BarcodeFormat.QR_CODE, w, h, hints)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                for (x in 0 until w) for (y in 0 until h)
+                    bmp.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK
+                                       else android.graphics.Color.WHITE)
+                bmp
+            } catch (e: Throwable) {
+                SpiderDebug.log(e)
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            }
+        }
     }
 }
 
