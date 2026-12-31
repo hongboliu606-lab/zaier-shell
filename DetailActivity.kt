@@ -275,8 +275,8 @@ class DetailActivity : Activity() {
         epRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         epScroll.addView(epRow)
         introView = Ui.label(this, "", 15f).apply {
-            setPadding(pad, d(4), pad, d(16)); maxLines = 4
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // 简介不限行:下半部分可上拉滚动,剧情简介完整看
+            setPadding(pad, d(4), pad, d(24))
         }
         val favBtn = Ui.chip(this, if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏")
         favBtn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
@@ -289,12 +289,24 @@ class DetailActivity : Activity() {
             favBtn.text = "★ 已收藏"
             Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
         }
-        root.addView(titleView); root.addView(metaView); root.addView(favBtn)
-        root.addView(status)
-        root.addView(lineLabel); root.addView(lineScroll)
-        root.addView(epLabel); root.addView(epScroll)
-        root.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) })
-        root.addView(introView)
+        // 下半部分(标题/站源/收藏/线路/选集/简介)装进可滚动区:
+        // 上面播放屏大小位置不动,手指在下半部分上滑内容滚动,
+        // 简介再长、选集再多都能拉着看完,不带动播放器。
+        val lower = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        lower.addView(titleView); lower.addView(metaView); lower.addView(favBtn)
+        lower.addView(status)
+        lower.addView(lineLabel); lower.addView(lineScroll)
+        lower.addView(epLabel); lower.addView(epScroll)
+        lower.addView(introView)
+        val lowerScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            addView(lower, ViewGroup.LayoutParams(-1, -2))
+        }
+        root.addView(lowerScroll)
         Ui.applyBarInsets(root)
         setContentView(root)
 
@@ -576,6 +588,9 @@ class DetailActivity : Activity() {
     /** 同步缓冲转圈/状态字与真实播放状态:已 READY 就藏转圈清「缓冲中」,
      *  防全屏交回同一播放器时无状态事件、转圈和缓冲中0%残留。 */
     private fun syncPlaybackUi(exo: ExoPlayer) {
+        AdFilter.consumeNotice()?.let {
+            Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
+        }
         if (exo.playbackState == Player.STATE_READY) {
             curFallback = 0; triedLines.clear(); triedLines.add(curLine)
         }
