@@ -828,14 +828,14 @@ class SettingsActivity : Activity() {
         }
         // 主页样式:网格/影院切换,和底栏影院切换共用 home_style
         val bigNow = prefs().getString("home_style", "grid") == "big"
-        section("主页样式", if (bigNow) "影院" else "网格") { box, setCur ->
-            box.addView(hintLabel("网格是普通海报墙,影院是全屏大海报+三排小海报"))
-            box.addView(choiceRow(listOf("网格", "影院"),
-                if (bigNow) "影院" else "网格") { pick ->
+        section("模式切换", if (bigNow) "影院模式" else "影视模式") { box, setCur ->
+            box.addView(hintLabel("影视模式是普通海报墙,影院模式是全屏大海报+三排小海报,和底栏同步"))
+            box.addView(choiceRow(listOf("影视模式", "影院模式"),
+                if (bigNow) "影院模式" else "影视模式") { pick ->
                 prefs().edit().putString("home_style",
-                    if (pick == "影院") "big" else "grid").apply()
+                    if (pick == "影院模式") "big" else "grid").apply()
                 setCur(pick)
-                Toast.makeText(this, Ui.t(this, "主页样式") + ":" +
+                Toast.makeText(this, Ui.t(this, "模式切换") + ":" +
                     Ui.t(this, pick), Toast.LENGTH_SHORT).show()
             })
         }
