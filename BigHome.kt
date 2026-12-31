@@ -233,7 +233,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         }
         infoBox.addView(castTv)
         infoBox.addView(TextView(context).apply {
-            text = "▶  立即播放"; textSize = 14f
+            text = Ui.t(context, "▶  立即播放"); textSize = 14f
             setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
             background = GradientDrawable().apply {
@@ -282,7 +282,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
                 setMargins(0, dp(6), 0, 0) }
         }
         fun nav(sym: String, label: String) = TextView(context).apply {
-            text = android.text.SpannableString("$sym\n$label").apply {
+            text = android.text.SpannableString("$sym\n${Ui.t(context, label)}").apply {
                 setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
                 setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
             }
