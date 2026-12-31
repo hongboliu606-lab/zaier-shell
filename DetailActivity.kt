@@ -122,7 +122,7 @@ class DetailActivity : Activity() {
     private fun curProgressId(): String {
         val ep = episodes.getOrNull(curLine)?.getOrNull(curEp) ?: return ""
         if (key.isEmpty() || vodId.isEmpty()) return ""
-        return Store.progressId(key, vodId, ep.second)
+        return Store.progressId(key, vodId, ep.first)
     }
     private fun saveProgress() {
         val p = player ?: return
