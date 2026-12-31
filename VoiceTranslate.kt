@@ -223,6 +223,67 @@ object VoiceTranslate {
         JSONObject(json ?: "{}").optString(key, "").trim()
     } catch (e: Exception) { "" }
 
+    // ---------- 字幕文本翻译:视频自带字幕轨/烧死字幕OCR共用 ----------
+    private val textTranslators = HashMap<String, Translator>()
+    private val textReady = HashSet<String>()
+    private var langId: com.google.mlkit.nl.languageid.LanguageIdentifier? = null
+
+    /** 把一句外语字幕翻成中文(主线程回调);中文原样回,认不出/翻不了回原文。 */
+    fun translateText(ctx: Context, text: String, cb: (String) -> Unit) {
+        val t = text.trim()
+        if (t.isEmpty()) { cb(t); return }
+        // 先按文字系统粗判:假名=日语,谚文=韩语,西里尔=俄语,汉字为主=中文不翻
+        var kana = 0; var hangul = 0; var cyr = 0; var cjk = 0; var latin = 0
+        for (ch in t) when (ch.code) {
+            in 0x3040..0x30FF -> kana++
+            in 0xAC00..0xD7A3 -> hangul++
+            in 0x0400..0x04FF -> cyr++
+            in 0x4E00..0x9FFF -> cjk++
+            in 0x41..0x7A -> latin++
+        }
+        val scriptLang = when {
+            kana > 0 -> TranslateLanguage.JAPANESE
+            hangul > 0 -> TranslateLanguage.KOREAN
+            cyr > 0 -> TranslateLanguage.RUSSIAN
+            cjk > 0 && latin == 0 -> null // 中文字幕不翻
+            else -> "" // 拉丁字母:交给语言识别分英/法/德/西…
+        }
+        if (scriptLang == null) { main.post { cb(t) }; return }
+        if (scriptLang.isNotEmpty()) { doTranslate(scriptLang, t, cb); return }
+        try {
+            val id = langId ?: com.google.mlkit.nl.languageid
+                .LanguageIdentification.getClient().also { langId = it }
+            id.identifyLanguage(t)
+                .addOnSuccessListener { code ->
+                    val lang = if (code == "und" || code.startsWith("zh"))
+                        TranslateLanguage.ENGLISH else code
+                    doTranslate(lang, t, cb)
+                }
+                .addOnFailureListener { doTranslate(TranslateLanguage.ENGLISH, t, cb) }
+        } catch (e: Exception) { doTranslate(TranslateLanguage.ENGLISH, t, cb) }
+    }
+
+    private fun doTranslate(lang: String, t: String, cb: (String) -> Unit) {
+        try {
+            val tr = synchronized(textTranslators) {
+                textTranslators.getOrPut(lang) {
+                    Translation.getClient(TranslatorOptions.Builder()
+                        .setSourceLanguage(lang)
+                        .setTargetLanguage(TranslateLanguage.CHINESE).build())
+                }
+            }
+            fun run() = tr.translate(t)
+                .addOnSuccessListener { zh -> main.post { cb(zh.ifBlank { t }) } }
+                .addOnFailureListener { main.post { cb(t) } }
+            if (synchronized(textReady) { textReady.contains(lang) }) run()
+            else tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                .addOnSuccessListener {
+                    synchronized(textReady) { textReady.add(lang) }; run()
+                }
+                .addOnFailureListener { main.post { cb(t) } }
+        } catch (e: Exception) { main.post { cb(t) } }
+    }
+
     private fun translateAndShow(text: String) {
         val tr = translator
         if (tr == null || !translatorReady) { subtitle(text); return }
