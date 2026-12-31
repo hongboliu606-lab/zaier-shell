@@ -444,12 +444,15 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(8), 0, dp(8), 0) }
                 setOnClickListener { act() }
             }
+        // 影视/影院折叠成一个模式键(显示当前模式):单击回主页,双击切换模式;底栏三键
+        var modeTapAt = 0L
         bottom.addView(navBtn("🎬", "影视", true) {
-            // 已在网格影视主页,不重置列表和滚动位置
+            val now = System.currentTimeMillis()
+            if (now - modeTapAt < 350) { modeTapAt = 0L; setHomeStyle(big = true) }
+            else modeTapAt = now // 单击:已在影视主页,不重置列表和滚动位置
         })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
-        bottom.addView(navBtn("🖼", "影院", false) { setHomeStyle(big = true) })
         root.addView(bottom)
         Ui.applyBarInsets(root)
         // 右下漏斗悬浮钮:当前分类有细分类筛选时才显示
@@ -469,11 +472,16 @@ class MainActivity : Activity() {
             override fun onMenu() = showTopMenu()
             override fun onNearEnd() = loadMore()
             override fun onHome() = exitBigHome() // 切回网格主页(记住样式选择)
+            private var cinemaTapAt = 0L
             override fun onNav(label: String) {
-                // 大图底部导航四图标:影视回网格/直播/设置/大图(当前)
+                // 影院底栏三键:模式键单击停主页,双击切回影视;直播/设置
                 when (label) {
-                    "影视" -> exitBigHome() // 点影视回网格主页
-                    "影院" -> Unit // 已在影院页,停在当前选中海报
+                    "影院" -> {
+                        val now = System.currentTimeMillis()
+                        if (now - cinemaTapAt < 350) {
+                            cinemaTapAt = 0L; exitBigHome()
+                        } else cinemaTapAt = now
+                    }
                     "直播" -> startActivity(Intent(this@MainActivity, LiveActivity::class.java))
                     "设置" ->
                         startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
