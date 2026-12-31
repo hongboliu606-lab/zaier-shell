@@ -212,6 +212,114 @@ object Ui {
     val BTN_TEXT get() = Color.parseColor(theme.btnText)
     val ACCENT get() = Color.parseColor(theme.accent)
 
+
+    /** 界面语言:个性设置里中英切换,记住选择(ui_lang)。
+     *  只翻壳子自己的界面文字;源站给的剧名/分类/集名不翻(词典精确匹配,
+     *  没收录的原样显示)。 */
+    fun lang(ctx: Context): String =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("ui_lang", "zh") ?: "zh"
+
+    private val EN = mapOf(
+        "设置" to "Settings", "影视" to "Movies", "直播" to "Live",
+        "大图" to "Poster", "网格" to "Grid", "推荐" to "Featured",
+        "配置管理" to "Sources", "点播" to "VOD Source",
+        "本地源导入" to "Local Import", "壁纸" to "Wallpaper",
+        "播放设置" to "Playback", "插件" to "Plugins",
+        "个性设置" to "Personal", "备份恢复" to "Backup",
+        "直连优先" to "Direct First", "下载" to "Download",
+        "缓存" to "Cache", "版本" to "Version", "关于" to "About",
+        "导出" to "Export", "导入" to "Import", "接口历史" to "Source History",
+        "未设置接口" to "No source set", "用接口 lives" to "From source lives",
+        "计算中…" to "Calculating…", "开" to "On", "关" to "Off",
+        "代理" to "Proxy", "关闭" to "Off",
+        "下拉刷新(主页顶部下拉刷新当前分类)" to "Pull to refresh",
+        "🚫 去广告(和播放设置同一个开关)" to "🚫 Ad Block (same as Playback)",
+        "🚫 去广告" to "🚫 Ad Block", "语言" to "Language",
+        "界面语言(源站剧名/分类不翻)" to "UI language (source titles stay as-is)",
+        "主页样式(网格是普通海报墙,大图是全屏大海报+三排小海报)" to "Home style (Grid / Poster)",
+        "点选立即生效,首页/详情/设置背景和主色随主题变" to "Tap to apply theme",
+        "🖼 图片" to "🖼 Images", "🌆 壁纸" to "🌆 Wallpaper",
+        "🖼 壁纸图片" to "🖼 Wallpaper Image",
+        "图片大小(首页网格列数)" to "Poster size (grid columns)",
+        "图片显示清晰度(省流省流量,高清最清晰)" to "Poster quality",
+        "小 · 4列" to "S · 4 cols", "中 · 3列" to "M · 3 cols",
+        "大 · 2列" to "L · 2 cols", "省流" to "Saver",
+        "标准" to "Standard", "高清" to "HD",
+        "默认播放内核" to "Default Player", "JS 源引擎" to "JS Engine",
+        "默认倍速" to "Default Speed", "长按倍速" to "Long-press Speed",
+        "默认画幅" to "Default Aspect", "🕐 历史记录" to "🕐 History",
+        "全屏按视频比例自动横竖屏" to "Auto rotate by video",
+        "播完自动播放下一集" to "Auto next episode",
+        "记忆播放进度(下次续播)" to "Remember progress",
+        "⏱ 切换时间间隔" to "⏱ Switch Interval",
+        "自动切线路/切源等待秒数" to "Wait before auto switch line/source",
+        "🎙 语音翻译" to "🎙 Voice Translate",
+        "全屏菜单也可切换" to "Also in player menu",
+        "WebView 兼容最好;QuickJS 更轻,失败自动回退" to "WebView most compatible",
+        "进播放时" to "On playback start", "长按屏幕快进,松手恢复" to "Hold to fast-forward",
+        "原屏" to "Original", "裁剪" to "Crop", "铺满" to "Fill",
+        "硬解" to "HW", "软解" to "SW",
+        "青绿默认" to "Teal", "深夜黑" to "Night", "樱花粉" to "Sakura",
+        "海洋蓝" to "Ocean", "落日橙" to "Sunset", "葡萄紫" to "Grape",
+        "播放菜单" to "Player Menu", "功能菜单" to "Menu", "倍速" to "Speed",
+        "清晰度" to "Quality", "切换线路 / 画质" to "Switch line / quality",
+        "播放时切换线路 / 画质" to "Switch while playing",
+        "弹幕" to "Danmaku", "当前源无弹幕数据时不显示" to "Hidden if no danmaku data",
+        "语音翻译" to "Voice Translate",
+        "外语说话翻中文,底部出字幕(延迟约2~4秒)" to "Speech to Chinese subtitles",
+        "选 1DM 下载 / 本地下载(壳子内置)" to "1DM / built-in download",
+        "播放时下载当前集" to "Download while playing",
+        "画幅" to "Aspect", "默认画幅,播放时生效" to "Default aspect",
+        "投屏" to "Cast", "DLNA 设备 / 系统投屏" to "DLNA / system cast",
+        "播放时投到电视" to "Cast while playing",
+        "小窗播放" to "Mini Player", "画中画,边看边用别的 App" to "Picture in picture",
+        "播放时进画中画" to "PiP while playing",
+        "播放信息" to "Play Info", "编码/解码/网速/内存/设备" to "Codec / speed / memory / device",
+        "播放时查看" to "View while playing",
+        "选集" to "Episodes", "画质开" to "Quality On", "画质关" to "Quality Off",
+        "竖屏" to "Portrait", "横屏" to "Landscape",
+        "线路" to "Lines", "简介" to "Synopsis", "⛶ 全屏" to "⛶ Fullscreen",
+        "全屏" to "Fullscreen", "正在播放" to "Playing",
+        "▶  立即播放" to "▶  Play Now",
+        "关键字..." to "Keyword...", "✨崽搜Ai搜" to "✨ AI Search",
+        "全局" to "All", "本源" to "This Source", "全部" to "All",
+        "输入片名开始搜索" to "Type a title to search",
+        "历史" to "History", "热搜" to "Trending", "清空" to "Clear",
+        "停止" to "Stop", "来源" to "From",
+        "正在加载分类…" to "Loading categories…",
+        "收藏" to "Favorites", "最近观看" to "Recent",
+        "上一位" to "Previous", "下一位" to "Next",
+        "频道" to "Channels", "分组" to "Groups",
+        "取消" to "Cancel", "确定" to "OK", "关闭" to "Close",
+        "复制全部" to "Copy All", "复制地址" to "Copy URL",
+        "视频数据" to "Video Info", "菜单" to "Menu",
+        "语言已切换" to "Language switched",
+        "重置 App" to "Reset App"
+    )
+
+    /** 翻界面文字:中文模式原样;英文模式查词典+常见前缀,查不到原样。 */
+    fun t(ctx: Context, s: String): String {
+        if (lang(ctx) != "en" || s.isEmpty()) return s
+        EN[s]?.let { return it }
+        if (s.contains(" · ")) return s.split(" · ").joinToString(" · ") { t(ctx, it) }
+        val emoji = Regex("^([^\\p{L}\\p{N}]+)(.+)$").find(s)
+        if (emoji != null && EN.containsKey(emoji.groupValues[2]))
+            return emoji.groupValues[1] + EN[emoji.groupValues[2]]
+        Regex("^线路\\(共(\\d+)条\\)$").find(s)?.let {
+            return "Lines (${it.groupValues[1]})" }
+        Regex("^线路(\\d+)$").find(s)?.let { return "Line ${it.groupValues[1]}" }
+        Regex("^(\\d+)秒$").find(s)?.let { return "${it.groupValues[1]}s" }
+        Regex("^共(\\d+)集$").find(s)?.let { return "${it.groupValues[1]} eps" }
+        for ((zh, en) in listOf("倍速" to "Speed ", "内核" to "Kernel ",
+                "解码" to "Decode ", "画幅" to "Aspect ",
+                "正在播放 " to "Playing ", "站源：" to "Source: ",
+                "简介\n" to "Synopsis\n")) {
+            if (s.startsWith(zh)) return en + t(ctx, s.removePrefix(zh))
+        }
+        return s
+    }
+
     fun dp(ctx: Context, v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
 
     fun round(color: Int, radiusDp: Int, ctx: Context): GradientDrawable =
@@ -261,7 +369,7 @@ object Ui {
     /** 浅色圆角按钮,selected 时高亮描边+加粗色。 */
     fun chip(ctx: Context, text: String, selected: Boolean = false): Button =
         Button(ctx).apply {
-            this.text = text
+            this.text = t(ctx, text)
             isAllCaps = false
             textSize = 15f
             setTextColor(if (selected) BG_DARK else BTN_TEXT)
@@ -366,7 +474,7 @@ object Ui {
 
     fun label(ctx: Context, text: String, size: Float, bold: Boolean = false): TextView =
         TextView(ctx).apply {
-            this.text = text
+            this.text = t(ctx, text)
             textSize = size
             setTextColor(Color.WHITE)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
