@@ -1642,7 +1642,7 @@ class PlayerActivity : Activity() {
                 requestedOrientation = if (landscape)
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                rotateBtn.text = Ui.t(this, if (landscape) "竖屏" else "横屏")
+                rotateBtn.text = Ui.t(this@PlayerActivity, if (landscape) "竖屏" else "横屏")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 refreshPlayBtn()
@@ -2188,7 +2188,7 @@ class PlayerActivity : Activity() {
             override fun onSpeed(s: Float) {
                 speed = s
                 ctl()?.setPlaybackSpeed(s)
-                speedMenuBtn.text = Ui.t(this, "倍速${speedLabel(s)}")
+                speedMenuBtn.text = Ui.t(this@PlayerActivity, "倍速${speedLabel(s)}")
                 poke()
             }
         })
