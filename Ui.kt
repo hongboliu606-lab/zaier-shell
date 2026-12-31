@@ -464,6 +464,12 @@ object Ui {
             ProxyServer.lastWasImage()
     }
 
+    /** 解码类错误(HEVC/杜比视界/4K 格式解不了):换内核试。 */
+    fun isDecoderError(error: androidx.media3.common.PlaybackException): Boolean {
+        val n = error.errorCodeName
+        return n.contains("DECODER") || n.contains("DECODING")
+    }
+
     /** 播放失败只说大白话一句,不显示错误码和代理响应乱码。 */
     fun plainPlayError(error: androidx.media3.common.PlaybackException): String {
         val n = error.errorCodeName
