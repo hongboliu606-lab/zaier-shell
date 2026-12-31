@@ -67,6 +67,10 @@ class DetailActivity : Activity() {
     private var pendingFullscreen = false
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
+    // 拿到图片/坏清单的兜底链:0正常 1重新解析 2嗅探 3换线路,防死循环
+    private var curFallback = 0
+    private var badHandling = false
+    private val triedLines = mutableSetOf<Int>()
     private var vodId = ""
     private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val saveRunnable = object : Runnable {
@@ -362,15 +366,20 @@ class DetailActivity : Activity() {
         }
     }
 
-    private fun playEp(line: Int, epIdx: Int, attempt: Int = 0) {
+    private fun playEp(line: Int, epIdx: Int, attempt: Int = 0, fallback: Int = 0) {
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
+        badHandling = false
+        curFallback = fallback
+        if (fallback == 0 && attempt == 0) triedLines.clear()
+        triedLines.add(line)
         if (line != curLine || epIdx != curEp) saveProgress()
         curLine = line; curEp = epIdx
         showLine(line)
         updateDetailTopTitle()
         // 预解析命中直接播
-        if (attempt == 0 && prefetchKey == "$line|$epIdx" && prefetchUrl.isNotEmpty() &&
+        if (attempt == 0 && fallback == 0 && prefetchKey == "$line|$epIdx" &&
+            prefetchUrl.isNotEmpty() && !Ui.isImageUrl(prefetchUrl) &&
             System.currentTimeMillis() - prefetchAt < 10 * 60 * 1000) {
             curUrl = prefetchUrl; curHeader = prefetchHeader
             curFormat = prefetchFormat; prefetchKey = ""; prefetchUrl = ""
@@ -395,7 +404,7 @@ class DetailActivity : Activity() {
                     detailHandler.postDelayed({ playEp(line, epIdx, 1) }, 600)
                 } else if (attempt == 1 && (ep.second.startsWith("http://") ||
                         ep.second.startsWith("https://"))) {
-                    sniffFallback(line, epIdx, ep.first, ep.second, "{}")
+                    sniffFallback(line, epIdx, ep.first, ep.second, "{}", fallback)
                 } else {
                     pendingFullscreen = false
                     status.text = "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空")
@@ -419,52 +428,115 @@ class DetailActivity : Activity() {
                 sniffCancel = Sniffer.sniff(this, pageUrl, headerJson) { sniffed, headers, sniffErr ->
                     if (isFinishing || isDestroyed || token != sniffToken) return@sniff
                     sniffCancel = null
-                    if (sniffed.isNullOrEmpty()) {
+                    if (sniffed.isNullOrEmpty() || Ui.isImageUrl(sniffed)) {
+                        if (fallback >= 2) { onBadStream(line, epIdx, fallback); return@sniff }
                         // 嗅探失败自动重新解析一次(换新地址再嗅),互相兜底
                         if (attempt == 0) {
                             status.text = "嗅探失败,重新解析 ${ep.first} …"
-                            playEp(line, epIdx, 1)
+                            playEp(line, epIdx, 1, fallback)
                         } else {
                             pendingFullscreen = false
                             loadingView?.visibility = View.GONE
-                            status.text = sniffErr ?: "嗅探失败,换一集或换个站试试"
+                            status.text = "嗅探失败,换一集或换个站试试"
                         }
                         return@sniff
                     }
                     playResolved(line, epIdx, ep.first, sniffed, headers,
-                        if (sniffed.contains(".m3u8", true)) "hls" else "")
+                        if (sniffed.contains(".m3u8", true)) "hls" else "", fallback)
                 }
                 return@call
             }
+            if (Ui.isImageUrl(url)) { onBadStream(line, epIdx, fallback); return@call }
             playResolved(line, epIdx, ep.first, url, headerJson,
-                result.optString("format"))
+                result.optString("format"), fallback)
         }
     }
 
     /** 解析彻底失败时对集网页地址嗅探兜底。 */
     private fun sniffFallback(line: Int, epIdx: Int, epName: String,
-                              pageUrl: String, headerJson: String) {
-        status.text = "解析失败,改嗅探 $epName …"
+                              pageUrl: String, headerJson: String,
+                              fallback: Int = 2) {
+        status.text = "正在嗅探 $epName …"
         loadingView?.visibility = View.VISIBLE
         sniffCancel?.invoke()
         val token = ++sniffToken
         sniffCancel = Sniffer.sniff(this, pageUrl, headerJson) { sniffed, headers, sniffErr ->
             if (isFinishing || isDestroyed || token != sniffToken) return@sniff
             sniffCancel = null
-            if (sniffed.isNullOrEmpty()) {
-                pendingFullscreen = false
-                loadingView?.visibility = View.GONE
-                status.text = sniffErr ?: "解析和嗅探都失败,换一集或换个站试试"
+            if (sniffed.isNullOrEmpty() || Ui.isImageUrl(sniffed)) {
+                onBadStream(line, epIdx, fallback)
                 return@sniff
             }
             playResolved(line, epIdx, epName, sniffed, headers,
-                if (sniffed.contains(".m3u8", true)) "hls" else "")
+                if (sniffed.contains(".m3u8", true)) "hls" else "", fallback)
+        }
+    }
+
+    /**
+     * 拿到图片/坏清单自动兜底:重新解析 -> 嗅探播放页 -> 换线路 -> 大白话。
+     * 爸爸不用手动点,也不糊错误码乱码。
+     */
+    private fun onBadStream(line: Int, epIdx: Int, fallback: Int) {
+        if (isFinishing || isDestroyed || badHandling) return
+        val ep = episodes.getOrNull(line)?.getOrNull(epIdx)
+        if (ep == null) {
+            loadingView?.visibility = View.GONE
+            status.text = "播放失败:这个地址不是视频,换一集或换个线路试试"
+            return
+        }
+        badHandling = true
+        val epName = ep?.first ?: ""
+        loadingView?.visibility = View.VISIBLE
+        when {
+            fallback < 1 -> {
+                status.text = "拿到的是图片,重新解析 $epName …"
+                detailHandler.postDelayed({
+                    badHandling = false; playEp(line, epIdx, 0, 1)
+                }, 500)
+            }
+            fallback < 2 -> {
+                val page = ep?.second ?: ""
+                if ((page.startsWith("http://") || page.startsWith("https://")) &&
+                    !Ui.isImageUrl(page) && !Sniffer.isMedia(page)) {
+                    status.text = "拿到的是图片,改嗅探 $epName …"
+                    badHandling = false
+                    sniffFallback(line, epIdx, epName, page, "{}", 2)
+                } else {
+                    badHandling = false
+                    onBadStream(line, epIdx, 2)
+                }
+            }
+            fallback < 3 -> {
+                val nextLine = episodes.indices.firstOrNull {
+                    it !in triedLines && episodes[it].isNotEmpty()
+                }
+                if (nextLine == null) {
+                    badHandling = false
+                    onBadStream(line, epIdx, 3)
+                } else {
+                    val eps = episodes[nextLine]
+                    var target = eps.indexOfFirst { it.first == epName }
+                    if (target < 0) target = epIdx.coerceIn(0, eps.size - 1)
+                    status.text = "这条线路给的不是视频,换线路播放 $epName …"
+                    detailHandler.postDelayed({
+                        badHandling = false; playEp(nextLine, target, 0, 3)
+                    }, 500)
+                }
+            }
+            else -> {
+                badHandling = false
+                pendingFullscreen = false
+                loadingView?.visibility = View.GONE
+                status.text = "播放失败:这个站给的不是视频,换一集或换个站试试"
+            }
         }
     }
 
     /** 拿到直链后统一播放(普通解析/嗅探共用)。 */
     private fun playResolved(line: Int, epIdx: Int, epName: String,
-                             url: String, headerJson: String, format: String) {
+                             url: String, headerJson: String, format: String,
+                             fallback: Int = 0) {
+        if (Ui.isImageUrl(url)) { onBadStream(line, epIdx, fallback); return }
         curUrl = url
         curHeader = headerJson
         curFormat = format
@@ -490,7 +562,8 @@ class DetailActivity : Activity() {
         val args = JSONArray().put(flag).put(next.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, _ ->
             val url = result?.optString("url") ?: ""
-            if (url.isNotEmpty() && result?.optInt("parse", 0) != 1 &&
+            if (url.isNotEmpty() && !Ui.isImageUrl(url) &&
+                result?.optInt("parse", 0) != 1 &&
                 curLine == line && curEp == epIdx) {
                 prefetchKey = "$line|${epIdx + 1}"; prefetchUrl = url
                 prefetchHeader = result?.optJSONObject("header")?.toString() ?: "{}"
@@ -503,6 +576,9 @@ class DetailActivity : Activity() {
     /** 同步缓冲转圈/状态字与真实播放状态:已 READY 就藏转圈清「缓冲中」,
      *  防全屏交回同一播放器时无状态事件、转圈和缓冲中0%残留。 */
     private fun syncPlaybackUi(exo: ExoPlayer) {
+        if (exo.playbackState == Player.STATE_READY) {
+            curFallback = 0; triedLines.clear(); triedLines.add(curLine)
+        }
         val buffering = exo.playbackState == Player.STATE_BUFFERING
         loadingView?.visibility = if (buffering) View.VISIBLE else View.GONE
         if (buffering) {
@@ -517,10 +593,12 @@ class DetailActivity : Activity() {
         exoListener?.let { exo.removeListener(it) }
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                loadingView?.visibility = View.GONE
-                status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""} " +
-                    if (ProxyServer.lastSnippet.isNotEmpty())
-                        "\n代理响应: ${ProxyServer.lastSnippet}" else ""
+                if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
+                    onBadStream(curLine, curEp, curFallback)
+                } else {
+                    loadingView?.visibility = View.GONE
+                    status.text = Ui.plainPlayError(error)
+                }
             }
             override fun onPlaybackStateChanged(state: Int) {
                 syncPlaybackUi(exo)
@@ -594,9 +672,7 @@ class DetailActivity : Activity() {
                 if (false) exo.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         loadingView?.visibility = View.GONE
-                        status.text = "播放失败: ${error.errorCodeName} ${error.message ?: ""}" +
-                            if (ProxyServer.lastSnippet.isNotEmpty())
-                                "\n代理响应: ${ProxyServer.lastSnippet}" else ""
+                        status.text = Ui.plainPlayError(error)""
                     }
                     override fun onPlaybackStateChanged(state: Int) {
                         loadingView?.visibility =
