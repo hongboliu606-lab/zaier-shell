@@ -220,6 +220,7 @@ class PlayerActivity : Activity() {
     // 列表上下文(详情页带入):单集直播类源观看中直接切上一位/下一位主播
     private var siblings = listOf<Triple<String, String, String>>() // id/名字/海报
     private var siblingIndex = -1
+    private var liveStreamer = false // 详情页判定:单集直播主播源才切上一位/下一位
     private var curPic = ""
     private var sibSeq = 0 // 快速连切只认最后一次
     private lateinit var nextSibLabel: TextView // 中央按钮下方:下一位名字,可点
@@ -253,7 +254,7 @@ class PlayerActivity : Activity() {
                 else { endedHandled = false; ctl()?.seekTo(0L); ctl()?.play() }
             }
             "loop_all" -> { // 🔁循环:下一集,末集回第1集;单集直播切下一位,末位回第一位
-                if (episodes.size <= 1 && siblings.size > 1) {
+                if (liveStreamer && siblings.size > 1) {
                     endedHandled = false
                     switchSibling(if (siblingIndex + 1 < siblings.size) 1
                         else -siblingIndex)
@@ -270,7 +271,7 @@ class PlayerActivity : Activity() {
             else -> { // ➡️顺序:下一集,末集停(受设置自动下一集开关管)
                 val autoNext = getSharedPreferences("zaier", MODE_PRIVATE)
                     .getBoolean("auto_next", true)
-                if (autoNext && episodes.size <= 1 &&
+                if (autoNext && liveStreamer &&
                     siblingIndex + 1 < siblings.size) {
                     // 直播类单集播完(主播下播):自动切下一位
                     endedHandled = false
@@ -374,6 +375,7 @@ class PlayerActivity : Activity() {
             }
         } catch (e: Exception) { }
         siblingIndex = intent.getIntExtra("siblingIndex", -1)
+        liveStreamer = intent.getBooleanExtra("liveStreamer", false)
         if (siblingIndex !in siblings.indices) { siblings = emptyList(); siblingIndex = -1 }
         epIndex = intent.getIntExtra("epIndex", -1)
         try {
@@ -519,7 +521,7 @@ class PlayerActivity : Activity() {
         prevBtn = circleBtn(PlayIcons.PREV, 56).apply {
             setOnClickListener {
                 // 单集(直播类):上下键切上一位/下一位主播;多集照旧上下集
-                if (episodes.size <= 1 && siblings.size > 1) switchSibling(-1)
+                if (liveStreamer && siblings.size > 1) switchSibling(-1)
                 else switchEp(epIndex - 1)
             }
         }
@@ -532,7 +534,7 @@ class PlayerActivity : Activity() {
         }
         nextBtn = circleBtn(PlayIcons.NEXT, 56).apply {
             setOnClickListener {
-                if (episodes.size <= 1 && siblings.size > 1) switchSibling(1)
+                if (liveStreamer && siblings.size > 1) switchSibling(1)
                 else switchEp(epIndex + 1)
             }
         }
@@ -858,7 +860,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun refreshEpBtns() {
-        if (episodes.size <= 1 && siblings.size > 1) {
+        if (liveStreamer && siblings.size > 1) {
             // 单集直播类:上下键是换主播,淡显按主播位置算
             prevBtn.alpha = if (siblingIndex > 0) 1f else 0.55f
             nextBtn.alpha = if (siblingIndex in 0 until siblings.size - 1) 1f else 0.55f
@@ -1285,7 +1287,7 @@ class PlayerActivity : Activity() {
     private fun refreshNextSibLabel() {
         if (!::nextSibLabel.isInitialized) return
         val show = controlsShown && !locked &&
-            episodes.size <= 1 && siblings.size > 1
+            liveStreamer && siblings.size > 1
         if (!show) { nextSibLabel.visibility = View.GONE; return }
         val next = siblings.getOrNull(siblingIndex + 1)
         nextSibLabel.text = if (next != null)
@@ -1296,6 +1298,7 @@ class PlayerActivity : Activity() {
 
     /** 全屏观看中直接换主播:拉新详情换集数据,播放器实例复用,不返回列表。 */
     private fun switchSibling(delta: Int) {
+        if (!liveStreamer) return
         poke()
         if (resolving) return
         val target = siblingIndex + delta
