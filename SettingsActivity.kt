@@ -1017,6 +1017,37 @@ class SettingsActivity : Activity() {
                 setCur(v)
             })
         }
+        // 语音翻译:开关+语言(全屏⋮菜单也能开;模型首次开启下载一次)
+        val voiceLang = VoiceTranslate.langOf(this)
+        section("🎙 语音翻译",
+            "${if (VoiceTranslate.isOn(this)) "开" else "关"} · ${voiceLang.name}→中文") { box, setCur ->
+            box.addView(hintLabel("外语说话翻成中文,全屏底部出字幕,延迟约2~4秒。" +
+                "只对 EXO 内核有效;每种语言首次开启下载一次识别模型" +
+                "(日语约48MB/英语约40MB/韩语约82MB,国内镜像)。"))
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "语音翻译"; textSize = 15f
+                    setTextColor(Color.parseColor("#222222"))
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                addView(Switch(this@SettingsActivity).apply {
+                    isChecked = VoiceTranslate.isOn(this@SettingsActivity)
+                    setOnCheckedChangeListener { _, on ->
+                        prefs().edit().putBoolean("voice_translate_on", on).apply()
+                        if (!on) VoiceTranslate.stop()
+                        setCur("${if (on) "开" else "关"} · " +
+                            "${VoiceTranslate.langOf(this@SettingsActivity).name}→中文")
+                    }
+                })
+            })
+            box.addView(choiceRow(listOf("日语", "英语", "韩语"), voiceLang.name) { v ->
+                val code = when (v) { "英语" -> "en"; "韩语" -> "ko"; else -> "ja" }
+                prefs().edit().putString("voice_lang", code).apply()
+                setCur("${if (VoiceTranslate.isOn(this)) "开" else "关"} · $v→中文")
+            })
+        }
     }
 
     // ---------- 插件(设置页单独一栏,只留已接入的) ----------
@@ -1056,6 +1087,14 @@ class SettingsActivity : Activity() {
             "ZXing core 3.5.3(纯 Java,约 0.5MB,本地生成不联网)。\n" +
             "夸父/优汐/嘟嘟等网盘线路需要扫码登录时,壳子生成真二维码弹窗," +
             "扫好点重试播放;以前是空白图根本扫不了。")
+        pluginRow(cardP, "🎙 语音翻译插件",
+            "✅ 已接入 · 外语说话翻中文出字幕(全屏⋮菜单开)",
+            "Vosk 离线识别 + ML Kit 离线翻译,声音不出手机。\n" +
+            "全屏播放点 ⋮ → 语音翻译打开,底部出中文字幕,延迟约2~4秒。\n" +
+            "只对 EXO 内核有效;语言(日/英/韩)在播放设置里换," +
+            "每种语言首次开启下载一次识别模型(日语约48MB/英语约40MB/韩语约82MB," +
+            "走国内镜像),翻译模型约30MB由 ML Kit 下载。\n" +
+            "背景音乐大、多人抢话时识别会打折。")
         val ocrBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, 0)
