@@ -176,7 +176,7 @@ object PlayerMenu {
             (danmakuRow.tag as TextView).text = if (on) "开" else "关"
         }
         lateinit var voiceRow: LinearLayout
-        voiceRow = row("🎙", "语音翻译", "外语说话翻中文,底部出字幕(延迟约2~4秒)",
+        voiceRow = row("🎙", "语音/字幕翻译", "说话+外语字幕翻中文,底部出字幕(语音延迟约2~4秒)",
             { if (host.voiceOn()) "开" else "关" }, host.playing) {
             if (needPlay()) {
                 val on = !host.voiceOn()
