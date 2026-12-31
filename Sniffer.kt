@@ -34,8 +34,19 @@ object Sniffer {
         RegexOption.IGNORE_CASE
     )
 
+    private val IMAGE_RE = Regex(
+        "\\.(jpg|jpeg|png|gif|webp|avif|bmp|svg|ico)(\\?|#|$|@)",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isMedia(url: String): Boolean {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+        // 海报/封面图不是视频:图片后缀或海报路径直接过滤,
+        // 防嗅探把海报 webp 当直链喂播放器(清单解析失败糊乱码)
+        if (IMAGE_RE.containsMatchIn(url) || Ui.isImageUrl(url)) return false
+        val low = url.lowercase()
+        if ((low.contains("/poster") || low.contains("/thumb") ||
+                low.contains("cover")) && !isHls(url)) return false
         if (AD_RE.containsMatchIn(url)) return false
         // .ts 分片单独没用(要有 m3u8),只认清单/整文件
         val lower = url.lowercase()
@@ -59,6 +70,11 @@ object Sniffer {
         timeoutMs: Long = 35_000L, // 多等一会,慢站播放器加载+点播放要时间
         cb: (String?, String, String?) -> Unit
     ): () -> Unit {
+        // 播放页本身是图片:不用等超时,立刻回失败让上层重新解析/换线路
+        if (Ui.isImageUrl(pageUrl) || IMAGE_RE.containsMatchIn(pageUrl)) {
+            handler.post { cb(null, headerJson, "嗅探到的是图片,不是视频") }
+            return { }
+        }
         // 本身就是直链,不用嗅
         if (isMedia(pageUrl)) {
             handler.post { cb(pageUrl, headerJson, null) }
