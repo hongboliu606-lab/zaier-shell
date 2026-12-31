@@ -1120,14 +1120,7 @@ class SettingsActivity : Activity() {
             box.addView(hintLabel("长按屏幕快进,松手恢复"))
             box.addView(speedRow("longpress_speed", 3f) { setCur(speedText(it)) })
         }
-        val curRatio = prefs().getString("player_ratio", "裁剪") ?: "裁剪"
-        section("默认画幅", curRatio) { box, setCur ->
-            box.addView(choiceRow(
-                listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3"), curRatio) { v ->
-                prefs().edit().putString("player_ratio", v).apply()
-                setCur(v)
-            })
-        }
+        // 默认画幅已移除(爸爸:没用);全屏画幅按钮保留,选了仍记住
         val histOn = prefs().getBoolean("history_enabled", true)
         section("🕐 历史记录",
             "${if (histOn) "开" else "关"} · ${Store.recentCount(this)}条") { box, setCur ->
