@@ -855,6 +855,9 @@ class SettingsActivity : Activity() {
             }
         })
         card2.addView(clearRow)
+        // 去广告:摘掉 m3u8 里插进来的广告段(片头/片中),画面里烧死的
+        // 广告水印去不掉;拿不准的不跳,免得误杀正片。默认开,可关。
+        card2.addView(switchRow("🚫 去广告(跳过插进来的广告段)", "adblock"))
         // 开关区整块折叠
         val switchHead = foldHead("播放开关")
         card2.addView(switchHead.first)
