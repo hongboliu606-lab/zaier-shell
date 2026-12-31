@@ -23,6 +23,8 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.database.StandaloneDatabaseProvider
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** 全局配色与圆角控件:主题可切换(设置页「主题」栏),背景代码渐变,无外部图片。 */
 object Ui {
@@ -148,6 +150,28 @@ object Ui {
                 layoutParams = FrameLayout.LayoutParams(-1, -1)
             })
         }
+    }
+
+    /**
+     * 列表上下文:点海报进详情时把当前列表顺序(前后各100条)一起带过去,
+     * 观看中能按列表顺序切上一位/下一位主播(半糖等直播类源),不用返回列表再点。
+     * 返回 JSON 字符串和当前条目在其中的位置;找不到返回空。
+     */
+    fun siblingsJson(list: List<JSONObject>, cur: JSONObject): Pair<String, Int> {
+        val idx = list.indexOfFirst { it === cur }
+        if (idx < 0 || list.size <= 1) return "" to -1
+        val from = maxOf(0, idx - 100)
+        val to = minOf(list.size, idx + 101)
+        val arr = JSONArray()
+        for (i in from until to) {
+            val o = list[i]
+            arr.put(JSONObject().apply {
+                put("id", o.optString("vod_id"))
+                put("name", o.optString("vod_name").take(60))
+                put("pic", o.optString("vod_pic"))
+            })
+        }
+        return arr.toString() to (idx - from)
     }
 
     /** 让出状态栏和系统导航区:根布局上下加系统栏高度的 padding。 */
