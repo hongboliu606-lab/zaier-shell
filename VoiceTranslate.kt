@@ -128,8 +128,7 @@ object VoiceTranslate {
         object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(context: Context,
                                         enableFloatOutput: Boolean,
-                                        enableAudioTrackPlaybackParams: Boolean,
-                                        enableOffload: Boolean): AudioSink {
+                                        enableAudioTrackPlaybackParams: Boolean): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     // 关浮点输出,保证抓到的是 16 位 PCM
                     .setEnableFloatOutput(false)
