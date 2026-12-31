@@ -1283,15 +1283,24 @@ class DetailActivity : Activity() {
         detailTopTitle.text = if (ep.isNotEmpty()) "$name · $ep" else name
         detailTopTitle.isSelected = true
     }
+    /** 点下载:先选方式(1DM/本地),再弹集数勾选页(竖排小方格,默认勾当前集);
+     *  单集剧不弹勾选页,直接下。 */
     private fun doDownloadDetail() {
         if (curUrl.isEmpty()) {
             Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
         }
-        Downloader.start(this, curUrl, curHeader, curEpTitle(), curFormat)
+        val eps = episodes.getOrNull(curLine) ?: emptyList()
+        if (eps.size <= 1) {
+            Downloader.start(this, curUrl, curHeader, curEpTitle(), curFormat)
+        } else {
+            Downloader.chooseMode(this, curEpTitle()) { mode ->
+                showBatchDownload(defaultAll = false, mode = mode)
+            }
+        }
     }
 
     /** 批量下载:多选当前线路集数(默认全选,全选/反选),逐集解析后入队。 */
-    private fun showBatchDownload() {
+    private fun showBatchDownload(defaultAll: Boolean = true, mode: String? = null) {
         val eps = episodes.getOrNull(curLine) ?: emptyList()
         if (eps.isEmpty()) {
             Toast.makeText(this, "这一条线路没有集数", Toast.LENGTH_SHORT).show(); return
@@ -1300,7 +1309,7 @@ class DetailActivity : Activity() {
             Toast.makeText(this, "正在逐集解析,稍等一下", Toast.LENGTH_SHORT).show(); return
         }
         val d = { v: Int -> Ui.dp(this, v) }
-        val selected = BooleanArray(eps.size) { true }
+        val selected = BooleanArray(eps.size) { defaultAll || it == curEp }
         val lineName = flags.getOrNull(curLine)?.ifEmpty { "线路${curLine + 1}" }
             ?: "线路${curLine + 1}"
         val box = LinearLayout(this).apply {
@@ -1309,7 +1318,8 @@ class DetailActivity : Activity() {
             setPadding(d(6), d(12), d(6), d(8))
         }
         box.addView(TextView(this).apply {
-            text = "批量下载 · $lineName"; textSize = 19f; setTextColor(Color.WHITE)
+            text = (if (mode != null) "选择集数" else "批量下载") + " · $lineName"
+            textSize = 19f; setTextColor(Color.WHITE)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(d(14), d(2), d(14), d(4))
         })
@@ -1327,7 +1337,7 @@ class DetailActivity : Activity() {
         eps.forEachIndexed { idx, ep ->
             val cb = CheckBox(this).apply {
                 text = ep.first; textSize = 16f; setTextColor(Color.WHITE)
-                isChecked = true
+                isChecked = selected[idx]
                 setPadding(d(10), d(8), d(10), d(8))
                 setOnCheckedChangeListener { _, on ->
                     selected[idx] = on; refreshCount()
@@ -1379,7 +1389,7 @@ class DetailActivity : Activity() {
                         Toast.LENGTH_SHORT).show()
                 } else {
                     dlg.dismiss()
-                    resolveBatch(curLine, picked)
+                    resolveBatch(curLine, picked, mode)
                 }
             }
         })
@@ -1390,7 +1400,7 @@ class DetailActivity : Activity() {
 
     /** 批量逐集解析直链(当前集已播的直接用现地址,parse=1 的逐集嗅探),
      *  解析完交给 Downloader.startBatch 二选一入队;失败的集跳过并报数。 */
-    private fun resolveBatch(line: Int, picked: List<Int>) {
+    private fun resolveBatch(line: Int, picked: List<Int>, mode: String? = null) {
         val eps = episodes.getOrNull(line) ?: return
         val flag = flags.getOrNull(line) ?: ""
         val vodName = titleView.text.toString()
@@ -1408,8 +1418,13 @@ class DetailActivity : Activity() {
                     Toast.makeText(this, "选的集都解析不出来,换条线路试试",
                         Toast.LENGTH_LONG).show()
                 } else {
-                    status.text = "批量下载 ${items.size} 集已解析好,选下载方式"
-                    Downloader.startBatch(this, items)
+                    if (mode == null) {
+                        status.text = "批量下载 ${items.size} 集已解析好,选下载方式"
+                        Downloader.startBatch(this, items)
+                    } else {
+                        status.text = "已解析好 ${items.size} 集,开始下载"
+                        Downloader.startBatchWithMode(this, items, mode)
+                    }
                 }
                 return
             }
@@ -1544,8 +1559,7 @@ class DetailActivity : Activity() {
                 }
             }
             override fun onDownload(): Boolean {
-                Downloader.start(this@DetailActivity, curUrl, curHeader,
-                    curEpTitle(), curFormat)
+                doDownloadDetail()
                 return true
             }
             override fun ratioLabel(): String = getSharedPreferences("zaier", MODE_PRIVATE)
