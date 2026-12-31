@@ -39,6 +39,7 @@ class DetailActivity : Activity() {
     private val triedSiteKeys = mutableSetOf<String>()
     private var autoSwitching = false
     private var autoSwitchSeq = 0
+    private var watchSeq = 0 // 出画面看门狗序号
     private lateinit var epRow: LinearLayout
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
@@ -580,7 +581,7 @@ class DetailActivity : Activity() {
      * 定版兜底顺序:一条线路放不出来自动切下一条线路(提示切哪条),
      * 所有线路都试完才自动切别的源。
      */
-    private fun tryNextLineOrSource(epName: String = "") {
+    private fun tryNextLineOrSource(epName: String = "", immediate: Boolean = false) {
         val nextLine = episodes.indices.firstOrNull {
             it !in triedLines && episodes[it].isNotEmpty() }
         if (nextLine == null) { tryAutoSwitchSource(); return }
@@ -589,9 +590,10 @@ class DetailActivity : Activity() {
         var target = eps.indexOfFirst { it.first == epName }
         if (target < 0) target = curEp.coerceIn(0, eps.size - 1)
         val lineName = flags.getOrNull(nextLine) ?: "线路${nextLine + 1}"
-        val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
+        val waitSec = if (immediate) 0 else getSharedPreferences("zaier", MODE_PRIVATE)
             .getInt("switch_interval_sec", 10)
-        status.text = "这条线路放不出来,${waitSec}秒后自动切到「$lineName」…"
+        status.text = if (waitSec > 0) "这条线路放不出来,${waitSec}秒后自动切到「$lineName」…"
+            else "自动切到「$lineName」…"
         Toast.makeText(this, "自动切线路:$lineName", Toast.LENGTH_SHORT).show()
         detailHandler.postDelayed({ playEp(nextLine, target, 0, 3) },
             waitSec * 1000L)
@@ -790,6 +792,19 @@ class DetailActivity : Activity() {
         curLine = line; curEp = epIdx
         showLine(line)
         updateDetailTopTitle()
+        // 看门狗:到设定时间还没出画面(一直缓冲/解析卡住)才自动切下一条线路,
+        // 不一报错就乱切;出了画面(READY)在 syncPlaybackUi 里取消。
+        val wseq = ++watchSeq
+        val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getInt("switch_interval_sec", 10)
+        detailHandler.postDelayed({
+            if (wseq == watchSeq && !isFinishing && !isDestroyed &&
+                player?.playbackState != Player.STATE_READY &&
+                player?.playbackState != Player.STATE_ENDED) {
+                status.text = "${waitSec}秒还没出画面,自动切下一条线路…"
+                tryNextLineOrSource(ep.first, immediate = true)
+            }
+        }, waitSec * 1000L)
         // 预解析命中直接播
         if (attempt == 0 && fallback == 0 && prefetchKey == "$line|$epIdx" &&
             prefetchUrl.isNotEmpty() && !Ui.isImageUrl(prefetchUrl) &&
@@ -990,6 +1005,7 @@ class DetailActivity : Activity() {
         }
         exo.videoFormat?.let { updateQuality(it.width, it.height) }
         if (exo.playbackState == Player.STATE_READY) {
+            watchSeq++ // 出画面了,取消看门狗
             curFallback = 0; triedLines.clear(); triedLines.add(curLine)
         }
         val buffering = exo.playbackState == Player.STATE_BUFFERING
