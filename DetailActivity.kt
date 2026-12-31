@@ -504,10 +504,7 @@ class DetailActivity : Activity() {
             while (it.hasNext()) { val k = it.next(); headers[k] = obj.optString(k) }
         } catch (e: Exception) { }
         ShellProxy.apply(this) // 小屏 EXO 同样走壳子代理
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000).setReadTimeoutMs(30000)
-        if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
+        val httpFactory = Ui.httpFactory(headers)
         // 复用播放器实例:全屏交回的 / 同 header 的现实例直接换 MediaItem,不重建不重缓冲
         val handed = Ui.handedPlayer
         if (handed != null && Ui.handedHeader == headerJson) {
