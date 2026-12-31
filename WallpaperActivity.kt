@@ -86,6 +86,67 @@ class WallpaperActivity : Activity() {
             row?.addView(card)
         }
 
+        // 内置壁纸:本地生成不用联网,点一张立即生效记住
+        body.addView(Ui.label(this, "内置壁纸(不用联网)", 16f, true).apply {
+            setPadding(0, dp(10), 0, dp(10)) })
+        var wRow: LinearLayout? = null
+        Ui.WALLPAPERS.forEachIndexed { i, wp ->
+            if (i % 3 == 0) {
+                wRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                        setMargins(0, 0, 0, dp(12)) }
+                }
+                body.addView(wRow)
+            }
+            val card = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(150), 1f).apply {
+                    setMargins(dp(4), 0, dp(4), 0) }
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: android.view.View, o: android.graphics.Outline) {
+                        o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat())
+                    }
+                }
+                setOnClickListener {
+                    thread {
+                        try {
+                            val bmp = Ui.renderWallpaper(wp, 1080, 1920)
+                            Ui.wallpaperFile(this@WallpaperActivity)
+                                .outputStream().use {
+                                    bmp.compress(
+                                        android.graphics.Bitmap.CompressFormat.JPEG, 92, it)
+                                }
+                            prefs().edit().putBoolean("wallpaper_on", true)
+                                .putString("wallpaper_name", wp.name).apply()
+                            runOnUiThread {
+                                Ui.applyBackground(this@WallpaperActivity, root)
+                                status.text = "已换内置壁纸:${wp.name},返回看效果"
+                                Toast.makeText(this@WallpaperActivity,
+                                    "已设为${wp.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                status.text = "壁纸设置失败:${e.message}" }
+                        }
+                    }
+                }
+            }
+            card.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+                setImageBitmap(Ui.renderWallpaper(wp, 270, 480))
+            })
+            card.addView(TextView(this).apply {
+                text = "${wp.emoji} ${wp.name}"; gravity = Gravity.CENTER
+                textSize = 13f; setTextColor(Color.WHITE)
+                setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
+                layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                    setMargins(0, 0, 0, dp(8)) }
+            })
+            wRow?.addView(card)
+        }
+
         // 自定义图片 / 壁纸接口
         body.addView(Ui.label(this, "图片壁纸", 16f, true).apply {
             setPadding(0, dp(10), 0, dp(10)) })
