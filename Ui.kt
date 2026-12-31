@@ -389,6 +389,14 @@ object Ui {
         .setBackBuffer(15000, true)
         .build()
 
+    /** 直播专用缓冲:首帧优先,起播等0.3秒、卡后0.8秒续播,
+     *  最大缓冲30秒(直播追实时,不囤90秒)。 */
+    fun liveLoadControl(): LoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(5000, 30000, 300, 800)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .setBackBuffer(5000, true)
+        .build()
+
     /** 播放 HTTP 工厂统一入口:源没给 UA 时补浏览器 UA(ExoPlayerLib 的 UA
      *  常被 CDN 限速/拦),连接超时6秒快失败快重试,读超时30秒容忍慢分片。 */
     fun httpFactory(headers: Map<String, String>):
