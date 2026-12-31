@@ -1373,10 +1373,7 @@ class PlayerActivity : Activity() {
             applyRatio(); refreshPlayBtn()
             return
         }
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000).setReadTimeoutMs(30000)
-        if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
+        val httpFactory = Ui.httpFactory(headers)
         player?.release()
         lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
@@ -1466,6 +1463,10 @@ class PlayerActivity : Activity() {
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
+            // 缓冲:最多缓存60秒、起播攒够几帧再出,少转圈(IJK不认的选项自动忽略)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 60000L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 5L)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", 15000000L)
             ShellProxy.apply(this)
             ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
                 p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "http_proxy", it) }
@@ -1555,7 +1556,9 @@ class PlayerActivity : Activity() {
             MPVLib.setOptionString("ytdl", "no")
             MPVLib.setOptionString("cache", "yes")
             MPVLib.setOptionString("demuxer-max-bytes", "32MiB")
-            MPVLib.setOptionString("cache-secs", "30")
+            MPVLib.setOptionString("cache-secs", "60")
+            MPVLib.setOptionString("demuxer-readahead-secs", "30")
+            MPVLib.setOptionString("stream-buffer-size", "256KiB")
             ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
                 MPVLib.setOptionString("http-proxy", it) }
             headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.let {
