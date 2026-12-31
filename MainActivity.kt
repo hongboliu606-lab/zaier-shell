@@ -264,10 +264,10 @@ class MainActivity : Activity() {
             horizontalSpacing = dp(12); verticalSpacing = dp(12)
             setPadding(dp(12), dp(2), dp(12), dp(4))
             clipToPadding = false
-            // 手感:摩擦调回中间(最初0.015太飘,0.028太涩划不动)->0.020,
-            // 惯性速度0.95,松手顺滑自然减速停住,不回弹。
-            setFriction(0.020f)
-            setVelocityScale(0.95f)
+            // 爸爸定版:不要摩擦力,滑动太费劲。摩擦降最低档0.008,
+            // 惯性拉满1.5,松手顺滑自然滑停,不回弹。
+            setFriction(0.008f)
+            setVelocityScale(1.5f)
             isSmoothScrollbarEnabled = false
             isScrollingCacheEnabled = false // 圆角裁剪下绘制缓存反而拖帧
             overScrollMode = View.OVER_SCROLL_NEVER
