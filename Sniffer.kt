@@ -30,7 +30,8 @@ object Sniffer {
     )
     private val AD_RE = Regex(
         """doubleclick|googlesyndication|googleads|/ads?/|advert|analytics|tracking|""" +
-        """pre[-_]?roll|/ad[-_/]|ad[-_]video|promo|trailer|preview|sample[-_]?video""",
+        """pre[-_]?roll|mid[-_]?roll|guanggao|/gg/|sponsor|qipai|casino|""" +
+        """/ad[-_/]|ad[-_]video|promo|trailer|preview|sample[-_]?video""",
         RegexOption.IGNORE_CASE
     )
 
