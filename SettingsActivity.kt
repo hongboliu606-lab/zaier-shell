@@ -138,6 +138,10 @@ class SettingsActivity : Activity() {
         Ui.applyBarInsets(root)
         setContentView(root)
         showMain()
+        if (intent.getStringExtra("open_panel") == "个性设置") {
+            intent.removeExtra("open_panel")
+            showPanel("个性设置") { panelTheme(it) }
+        }
     }
 
     override fun onResume() {
@@ -158,7 +162,7 @@ class SettingsActivity : Activity() {
 
     private fun topIcon(sym: String, label: String, act: () -> Unit) = TextView(this).apply {
         // 箭头下面标小字(导出/导入),免得看不懂
-        text = android.text.SpannableString("$sym\n$label").apply {
+        text = android.text.SpannableString("$sym\n${Ui.t(this@SettingsActivity, label)}").apply {
             setSpan(android.text.style.AbsoluteSizeSpan(20, true), 0, sym.length, 0)
             setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
         }
@@ -172,7 +176,7 @@ class SettingsActivity : Activity() {
 
     private fun navBtn(sym: String, label: String, selected: Boolean,
                        act: () -> Unit) = TextView(this).apply {
-        text = android.text.SpannableString("$sym\n$label").apply {
+        text = android.text.SpannableString("$sym\n${Ui.t(this@SettingsActivity, label)}").apply {
                     setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
                     setSpan(android.text.style.AbsoluteSizeSpan(11, true), sym.length + 1, length, 0)
                 }
@@ -212,10 +216,12 @@ class SettingsActivity : Activity() {
             setOnClickListener { act() }
         }
         main.addView(TextView(this).apply {
-            text = label; textSize = 18f; setTextColor(Color.WHITE)
+            text = Ui.t(this@SettingsActivity, label); textSize = 18f
+            setTextColor(Color.WHITE)
         })
         val valTv = TextView(this).apply {
-            text = value; textSize = 15f; setTextColor(Color.WHITE)
+            text = Ui.t(this@SettingsActivity, value); textSize = 15f
+            setTextColor(Color.WHITE)
             alpha = 0.9f; gravity = Gravity.END
             maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
             setPadding(dp(14), 0, 0, 0)
@@ -286,7 +292,7 @@ class SettingsActivity : Activity() {
             (if (inPanel) mainScrollY else scrollView.scrollY) else 0
         inPanel = false
         panelName = ""; fromConfig = false
-        titleTv.text = "设置"
+        titleTv.text = Ui.t(this, "设置")
         body.removeAllViews()
         // 配置管理:像壁纸一样点开进单独页,不在设置页展开
         menuRow("配置管理", "") { showConfigPage() }
@@ -351,7 +357,7 @@ class SettingsActivity : Activity() {
         if (panelName == "配置管理" && name != "配置管理") fromConfig = true
         inPanel = true
         panelName = name
-        titleTv.text = "‹ $name"
+        titleTv.text = "‹ " + Ui.t(this, name)
         body.removeAllViews()
         build(body)
         if (::scrollView.isInitialized) scrollView.post { scrollView.scrollTo(0, 0) }
@@ -840,6 +846,67 @@ class SettingsActivity : Activity() {
         cardP.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)", "pull_refresh", true))
         // 去广告:和播放设置同一个开关(adblock),两处同步不打架
         cardP.addView(switchRow("🚫 去广告(和播放设置同一个开关)", "adblock", true))
+        // 语言:中文/英文切换,记住选择;点选立即重绘本页,回主页也立即生效
+        cardP.addView(hintLabel("语言").apply { setPadding(0, dp(16), 0, dp(2)) })
+        cardP.addView(hintLabel("界面语言(源站剧名/分类不翻)"))
+        val curLang = if (prefs().getString("ui_lang", "zh") == "en") "English" else "中文"
+        cardP.addView(choiceRow(listOf("中文", "English"), curLang) { pick ->
+            val v = if (pick == "English") "en" else "zh"
+            if (v != prefs().getString("ui_lang", "zh")) {
+                prefs().edit().putString("ui_lang", v).apply()
+                Toast.makeText(this, if (v == "en") "Language: English"
+                    else "语言:中文", Toast.LENGTH_SHORT).show()
+                intent.putExtra("open_panel", "个性设置")
+                recreate() // 立即生效,重开后还停在个性设置
+            }
+        })
+        // 重置 App:弹确认说清清什么,确认才执行,防误触
+        cardP.addView(hintLabel("重置 App").apply { setPadding(0, dp(16), 0, dp(2)) })
+        cardP.addView(Ui.chip(this, "重置 App").apply {
+            setTextColor(Color.parseColor("#C62828"))
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            setOnClickListener {
+                val en = Ui.lang(this@SettingsActivity) == "en"
+                android.app.AlertDialog.Builder(this@SettingsActivity)
+                    .setTitle(if (en) "Reset App?" else "重置 App?")
+                    .setMessage(if (en)
+                        "This clears:\n• VOD/live sources and history\n" +
+                        "• Favorites, watch history and progress\n" +
+                        "• Locally imported sources\n" +
+                        "• All settings (theme, wallpaper, language, " +
+                        "playback, proxy) back to factory\n" +
+                        "Downloaded files on the phone are kept."
+                    else
+                        "确认后会清掉:\n• 点播/直播接口和接口历史\n" +
+                        "• 收藏、观看历史、播放进度\n" +
+                        "• 本地导入的源\n" +
+                        "• 全部设置(主题/壁纸/语言/播放/代理等)恢复出厂\n" +
+                        "下载到手机里的文件不删。")
+                    .setNegativeButton(if (en) "Cancel" else "取消", null)
+                    .setPositiveButton(if (en) "Reset" else "确认重置") { _, _ ->
+                        prefs().edit().clear().commit()
+                        getSharedPreferences("zaier_store", MODE_PRIVATE)
+                            .edit().clear().commit()
+                        listOf("local_sources", "spiders", "jars").forEach {
+                            java.io.File(filesDir, it).deleteRecursively() }
+                        java.io.File(filesDir, "wallpaper.jpg").delete()
+                        java.io.File(filesDir, "wallpaper_local.jpg").delete()
+                        cacheDir.deleteRecursively()
+                        externalCacheDir?.deleteRecursively()
+                        Ui.loadTheme(this@SettingsActivity)
+                        Toast.makeText(this@SettingsActivity,
+                            if (en) "Reset done" else "已重置,恢复出厂",
+                            Toast.LENGTH_LONG).show()
+                        startActivity(Intent(this@SettingsActivity,
+                            MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        })
+                        finish()
+                    }
+                    .show()
+            }
+        })
         // 折叠区:默认收起,点标题展开,再点收起
         fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
             val wrap = LinearLayout(this).apply {
@@ -848,14 +915,14 @@ class SettingsActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 visibility = View.GONE }
             val head = TextView(this).apply {
-                text = "$title  ›"; textSize = 15f
+                text = Ui.t(this@SettingsActivity, title) + "  ›"; textSize = 15f
                 setTextColor(Color.parseColor("#222222"))
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(0, dp(16), 0, dp(6))
                 setOnClickListener {
                     val open = content.visibility != View.VISIBLE
                     content.visibility = if (open) View.VISIBLE else View.GONE
-                    text = if (open) "$title  ⌄" else "$title  ›"
+                    text = Ui.t(this@SettingsActivity, title) + if (open) "  ⌄" else "  ›"
                 }
             }
             build(content)
@@ -904,7 +971,7 @@ class SettingsActivity : Activity() {
         fun section(title: String, cur: String,
                     build: (LinearLayout, (String) -> Unit) -> Unit) {
             val c = card()
-            val (head, arrow) = foldHead("$title · $cur")
+            val (head, arrow) = foldHead(Ui.t(this@SettingsActivity, "$title · $cur"))
             val titleTv = head.getChildAt(0) as TextView
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -913,7 +980,7 @@ class SettingsActivity : Activity() {
             }
             head.setPadding(0, dp(2), 0, dp(2))
             head.setOnClickListener { toggleFold(box, arrow) }
-            build(box) { v -> titleTv.text = "$title · $v" }
+            build(box) { v -> titleTv.text = Ui.t(this@SettingsActivity, "$title · $v") }
             c.addView(head); c.addView(box)
             body.addView(c)
         }
@@ -1826,7 +1893,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun hintLabel(t: String) = TextView(this).apply {
-        text = t; textSize = 13f; setTextColor(Color.parseColor("#666666"))
+        text = Ui.t(this@SettingsActivity, t); textSize = 13f; setTextColor(Color.parseColor("#666666"))
         setPadding(0, 0, 0, dp(8))
     }
 
@@ -1838,7 +1905,7 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(16), 0, dp(4))
         }
         head.addView(TextView(this).apply {
-            text = title; textSize = 15f
+            text = Ui.t(this@SettingsActivity, title); textSize = 15f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -1885,7 +1952,7 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(16), 0, 0)
         }
         row.addView(TextView(this).apply {
-            text = label; textSize = 15f
+            text = Ui.t(this@SettingsActivity, label); textSize = 15f
             setTextColor(Color.parseColor("#222222"))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
