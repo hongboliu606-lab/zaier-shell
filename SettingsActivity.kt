@@ -1530,17 +1530,24 @@ class SettingsActivity : Activity() {
             }
             box.addView(modeRow)
             box.addView(TextView(this).apply {
-                text = "正在下载"; textSize = 16f
+                text = "正在下载 / 排队中"; textSize = 16f
                 setTextColor(Color.parseColor("#222222"))
                 setTypeface(typeface, Typeface.BOLD)
             })
             val tasks = Downloader.tasks()
-            val active = tasks.filter { it.state == "downloading" }
+            // 批量下载排队中的也列出来(逐个下),排在前面的先下
+            val active = tasks.filter {
+                it.state == "downloading" || it.state == "queued"
+            }.sortedBy { it.at }
             if (active.isEmpty()) {
                 box.addView(hintLabel("没有正在下载的(选 1DM 下载时进度在 1DM 里看)"))
             }
             for (t in active) {
-                val pctTxt = if (t.pct >= 0) "${t.pct}%" else "…"
+                val pctTxt = when {
+                    t.state == "queued" -> "排队中"
+                    t.pct >= 0 -> "${t.pct}%"
+                    else -> "…"
+                }
                 box.addView(TextView(this).apply {
                     text = "${t.title}  $pctTxt\n${t.note}"; textSize = 14f
                     setTextColor(Color.parseColor("#333333"))
@@ -1549,7 +1556,7 @@ class SettingsActivity : Activity() {
                 box.addView(ProgressBar(this, null,
                     android.R.attr.progressBarStyleHorizontal).apply {
                     max = 100; progress = t.pct.coerceIn(0, 100)
-                    isIndeterminate = t.pct < 0
+                    isIndeterminate = t.pct < 0 || t.state == "queued"
                     layoutParams = LinearLayout.LayoutParams(-1, dp(8)).apply {
                         topMargin = dp(4) }
                 })
