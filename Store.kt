@@ -4,7 +4,13 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.widget.ArrayAdapter
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -128,15 +134,87 @@ object Store {
         if (items.isEmpty()) {
             Toast.makeText(act, "还没有$title", Toast.LENGTH_SHORT).show(); return
         }
-        fun label(o: JSONObject) =
-            o.optString("name").ifEmpty { "?" } + "  ·  " + o.optString("siteName")
-        val labels = items.map { label(it) }.toMutableList()
-        val adapter = ArrayAdapter(act, android.R.layout.simple_list_item_1, labels)
+        // 每条:左边海报图(旧收藏没图用剧名首字占位)+右边剧名/站源
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = items.size
+            override fun getItem(pos: Int) = items[pos]
+            override fun getItemId(pos: Int) = pos.toLong()
+            override fun getView(pos: Int, convertView: View?,
+                                 parent: ViewGroup?): View {
+                val o = items[pos]
+                val name = o.optString("name").ifEmpty { "?" }
+                val row: LinearLayout
+                val poster: ImageView
+                val place: TextView
+                val titleTv: TextView
+                val siteTv: TextView
+                if (convertView is LinearLayout && convertView.tag is Array<*>) {
+                    row = convertView
+                    @Suppress("UNCHECKED_CAST")
+                    val h = convertView.tag as Array<View>
+                    poster = h[0] as ImageView; place = h[1] as TextView
+                    titleTv = h[2] as TextView; siteTv = h[3] as TextView
+                } else {
+                    poster = ImageView(act).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        layoutParams = FrameLayout.LayoutParams(-1, -1)
+                    }
+                    place = TextView(act).apply {
+                        gravity = Gravity.CENTER; textSize = 22f
+                        setTextColor(Color.WHITE)
+                        layoutParams = FrameLayout.LayoutParams(-1, -1)
+                    }
+                    val frame = FrameLayout(act).apply {
+                        background = Ui.round(0xFF5B7C99.toInt(), 8, act)
+                        layoutParams = LinearLayout.LayoutParams(
+                            Ui.dp(act, 56), Ui.dp(act, 78))
+                        addView(place); addView(poster)
+                    }
+                    titleTv = TextView(act).apply {
+                        textSize = 16f; maxLines = 2
+                        setTextColor(Color.parseColor("#222222"))
+                    }
+                    siteTv = TextView(act).apply {
+                        textSize = 13f
+                        setTextColor(Color.parseColor("#888888"))
+                        setPadding(0, Ui.dp(act, 4), 0, 0)
+                    }
+                    val col = LinearLayout(act).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(Ui.dp(act, 14), 0, 0, 0)
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                        addView(titleTv); addView(siteTv)
+                    }
+                    row = LinearLayout(act).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(Ui.dp(act, 16), Ui.dp(act, 8),
+                            Ui.dp(act, 16), Ui.dp(act, 8))
+                        addView(frame); addView(col)
+                        tag = arrayOf<View>(poster, place, titleTv, siteTv)
+                    }
+                }
+                place.text = name.take(1)
+                titleTv.text = name
+                siteTv.text = o.optString("siteName")
+                val pic = o.optString("pic")
+                if (pic.isEmpty()) {
+                    poster.setImageBitmap(null); poster.tag = null
+                    place.visibility = View.VISIBLE
+                } else {
+                    ImageLoader.load(poster, pic) { ok ->
+                        place.visibility = if (ok) View.GONE else View.VISIBLE
+                    }
+                }
+                return row
+            }
+        }
         val list = ListView(act).apply { this.adapter = adapter }
         val box = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             if (name == "favs") addView(TextView(act).apply {
-                text = "长按一条可以删除"
+                text = Ui.t(act, "长按一条可以删除")
                 textSize = 13f
                 setPadding(Ui.dp(act, 20), Ui.dp(act, 8), Ui.dp(act, 20), 0)
             })
@@ -172,14 +250,14 @@ object Store {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("删除") { _, _ ->
                     removeFav(act, o.optString("key"), o.optString("vodId"))
-                    items.removeAt(which); labels.removeAt(which)
+                    items.removeAt(which)
                     adapter.notifyDataSetChanged()
                     Toast.makeText(act, "已删除收藏", Toast.LENGTH_SHORT).show()
                     if (items.isEmpty()) dlg.dismiss()
                 }.show()
             true
         }
-        dlg = AlertDialog.Builder(act).setTitle(title)
+        dlg = AlertDialog.Builder(act).setTitle(Ui.t(act, title))
             .setView(box)
             .setNegativeButton("关闭", null)
             .create()
