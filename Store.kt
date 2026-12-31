@@ -4,6 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.widget.ArrayAdapter
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
@@ -116,36 +120,69 @@ object Store {
         return false
     }
 
-    /** 弹列表,点一项先加载对应源再进详情。 */
+    /** 弹列表,点一项先加载对应源再进详情;收藏长按一条可删除。 */
     fun showList(act: Activity, title: String, name: String) {
+        val items = ArrayList<JSONObject>()
         val arr = read(act, name)
-        if (arr.length() == 0) {
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { items.add(it) }
+        if (items.isEmpty()) {
             Toast.makeText(act, "还没有$title", Toast.LENGTH_SHORT).show(); return
         }
-        val labels = (0 until arr.length()).map {
-            val o = arr.optJSONObject(it)
-            (o?.optString("name") ?: "?") + "  ·  " + (o?.optString("siteName") ?: "")
-        }.toTypedArray()
-        AlertDialog.Builder(act).setTitle(title)
-            .setItems(labels) { _, which ->
-                val o = arr.optJSONObject(which) ?: return@setItems
-                val key = o.optString("key")
-                SpiderManager.loadSpider(act, key, o.optString("apiUrl"),
-                    o.optString("ext")) { err ->
-                    if (err != null) {
-                        Toast.makeText(act, "源加载失败: $err", Toast.LENGTH_LONG).show()
-                    } else {
-                        act.startActivity(Intent(act, DetailActivity::class.java).apply {
-                            putExtra("key", key)
-                            putExtra("vodId", o.optString("vodId"))
-                            putExtra("vodName", o.optString("name"))
-                            putExtra("siteName", o.optString("siteName"))
-                            putExtra("apiUrl", o.optString("apiUrl"))
-                            putExtra("ext", o.optString("ext"))
-                            putExtra("pic", o.optString("pic"))
-                        })
-                    }
+        fun label(o: JSONObject) =
+            o.optString("name").ifEmpty { "?" } + "  ·  " + o.optString("siteName")
+        val labels = items.map { label(it) }.toMutableList()
+        val adapter = ArrayAdapter(act, android.R.layout.simple_list_item_1, labels)
+        val list = ListView(act).apply { this.adapter = adapter }
+        val box = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            if (name == "favs") addView(TextView(act).apply {
+                text = "长按一条可以删除"
+                textSize = 13f
+                setPadding(Ui.dp(act, 20), Ui.dp(act, 8), Ui.dp(act, 20), 0)
+            })
+            addView(list, LinearLayout.LayoutParams(-1, Ui.dp(act, 420)))
+        }
+        lateinit var dlg: AlertDialog
+        list.setOnItemClickListener { _, _, which, _ ->
+            val o = items.getOrNull(which) ?: return@setOnItemClickListener
+            dlg.dismiss()
+            val key = o.optString("key")
+            SpiderManager.loadSpider(act, key, o.optString("apiUrl"),
+                o.optString("ext")) { err ->
+                if (err != null) {
+                    Toast.makeText(act, "源加载失败: $err", Toast.LENGTH_LONG).show()
+                } else {
+                    act.startActivity(Intent(act, DetailActivity::class.java).apply {
+                        putExtra("key", key)
+                        putExtra("vodId", o.optString("vodId"))
+                        putExtra("vodName", o.optString("name"))
+                        putExtra("siteName", o.optString("siteName"))
+                        putExtra("apiUrl", o.optString("apiUrl"))
+                        putExtra("ext", o.optString("ext"))
+                        putExtra("pic", o.optString("pic"))
+                    })
                 }
-            }.show()
+            }
+        }
+        if (name == "favs") list.setOnItemLongClickListener { _, _, which, _ ->
+            val o = items.getOrNull(which) ?: return@setOnItemLongClickListener true
+            AlertDialog.Builder(act)
+                .setTitle("删除收藏")
+                .setMessage("删掉「${o.optString("name")}」?")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除") { _, _ ->
+                    removeFav(act, o.optString("key"), o.optString("vodId"))
+                    items.removeAt(which); labels.removeAt(which)
+                    adapter.notifyDataSetChanged()
+                    Toast.makeText(act, "已删除收藏", Toast.LENGTH_SHORT).show()
+                    if (items.isEmpty()) dlg.dismiss()
+                }.show()
+            true
+        }
+        dlg = AlertDialog.Builder(act).setTitle(title)
+            .setView(box)
+            .setNegativeButton("关闭", null)
+            .create()
+        dlg.show()
     }
 }
