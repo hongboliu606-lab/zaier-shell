@@ -298,6 +298,7 @@ object Ui {
         "重置 App" to "Reset App",
         "主页样式" to "Home Style",
         "下拉刷新" to "Pull Refresh",
+        "长按一条可以删除" to "Long-press to delete",
         "下拉刷新(主页顶部下拉刷新当前分类)" to "Pull to refresh home",
         "网格是普通海报墙,大图是全屏大海报+三排小海报" to "Grid wall / full-screen poster"
     )
