@@ -19,13 +19,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 大图主页(设置「大图主页」开关,默认开):全屏大海报背景 + 标题/评分,
- * 下方三排小海报横滑联动(中间排大、上下排小而淡)——滑到哪,大背景交叉淡入、
- * 标题/评分/年份/导演主演跟着换,选中海报放大描边,松手自动吸附到最近一列;
- * 点选中海报或「立即播放」进详情,点旁边海报先滑到它。
- * 底部胶囊导航可横滑:综合/直播/刷刷/服务/设置/音乐/短剧/影视/分类/收藏/搜索。
- * 只是主页的一层皮,关掉即回原网格主页,
- * 分类/搜索/源列表/设置等原有功能都不受影响。
+ * 大图主页(与网格主页并存,顶栏「大图」/个性设置「主页样式」切换,默认网格):
+ * 全屏大海报背景 + 标题/评分,下方三排小海报横滑联动(中间排大、上下排小)——
+ * 滑到哪,大背景交叉淡入、标题/评分/年份/导演主演跟着换(有啥显示啥不造假),
+ * 选中海报放大描边;松手只吸附到离当前位置最近的一列,定格在滑到的那张,
+ * 绝不回顶部/回原位置。点选中海报或「立即播放」进详情,点旁边海报先滑到它。
+ * 底部导航照咱们自己的:影视/直播/设置。左上「网格」切回网格主页,
+ * 分类/搜索/源列表/收藏等原有功能都不受影响,切页不丢源/分类/位置。
  */
 class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
 
@@ -39,8 +39,8 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         fun onFav()
         fun onMenu()
         fun onNearEnd()
-        fun onHome() // 返回网格主页面
-        fun onNav(label: String) // 底部胶囊导航(综合/直播/刷刷/服务/设置/音乐/短剧等)
+        fun onHome() // 切回网格主页
+        fun onNav(label: String) // 底部导航(影视/直播/设置)
     }
 
     private fun dp(v: Int) = Ui.dp(context, v)
@@ -64,7 +64,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private val rowsBox: LinearLayout
     private val rows = mutableListOf<LinearLayout>()
     private val navViews = mutableMapOf<String, TextView>()
-    private var navSelected = "综合"
+    private var navSelected = "影视"
     private var programmaticSelect = false // 点上下排/网格定位时,滚动联动不抢选中
     private val cells = mutableListOf<FrameLayout>()
     private val borders = mutableListOf<View>()
@@ -164,7 +164,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             setOnClickListener { cb.onSite() }
         }
         topBar.addView(TextView(context).apply {
-            text = "⌂ 回主页"; textSize = 14f; setTextColor(Color.WHITE)
+            text = "▦ 网格"; textSize = 14f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
             includeFontPadding = false
             background = GradientDrawable().apply {
@@ -274,10 +274,17 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         }
         content.addView(strip)
 
-        // 底部胶囊导航(毛玻璃感半透明白,可横滑):综合/直播/刷刷/服务/设置/音乐/短剧等
-        val capsuleRow = LinearLayout(context).apply {
+        // 底部胶囊导航(毛玻璃感半透明白):照咱们自己的影视/直播/设置,不照搬别家的
+        val capsule = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0x4DFFFFFF); cornerRadius = dp(30).toFloat()
+                setStroke(dp(1), 0x66FFFFFF)
+            }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(60)).apply {
+                setMargins(0, dp(6), 0, 0) }
         }
         fun nav(sym: String, label: String) = TextView(context).apply {
             text = android.text.SpannableString("$sym\n$label").apply {
@@ -287,31 +294,19 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             gravity = Gravity.CENTER; includeFontPadding = false
             setLineSpacing(0f, 1.1f)
             setShadowLayer(4f, 0f, 1f, 0x88000000.toInt())
-            layoutParams = LinearLayout.LayoutParams(dp(72), -1)
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
             setOnClickListener {
-                navSelected = label; refreshNav()
+                // 影视就是当前页,点它停在当前选中海报,不回顶部;直播/设置才跳走,
+                // 跳走也不改选中态,回来还停在原来那张
+                if (label == "影视") { navSelected = label; refreshNav() }
                 cb.onNav(label)
             }
             navViews[label] = this
         }
         listOf(
-            "☁" to "综合", "📺" to "直播", "🔥" to "刷刷", "🛎" to "服务",
-            "⚙" to "设置", "🎵" to "音乐", "🎭" to "短剧", "🎬" to "影视",
-            "☰" to "分类", "☆" to "收藏", "🔍" to "搜索"
-        ).forEach { (sym, label) -> capsuleRow.addView(nav(sym, label)) }
+            "🎬" to "影视", "📺" to "直播", "⚙" to "设置"
+        ).forEach { (sym, label) -> capsule.addView(nav(sym, label)) }
         refreshNav()
-        val capsule = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            background = GradientDrawable().apply {
-                setColor(0x4DFFFFFF); cornerRadius = dp(30).toFloat()
-                setStroke(dp(1), 0x66FFFFFF)
-            }
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(-1, dp(60)).apply {
-                setMargins(0, dp(6), 0, 0) }
-            addView(capsuleRow)
-        }
         content.addView(capsule)
         addView(content)
     }
@@ -329,7 +324,14 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         // 首尾留半屏空,第一张/最后一张也能滑到正中间
         val side = ((w - dp(32) - cellW) / 2).coerceAtLeast(dp(16)) // 内容层左右各16边距
         rows.forEach { it.setPadding(side, 0, side, 0) }
-        post { scrollToIndex(selected, false) }
+        if (ow == 0) {
+            // 首次显示定位到当前选中那张(切页回来还是滑到的那张,不回顶部)
+            post { scrollToIndex(selected, false) }
+        } else {
+            // 尺寸变化(旋转/系统栏)保留当前滚动位置,停在滑到的地方不回弹
+            val keepX = strip.scrollX
+            post { strip.scrollTo(keepX, 0) }
+        }
     }
 
     /** 主页列表变化时同步:换列表回第一张,追加下一页保留当前位置。 */
@@ -437,12 +439,21 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
 
     private fun snapToNearest() {
         if (items.isEmpty()) return
-        // 松手定格在滑动到的位置:只吸附到离当前位置最近的一列,绝不回原位置。
+        // 松手定格在滑动到的位置:只吸附到离当前位置最近的一列,停在当前选中那张,
+        // 大图跟着定格,绝不回顶部/回原位置。
         // 注意 nearest 是列号,不能传给 scrollToIndex(它按条目号再除以3,会跳回靠前处)。
         val nearestCol = (strip.scrollX.toFloat() / pitch).roundToInt()
             .coerceIn(0, (items.size - 1) / 3)
         val targetX = nearestCol * pitch
         if (abs(strip.scrollX - targetX) > dp(2)) strip.smoothScrollTo(targetX, 0)
+        if (!programmaticSelect) {
+            val nearest = minOf(nearestCol * 3 + 1, items.size - 1)
+            if (nearest != selected) {
+                selected = nearest
+                updateInfo(selected, animate = true)
+                updateBorders()
+            }
+        }
     }
 
     /** 滑动中实时联动:海报缩放/透明随离中心距离连续变化,跨过半张即换大图标题。 */
