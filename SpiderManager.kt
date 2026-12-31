@@ -162,9 +162,39 @@ object SpiderManager {
      * 统一错误文案:err 优先;err 为空/字面 "null" 时从 result 的
      * msg/message/value 里取;再没有就用 fallback。杜绝界面显示「失败: null」。
      */
+    /** 报错大白话:整段英文Traceback不糊脸上,只留一句人话,技术细节不显示。 */
+    fun friendlyError(err: String?, siteName: String = ""): String {
+        val e = err ?: ""
+        val name = siteName.replace(Regex("^[^\u4e00-\u9fffA-Za-z0-9]+"), "")
+            .replace(Regex("^\[[^\]]+\]"), "").trim()
+            .ifEmpty { "这个站" }
+        return when {
+            e.contains("人机验证") || e.contains("Just a moment") ||
+                e.contains("challenge", true) -> "$name 触发人机验证，稍后重试"
+            e.contains("timeout", true) || e.contains("timed out", true) ||
+                e.contains("超时") -> "$name 连接超时，稍后重试"
+            e.contains("UnknownHost") || e.contains("Unable to resolve") ->
+                "$name 地址连不上，检查网络或换站"
+            e.contains("502") || e.contains("503") || e.contains("Bad gateway", true) ->
+                "$name 服务器暂时挂了，稍后重试"
+            e.contains("404") -> "$name 内容找不到了，换个站试试"
+            e.contains("403") -> "$name 被站点拒绝了，稍后重试"
+            else -> {
+                // 只取最后一行人话,去掉Traceback/File/异常类名前缀
+                val line = e.lines().map { it.trim() }
+                    .lastOrNull { it.isNotEmpty() && !it.startsWith("Traceback") &&
+                        !it.startsWith("File ") && !it.startsWith("at ") } ?: ""
+                val msg = line.replace(Regex("^[A-Za-z_.]+(Error|Exception):\\s*"), "")
+                if (msg.isNotEmpty() && msg.length <= 60 &&
+                    msg.any { it.code in 0x4e00..0x9fff }) msg
+                else "$name 加载失败，稍后重试"
+            }
+        }
+    }
+
     fun resultError(result: JSONObject?, err: String?, fallback: String): String {
         val e = err?.trim()
-        if (!e.isNullOrEmpty() && e != "null") return e
+        if (!e.isNullOrEmpty() && e != "null") return friendlyError(e)
         if (result != null) {
             for (k in listOf("msg", "message", "error", "value")) {
                 val v = result.opt(k)
