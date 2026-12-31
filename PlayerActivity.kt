@@ -492,9 +492,8 @@ class PlayerActivity : Activity() {
         root.addView(cueSub, FrameLayout.LayoutParams(-1, -1, Gravity.BOTTOM))
         VoiceTranslate.onSubtitle = { zh ->
             // 有自带字幕轨在翻时语音字幕让位,免得两条轮着闪
-            if (zh.isNotEmpty() &&
-                System.currentTimeMillis() - lastCueAt < 5000) return@onSubtitle
-            showTransSub(zh)
+            if (!(zh.isNotEmpty() &&
+                System.currentTimeMillis() - lastCueAt < 5000)) showTransSub(zh)
         }
         startBurnedSubOcr() // 烧死字幕:截画面底部OCR翻译(开关开时才跑)
         VoiceTranslate.onStatus = { s ->
