@@ -455,10 +455,12 @@ class PlayerActivity : Activity() {
         // 字幕全都靠底部:翻译字幕贴屏幕最底部(控制层出现时上移避开底栏),
         // 不悬在中间
         voiceSub = TextView(this).apply {
-            textSize = 19f; setTextColor(Color.WHITE)
+            // 无背景白字描边,字体缩小一点
+            textSize = 16f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setBackgroundColor(0x99000000.toInt())
-            setPadding(d(16), d(7), d(16), d(7))
+            setBackgroundColor(Color.TRANSPARENT)
+            setShadowLayer(6f, 0f, 0f, Color.BLACK)
+            setPadding(d(16), d(4), d(16), d(4))
             visibility = View.GONE
             isClickable = false
         }
@@ -474,7 +476,9 @@ class PlayerActivity : Activity() {
             setApplyEmbeddedStyles(false)
             setApplyEmbeddedFontSizes(false)
             setBottomPaddingFraction(0.015f)
-            setStyle(CaptionStyleCompat(Color.WHITE, 0x99000000.toInt(),
+            setFractionalTextSize(0.042f) // 字体缩小一点
+            // 无背景白字描边
+            setStyle(CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT,
                 Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                 Color.BLACK, null))
         }
