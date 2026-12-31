@@ -92,6 +92,12 @@ class DetailActivity : Activity() {
     private var curFallback = 0
     private var badHandling = false
     private val triedLines = mutableSetOf<Int>()
+    // 已出画面正常播过:中途短暂缓冲/报错先同线路重连,不马上切线路/切源
+    private var playedOk = false
+    private var stallSeq = 0 // 中途卡死看门狗序号
+    private var stallArmed = false
+    private var recoverTries = 0 // 中途报错同线路重连次数
+    private var lastRecoverAt = 0L
     private var vodId = ""
     // 列表上下文(主页/搜索带入):观看中按列表顺序切上一位/下一位主播,不用返回列表
     private var siblings = listOf<Triple<String, String, String>>() // id/名字/海报
@@ -584,10 +590,11 @@ class DetailActivity : Activity() {
      * 定版兜底顺序:一条线路放不出来自动切下一条线路(提示切哪条),
      * 所有线路都试完才自动切别的源。
      */
-    private fun tryNextLineOrSource(epName: String = "", immediate: Boolean = false) {
+    private fun tryNextLineOrSource(epName: String = "", immediate: Boolean = false,
+                                     reason: String = "") {
         val nextLine = episodes.indices.firstOrNull {
             it !in triedLines && episodes[it].isNotEmpty() }
-        if (nextLine == null) { tryAutoSwitchSource(); return }
+        if (nextLine == null) { tryAutoSwitchSource(reason); return }
         triedLines.add(nextLine)
         val eps = episodes[nextLine]
         var target = eps.indexOfFirst { it.first == epName }
@@ -595,14 +602,15 @@ class DetailActivity : Activity() {
         val lineName = flags.getOrNull(nextLine) ?: "线路${nextLine + 1}"
         val waitSec = if (immediate) 0 else getSharedPreferences("zaier", MODE_PRIVATE)
             .getInt("switch_interval_sec", 10)
-        status.text = if (waitSec > 0) "这条线路放不出来,${waitSec}秒后自动切到「$lineName」…"
-            else "自动切到「$lineName」…"
+        val why = reason.ifEmpty { "这条线路放不出来" }
+        status.text = if (waitSec > 0) "$why,${waitSec}秒后自动切到「$lineName」…"
+            else "$why,自动切到「$lineName」…"
         Toast.makeText(this, "自动切线路:$lineName", Toast.LENGTH_SHORT).show()
         detailHandler.postDelayed({ playEp(nextLine, target, 0, 3) },
             waitSec * 1000L)
     }
 
-    private fun tryAutoSwitchSource() {
+    private fun tryAutoSwitchSource(reason: String = "") {
         if (autoSwitching || isFinishing || isDestroyed) return
         val title = titleView.text.toString().trim()
         if (title.isEmpty()) return
@@ -616,7 +624,8 @@ class DetailActivity : Activity() {
         if (catalog.isEmpty()) return
         autoSwitching = true
         val seq = ++autoSwitchSeq
-        status.text = "这个源播不出来,去其他源找《$title》…"
+        status.text = (if (reason.isNotEmpty()) "$reason," else "") +
+            "去其他源找《$title》…"
         loadingView?.visibility = View.VISIBLE
         val norm = normTitle(title)
         val fuzzy = mutableListOf<Pair<SpiderManager.SiteEntry, JSONObject>>()
@@ -799,6 +808,7 @@ class DetailActivity : Activity() {
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         badHandling = false
+        playedOk = false; recoverTries = 0; stallSeq++; stallArmed = false
         curFallback = fallback
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(line)
@@ -812,7 +822,8 @@ class DetailActivity : Activity() {
         val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
             .getInt("switch_interval_sec", 10)
         detailHandler.postDelayed({
-            if (wseq == watchSeq && !isFinishing && !isDestroyed &&
+            if (wseq == watchSeq && !isFinishing && !isDestroyed && !playedOk &&
+                player?.playWhenReady != false &&
                 player?.playbackState != Player.STATE_READY &&
                 player?.playbackState != Player.STATE_ENDED) {
                 status.text = "${waitSec}秒还没出画面,自动切下一条线路…"
@@ -930,7 +941,66 @@ class DetailActivity : Activity() {
      * 拿到图片/坏清单自动兜底:重新解析 -> 嗅探播放页 -> 换线路 -> 大白话。
      * 爸爸不用手动点,也不糊错误码乱码。
      */
-    private fun onBadStream(line: Int, epIdx: Int, fallback: Int) {
+    /** 中途卡死判定秒数:明显长于设定切换间隔(5~30秒 -> 45~90秒),
+     *  短暂缓冲不切源。 */
+    private fun stallLimitSec(): Int {
+        val w = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getInt("switch_interval_sec", 10)
+        return maxOf(w * 3, 45)
+    }
+
+    /** 已出画面后中途缓冲:卡满 stallLimitSec 且进度没动才切线路/切源。 */
+    private fun armStallWatchdog() {
+        if (!playedOk || stallArmed) return
+        stallArmed = true
+        val seq = ++stallSeq
+        val posAtStart = player?.currentPosition ?: 0L
+        val limit = stallLimitSec()
+        detailHandler.postDelayed({
+            if (seq != stallSeq || isFinishing || isDestroyed) return@postDelayed
+            stallArmed = false
+            val exo = player ?: return@postDelayed
+            if (!exo.playWhenReady) return@postDelayed // 暂停中不切
+            if (exo.playbackState == Player.STATE_BUFFERING &&
+                exo.currentPosition <= posAtStart + 1000) {
+                val epName = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+                status.text = "卡住${limit}秒没动静,自动切下一条线路…"
+                Toast.makeText(this, "卡住太久,自动切线路",
+                    Toast.LENGTH_SHORT).show()
+                tryNextLineOrSource(epName, immediate = true,
+                    reason = "卡住${limit}秒没动静")
+            }
+        }, limit * 1000L)
+    }
+
+    /** 已出画面后中途报错(分片超时/地址失效等):先同线路原地重连2次,
+     *  还不行才进切线路/切源链并提示原因,不一报错就换源。 */
+    private fun recoverMidPlay() {
+        stallSeq++; stallArmed = false
+        val now = System.currentTimeMillis()
+        if (now - lastRecoverAt > 120_000) recoverTries = 0
+        val exo = player
+        if (exo == null || recoverTries >= 2) {
+            onBadStream(curLine, curEp, 2, "播放中断,重连几次还不行")
+            return
+        }
+        recoverTries++; lastRecoverAt = now
+        val pos = exo.currentPosition
+        val wantPlay = exo.playWhenReady
+        status.text = "播放中断,正在重连(第${recoverTries}次)…"
+        loadingView?.visibility = View.VISIBLE
+        detailHandler.postDelayed({
+            if (isFinishing || isDestroyed || player !== exo) return@postDelayed
+            try {
+                exo.seekTo(pos); exo.prepare()
+                if (wantPlay) exo.play()
+            } catch (e: Exception) {
+                onBadStream(curLine, curEp, 2, "播放中断,重连失败")
+            }
+        }, 1500)
+    }
+
+    private fun onBadStream(line: Int, epIdx: Int, fallback: Int, reason: String = "") {
         if (isFinishing || isDestroyed || badHandling) return
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx)
         if (ep == null) {
@@ -964,8 +1034,8 @@ class DetailActivity : Activity() {
                 badHandling = false
                 pendingFullscreen = false
                 loadingView?.visibility = View.GONE
-                status.text = "这条线路放不出来…"
-                tryNextLineOrSource(epName)
+                status.text = reason.ifEmpty { "这条线路放不出来" } + "…"
+                tryNextLineOrSource(epName, reason = reason)
             }
         }
     }
@@ -1020,8 +1090,11 @@ class DetailActivity : Activity() {
         exo.videoFormat?.let { updateQuality(it.width, it.height) }
         if (exo.playbackState == Player.STATE_READY) {
             watchSeq++ // 出画面了,取消看门狗
+            playedOk = true; stallSeq++; stallArmed = false // 恢复播放,取消卡死判定
             curFallback = 0; triedLines.clear(); triedLines.add(curLine)
         }
+        if (exo.playbackState == Player.STATE_BUFFERING && exo.playWhenReady)
+            armStallWatchdog() // 中途缓冲只挂长卡死判定,短暂缓冲不切
         val buffering = exo.playbackState == Player.STATE_BUFFERING
         loadingView?.visibility = if (buffering) View.VISIBLE else View.GONE
         if (buffering) {
@@ -1043,6 +1116,8 @@ class DetailActivity : Activity() {
                         "换 MPV 内核播放", Toast.LENGTH_SHORT).show()
                     pendingKernel = "mpv"
                     goFullscreen()
+                } else if (playedOk) {
+                    recoverMidPlay() // 已正常播过:先重连,不马上换源
                 } else if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
                     onBadStream(curLine, curEp, curFallback)
                 } else if (curFallback < 3) {
