@@ -261,6 +261,13 @@ class MainActivity : Activity() {
             horizontalSpacing = dp(12); verticalSpacing = dp(12)
             setPadding(dp(12), dp(2), dp(12), dp(4))
             clipToPadding = false
+            // 手感:摩擦力加大一点(默认0.015->0.028)+惯性速度收一点(0.85),
+            // 滑一下不飞老远,松手减速自然;不涩,跟手照旧。
+            setFriction(0.028f)
+            setVelocityScale(0.85f)
+            isSmoothScrollbarEnabled = false
+            isScrollingCacheEnabled = false // 圆角裁剪下绘制缓存反而拖帧
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         adapter = VodAdapter(); grid.adapter = adapter
@@ -291,7 +298,13 @@ class MainActivity : Activity() {
         root.addView(moreBtn)
         // 上滑到底部自动加载下一页(提前一屏触发,按钮保留作兜底)
         grid.setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(v: AbsListView?, s: Int) {}
+            override fun onScrollStateChanged(v: AbsListView?, s: Int) {
+                // 惯性飞滑时新海报先不下载解码,停下重绑可见格补图,滑动不掉帧
+                val fling = s == AbsListView.OnScrollListener.SCROLL_STATE_FLING
+                ImageLoader.deferLoads = fling
+                if (s == AbsListView.OnScrollListener.SCROLL_STATE_IDLE)
+                    adapter.notifyDataSetChanged()
+            }
             override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) {
                 if (total > 0 && first + visible >= total - 6) loadMore()
             }
@@ -299,7 +312,7 @@ class MainActivity : Activity() {
 
         // 左右滑切分类:左滑下一分类、右滑上一分类;横向占优才锁定,不抢上下滚动
         // 下拉刷新:列表在顶部时下拉,松开刷新当前分类/推荐(设置可关)
-        var swipeDownX = 0f; var swipeDownY = 0f; var swipeLock = false; var swipeDone = false
+        var swipeDownX = 0f; var swipeDownY = 0f; var swipeLock = false; var swipeAnchorX = 0f
         var pullLock = false
         // 下拉刷新手感:拉伸加长(最长约110dp)+非线性阻尼(越拉越沉)+松手回弹动画
         val pullTrigger = dp(130).toFloat() // 松手触发刷新的手指距离(原72)
@@ -315,7 +328,7 @@ class MainActivity : Activity() {
         grid.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    swipeDownX = e.x; swipeDownY = e.y; swipeLock = false; swipeDone = false
+                    swipeDownX = e.x; swipeDownY = e.y; swipeLock = false; swipeAnchorX = e.x
                     pullLock = false
                     grid.animate().cancel() // 新触摸打断回弹,避免动画抢手势
                     false
@@ -325,11 +338,21 @@ class MainActivity : Activity() {
                     if (!swipeLock && !pullLock && kotlin.math.abs(dx) > dp(24) &&
                         kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
                         swipeLock = true
+                        swipeAnchorX = e.x
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                     }
-                    if (swipeLock && !swipeDone && kotlin.math.abs(dx) > dp(64)) {
-                        swipeDone = true
-                        switchCategoryBySwipe(if (dx < 0) 1 else -1)
+                    // 连滑切分类:每滑过约72dp进一个分类,不松手能连着过多个,
+                    // 停在哪算哪,胶囊高亮跟着走;到头就停,不反复弹提示。
+                    if (swipeLock) {
+                        val step = dp(72).toFloat()
+                        while (swipeAnchorX - e.x >= step) {
+                            if (!switchCategoryBySwipe(1, quiet = true)) break
+                            swipeAnchorX -= step
+                        }
+                        while (e.x - swipeAnchorX >= step) {
+                            if (!switchCategoryBySwipe(-1, quiet = true)) break
+                            swipeAnchorX += step
+                        }
                     }
                     if (!swipeLock && !searching &&
                         prefs().getBoolean("pull_refresh", true) &&
@@ -1355,16 +1378,18 @@ class MainActivity : Activity() {
     }
 
     /** 左右滑切分类:点目标胶囊,复用其加载/高亮逻辑;边界/搜索中不动。 */
-    private fun switchCategoryBySwipe(delta: Int) {
-        if (searching || catRow.childCount == 0) return
+    private fun switchCategoryBySwipe(delta: Int, quiet: Boolean = false): Boolean {
+        if (searching || catRow.childCount == 0) return false
         val cur = if (curCatIndex >= 0) curCatIndex else 0
         val target = cur + delta
         if (target !in 0 until catRow.childCount) {
-            Toast.makeText(this, if (delta > 0) "已经是最后一个分类" else "已经是第一个分类",
+            if (!quiet) Toast.makeText(this,
+                if (delta > 0) "已经是最后一个分类" else "已经是第一个分类",
                 Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
         catRow.getChildAt(target).performClick()
+        return true
     }
 
     private fun highlightCat(idx: Int) {
@@ -1582,8 +1607,9 @@ class MainActivity : Activity() {
         searching = false; searchSnapshot = null; curTid = null
         updateFilterBtn()
         val key = curKey
+        val seq = ++loadSeq // 连滑过推荐时,旧推荐结果别盖掉后面停住的分类
         SpiderManager.call(key, "homeVideoContent", JSONArray()) { result, err ->
-            if (key != curKey) return@call
+            if (key != curKey || seq != loadSeq) return@call
             val list = result?.optJSONArray("list")
             if (list != null && list.length() > 0) {
                 searching = false; searchSnapshot = null; loadSeq++
@@ -1901,7 +1927,10 @@ class MainActivity : Activity() {
             val siteTag = vod.optString("_siteName")
             titleBar.text = (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name +
                 if (remarks.isNotEmpty()) " · $remarks" else ""
-            ImageLoader.load(iv, vod.optString("vod_pic"))
+            initial.visibility = View.VISIBLE
+            ImageLoader.load(iv, vod.optString("vod_pic")) { ok ->
+                if (ok) initial.visibility = View.INVISIBLE // 图到了藏占位字,少一层叠加绘制
+            }
             return cell
         }
         private fun abs(v: Int) = if (v < 0) -v else v
