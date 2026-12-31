@@ -53,22 +53,28 @@ object ImageLoader {
     fun prefetch(urls: List<String>) {
         for (raw in urls.take(12)) { // 预取只拉前一屏多,别和可见海报抢带宽
             var u = raw.trim(); if (u.startsWith("//")) u = "https:$u"
-            if (u.isEmpty() || u.startsWith("data:") || cache.get(u) != null) continue
-            requestBitmap(u, prefetchPool) { }
+            if (u.isEmpty() || u.startsWith("data:") ||
+                cache.get(cacheKey(u, 720)) != null) continue
+            requestBitmap(u, prefetchPool, 720) { }
         }
     }
 
     /** 合并同地址并发请求:第一个真下载,后面的等结果一起回(主线程回调)。 */
+    /** 缓存按清晰度分档:小图缓存不冒充大图,大屏背景拿1080档,格子拿720档。 */
+    private fun cacheKey(u: String, targetW: Int) = u + "#" + targetW
+
     private fun requestBitmap(u: String,
                               exec: java.util.concurrent.ExecutorService,
+                              targetW: Int = 720,
                               cb: (Bitmap?) -> Unit) {
-        cache.get(u)?.let { cb(it); return }
+        val key = cacheKey(u, targetW)
+        cache.get(key)?.let { cb(it); return }
         val waiters = mutableListOf<(Bitmap?) -> Unit>()
-        val existing = inFlight.putIfAbsent(u, waiters)
+        val existing = inFlight.putIfAbsent(key, waiters)
         if (existing != null) {
             synchronized(existing) { existing.add(cb) }
             // 若刚好已完成被移除,补一次缓存检查免得丢回调
-            cache.get(u)?.let { bmp ->
+            cache.get(key)?.let { bmp ->
                 val mine = synchronized(existing) { existing.remove(cb) }
                 if (mine) cb(bmp)
             }
@@ -81,30 +87,37 @@ object ImageLoader {
                 try {
                     if (u.startsWith("data:")) {
                         bmp = decode(Base64.decode(
-                            u.substringAfter("base64,", ""), Base64.DEFAULT))
+                            u.substringAfter("base64,", ""), Base64.DEFAULT), targetW)
                     } else {
                         val f = diskFile(u)
                         if (attempt == 0 && f != null && f.exists() && f.length() > 0) {
                             val cachedBytes = f.readBytes()
-                            bmp = decode(cachedBytes)
-                            if (bmp == null) decryptDxImage(cachedBytes)?.let { bmp = decode(it) }
+                            bmp = decode(cachedBytes, targetW)
+                            if (bmp == null) decryptDxImage(cachedBytes)?.let { bmp = decode(it, targetW) }
                             // 磁盘里存的是坏图/错误页:删掉,下一次尝试走网络
                             if (bmp == null) try { f.delete() } catch (e: Exception) { }
                         } else {
-                            var bytes = fetch(u)
-                            bmp = decode(bytes)
+                            // 地址里带小尺寸参数的图床:先试大图地址,失败回原地址
+                            var bytes = ByteArray(0)
+                            val big = upgradeThumbUrl(u, targetW)
+                            if (big != null) {
+                                try { bytes = fetch(big) } catch (e: Exception) { }
+                                if (decode(bytes, targetW) == null) bytes = ByteArray(0)
+                            }
+                            if (bytes.isEmpty()) bytes = fetch(u)
+                            bmp = decode(bytes, targetW)
                             if (bmp == null) { // dx158图床整图AES加密:解密再解
                                 val dec = decryptDxImage(bytes)
-                                if (dec != null) { bmp = decode(dec); if (bmp != null) bytes = dec }
+                                if (dec != null) { bmp = decode(dec, targetW); if (bmp != null) bytes = dec }
                             }
                             if (bmp == null) { // 本地代理拿不到图:拆出原图地址直连再试
                                 val real = unwrapProxyPic(u)
                                 if (real != null && real != u) {
                                     var b2 = fetch(real)
-                                    bmp = decode(b2)
+                                    bmp = decode(b2, targetW)
                                     if (bmp == null) {
                                         val dec = decryptDxImage(b2)
-                                        if (dec != null) { bmp = decode(dec); if (bmp != null) b2 = dec }
+                                        if (dec != null) { bmp = decode(dec, targetW); if (bmp != null) b2 = dec }
                                     }
                                     if (bmp != null) bytes = b2
                                 }
@@ -120,22 +133,59 @@ object ImageLoader {
                 try { Thread.sleep(150) } catch (e: Exception) { }
             }
             val b = bmp
-            if (b != null) cache.put(u, b)
+            if (b != null) cache.put(key, b)
             val cbs = synchronized(waiters) { ArrayList(waiters) }
-            inFlight.remove(u)
+            inFlight.remove(key)
             main.post { cbs.forEach { it(b) } }
         }
     }
 
-    /** 降采样解码:海报最宽540足够,解码快、占内存小。 */
-    private fun decode(bytes: ByteArray): Bitmap? {
+    /**
+     * 按格子实际像素x2解码(720档起步,大屏1080档):以前压到480宽,
+     * 三列格子约360px、放大裁切就糙。原图比目标小就原样解不放大造假;
+     * 原图大先2的幂降采样再精确缩到目标宽(带滤波),清晰且不占爆内存。
+     * 磁盘缓存存的是原图字节,不二次压缩。
+     */
+    private fun decode(bytes: ByteArray, targetW: Int = 720): Bitmap? {
         if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0) return null
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 480) sample *= 2 // 480宽足够三列海报,解码更快占内存更小
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        while (bounds.outWidth / (sample * 2) >= targetW) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888 // 不用565,免得色带发糙
+        }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            ?: return null
+        if (bmp.width > targetW * 5 / 4) {
+            val h = (bmp.height.toLong() * targetW / bmp.width).toInt()
+                .coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(bmp, targetW, h, true)
+            if (scaled !== bmp) bmp.recycle()
+            return scaled
+        }
+        return bmp
+    }
+
+    /** 图床小图地址换大图:w=/width=/size= 小参数或 _宽x高 后缀提到目标宽。
+     *  签名地址改了可能失效,调用方失败自动回原地址。 */
+    private fun upgradeThumbUrl(u: String, targetW: Int): String? {
+        var out = u
+        val param = Regex("([?&](?:w|width|size|thumb|resize)=)(\d+)")
+        out = param.replace(out) { m ->
+            val v = m.groupValues[2].toIntOrNull() ?: 0
+            if (v in 1 until targetW) m.groupValues[1] + targetW else m.value
+        }
+        val suffix = Regex("_(\d{2,4})x(\d{2,4})(?=\.)")
+        out = suffix.replace(out) { m ->
+            val w = m.groupValues[1].toIntOrNull() ?: 0
+            val h = m.groupValues[2].toIntOrNull() ?: 0
+            if (w in 1 until targetW && h > 0)
+                "_" + targetW + "x" + (h * targetW / w) else m.value
+        }
+        return if (out != u) out else null
     }
 
     fun load(iv: ImageView, url: String?, onResult: ((Boolean) -> Unit)? = null) {
@@ -147,17 +197,24 @@ object ImageLoader {
         else if (!u.startsWith("http") && !u.startsWith("data:") &&
             u.contains(".") && !u.startsWith("/")) u = "https://$u" // 裸域名相对图补协议
         iv.tag = u
-        cache.get(u)?.let { iv.setImageBitmap(it); onResult?.invoke(true); return }
+        // 格子实际像素x2解码:量不到宽按三列估,720~1080档
+        val cellW = if (iv.width > 0) iv.width
+            else iv.context.resources.displayMetrics.widthPixels / 3
+        val targetW = (cellW * 2).coerceIn(720, 1080)
+        cache.get(cacheKey(u, targetW))?.let {
+            iv.setImageBitmap(it); onResult?.invoke(true); return
+        }
         if (deferLoads) { onResult?.invoke(false); return } // 惯性滑动中先占位,停下重绑补图
-        requestBitmap(u, pool) { b ->
+        requestBitmap(u, pool, targetW) { b ->
             if (iv.tag != u) return@requestBitmap
             if (b != null) { iv.setImageBitmap(b); onResult?.invoke(true) }
             else {
                 onResult?.invoke(false)
                 // 失败不永不重试:1.5秒后同一格还显示这张图就再拉一次
                 iv.postDelayed({
-                    if (iv.tag == u && cache.get(u) == null && !deferLoads)
-                        requestBitmap(u, pool) { b2 ->
+                    if (iv.tag == u && cache.get(cacheKey(u, targetW)) == null &&
+                        !deferLoads)
+                        requestBitmap(u, pool, targetW) { b2 ->
                             if (b2 != null && iv.tag == u) {
                                 iv.setImageBitmap(b2); onResult?.invoke(true)
                             }
@@ -172,8 +229,8 @@ object ImageLoader {
         if (url.isNullOrEmpty()) { cb(null); return }
         var u = url.trim()
         if (u.startsWith("//")) u = "https:$u"
-        cache.get(u)?.let { cb(it); return }
-        requestBitmap(u, pool, cb)
+        cache.get(cacheKey(u, 1080))?.let { cb(it); return }
+        requestBitmap(u, pool, 1080, cb)
     }
 
     /** dx158系图床(91/黄果等)整图AES-128-CBC加密,密钥固定藏在站点crypto-worker.js里;
