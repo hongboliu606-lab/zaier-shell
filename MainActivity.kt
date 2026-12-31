@@ -615,8 +615,14 @@ class MainActivity : Activity() {
             .ifEmpty { curSite?.let { apiUrlOf(it) } ?: "" }
         val itemExt = if (vod.has("_ext")) vod.optString("_ext")
                       else curSite?.let { extOf(it) } ?: ""
+        // 带上当前列表顺序:观看中按顺序切上一位/下一位(直播类源换主播不用返回)
+        val sibList = if (items.any { it === vod }) items
+            else searchPage.items.filter { it.optString("_siteKey") == itemKey }
+        val (sibJson, sibIdx) = Ui.siblingsJson(sibList, vod)
         fun openDetail() {
             startActivity(Intent(this, DetailActivity::class.java).apply {
+                putExtra("siblings", sibJson)
+                putExtra("siblingIndex", sibIdx)
                 putExtra("key", itemKey)
                 putExtra("vodId", vod.optString("vod_id"))
                 putExtra("vodName", vod.optString("vod_name"))
