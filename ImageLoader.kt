@@ -85,12 +85,30 @@ object ImageLoader {
                     } else {
                         val f = diskFile(u)
                         if (attempt == 0 && f != null && f.exists() && f.length() > 0) {
-                            bmp = decode(f.readBytes())
+                            val cachedBytes = f.readBytes()
+                            bmp = decode(cachedBytes)
+                            if (bmp == null) decryptDxImage(cachedBytes)?.let { bmp = decode(it) }
                             // 磁盘里存的是坏图/错误页:删掉,下一次尝试走网络
                             if (bmp == null) try { f.delete() } catch (e: Exception) { }
                         } else {
-                            val bytes = fetch(u)
+                            var bytes = fetch(u)
                             bmp = decode(bytes)
+                            if (bmp == null) { // dx158图床整图AES加密:解密再解
+                                val dec = decryptDxImage(bytes)
+                                if (dec != null) { bmp = decode(dec); if (bmp != null) bytes = dec }
+                            }
+                            if (bmp == null) { // 本地代理拿不到图:拆出原图地址直连再试
+                                val real = unwrapProxyPic(u)
+                                if (real != null && real != u) {
+                                    var b2 = fetch(real)
+                                    bmp = decode(b2)
+                                    if (bmp == null) {
+                                        val dec = decryptDxImage(b2)
+                                        if (dec != null) { bmp = decode(dec); if (bmp != null) b2 = dec }
+                                    }
+                                    if (bmp != null) bytes = b2
+                                }
+                            }
                             // 解得开才落盘,免得把403错误页缓存住永远出不来
                             if (bmp != null && bytes.isNotEmpty())
                                 try { f?.writeBytes(bytes); maybeTrim() }
@@ -158,7 +176,58 @@ object ImageLoader {
         requestBitmap(u, pool, cb)
     }
 
-    private fun fetch(u: String): ByteArray {
+    /** dx158系图床(91/黄果等)整图AES-128-CBC加密,密钥固定藏在站点crypto-worker.js里;
+     *  网页靠Worker解密成blob,壳子直接加载密文必然占位。解不开返回null不造假。 */
+    private fun decryptDxImage(bytes: ByteArray): ByteArray? {
+        if (bytes.size < 32 || bytes.size % 16 != 0) return null
+        // 已是明文图就不动
+        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) return null
+        if (bytes.size > 12 && String(bytes, 0, 4) == "RIFF") return null
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+                javax.crypto.spec.SecretKeySpec("f5d965df75336270".toByteArray(), "AES"),
+                javax.crypto.spec.IvParameterSpec("97b60394abc2fbe1".toByteArray()))
+            val out = cipher.doFinal(bytes)
+            val ok = (out[0] == 0xFF.toByte() && out[1] == 0xD8.toByte()) ||
+                String(out, 0, 4) == "RIFF" || String(out, 0, 4) == "\u0089PNG" ||
+                String(out, 0, 4) == "GIF8"
+            if (ok) out else null
+        } catch (e: Exception) { null }
+    }
+
+    /** 本地代理海报地址拆原图:9978的url参数(明文或base64)、源自起代理的u参数。 */
+    private fun unwrapProxyPic(u: String): String? {
+        if (!u.contains("127.0.0.1")) return null
+        return try {
+            val q = u.substringAfter("?", "")
+            val params = q.split("&").mapNotNull {
+                val i = it.indexOf('='); if (i <= 0) null
+                else it.substring(0, i) to java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8")
+            }.toMap()
+            val raw = params["url"] ?: params["u"] ?: return null
+            if (raw.startsWith("http")) raw
+            else try {
+                val dec = String(Base64.decode(raw, Base64.DEFAULT))
+                if (dec.startsWith("http")) dec else null
+            } catch (e: Exception) { null }
+        } catch (e: Exception) { null }
+    }
+
+    private fun fetch(rawUrl: String): ByteArray {
+        // TVBox海报头约定:地址@Referer=..@User-Agent=.. ,拆出来当请求头,不拼进地址
+        var u = rawUrl
+        val extraHeaders = HashMap<String, String>()
+        val atIdx = u.indexOf("@Referer=").let { if (it >= 0) it else u.indexOf("@User-Agent=") }
+        if (atIdx > 0) {
+            val suffix = u.substring(atIdx + 1); u = u.substring(0, atIdx)
+            for (part in suffix.split("@")) {
+                val i = part.indexOf('=')
+                if (i > 0) extraHeaders[part.substring(0, i)] = try {
+                    java.net.URLDecoder.decode(part.substring(i + 1), "UTF-8")
+                } catch (e: Exception) { part.substring(i + 1) }
+            }
+        }
         // 先带图片站自己的 Referer;被防盗链拒(403/404)再不带 Referer 重试一次。
         // Accept 不写 avif:很多手机 BitmapFactory 解不了 avif,CDN 给了 avif 就永远空白。
         val origin = try {
@@ -175,6 +244,7 @@ object ImageLoader {
                 "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
             conn.setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
             if (ref.isNotEmpty()) conn.setRequestProperty("Referer", ref)
+            for ((k, v) in extraHeaders) conn.setRequestProperty(k, v)
             try {
                 if (conn.responseCode in 200..299) {
                     val bytes = conn.inputStream.readBytes()
