@@ -635,11 +635,7 @@ class LiveActivity : Activity() {
         headers.putAll(ch.headers)
         if (uaOverride.isNotEmpty()) headers["User-Agent"] = uaOverride
         ShellProxy.apply(this) // 直播 EXO 同样走壳子代理
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000)
-            .setReadTimeoutMs(30000)
-            .setDefaultRequestProperties(headers)
+        val httpFactory = Ui.httpFactory(headers)
         val exo = ensurePlayer()
         exo.setMediaSource(DefaultMediaSourceFactory(httpFactory)
             .createMediaSource(Ui.mediaItem(ch.url, format)))
