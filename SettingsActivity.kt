@@ -859,84 +859,121 @@ class SettingsActivity : Activity() {
 
     // ---------- 播放设置 ----------
     private fun panelPlay(body: LinearLayout) {
-        val card2 = card()
-        card2.addView(hintLabel("默认播放内核(全屏菜单也可切换)"))
-        card2.addView(choiceRow(
-            listOf("EXO", "IJK", "MPV"),
-            when (prefs().getString("default_player", "exo")) {
-                "ijk" -> "IJK"; "mpv" -> "MPV"; else -> "EXO"
+        // 每项单独一个折叠板块:默认收起只露标题+当前选择,点开才选
+        fun section(title: String, cur: String,
+                    build: (LinearLayout, (String) -> Unit) -> Unit) {
+            val c = card()
+            val (head, arrow) = foldHead("$title · $cur")
+            val titleTv = head.getChildAt(0) as TextView
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(0, dp(6), 0, 0)
             }
-        ) { v -> prefs().edit().putString("default_player", v.lowercase()).apply() })
-        card2.addView(hintLabel("JS 源引擎(WebView 兼容最好;QuickJS 更轻,失败自动回退)").apply {
-            setPadding(0, dp(16), 0, dp(8)) })
-        card2.addView(choiceRow(
-            listOf("WebView", "QuickJS"),
-            if (prefs().getString("js_engine", "webview") == "quickjs") "QuickJS"
-            else "WebView"
-        ) { v -> prefs().edit().putString("js_engine", v.lowercase()).apply() })
-        card2.addView(hintLabel("默认倍速(进播放时)").apply {
-            setPadding(0, dp(16), 0, dp(8)) })
-        card2.addView(speedRow("default_speed", 1f))
-        card2.addView(hintLabel("长按倍速(长按屏幕快进,松手恢复)").apply {
-            setPadding(0, dp(16), 0, dp(8)) })
-        card2.addView(speedRow("longpress_speed", 3f))
-        card2.addView(hintLabel("默认画幅").apply {
-            setPadding(0, dp(16), 0, dp(8)) })
-        card2.addView(choiceRow(
-            listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3"),
-            prefs().getString("player_ratio", "裁剪") ?: "裁剪"
-        ) { v -> prefs().edit().putString("player_ratio", v).apply() })
-        val histRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(16), 0, 0)
+            head.setPadding(0, dp(2), 0, dp(2))
+            head.setOnClickListener { toggleFold(box, arrow) }
+            build(box) { v -> titleTv.text = "$title · $v" }
+            c.addView(head); c.addView(box)
+            body.addView(c)
         }
-        val histLabel = TextView(this).apply {
-            text = "🕐 历史记录(最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条)"
-            textSize = 15f
-            setTextColor(Color.parseColor("#222222"))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-        histRow.addView(histLabel)
-        histRow.addView(Switch(this).apply {
-            isChecked = prefs().getBoolean("history_enabled", true)
-            setOnCheckedChangeListener { _, on ->
-                prefs().edit().putBoolean("history_enabled", on).apply()
-                Toast.makeText(this@SettingsActivity,
-                    if (on) "历史记录已开启" else "历史记录已关闭,不再记录观看历史",
-                    Toast.LENGTH_SHORT).show()
+        fun speedText(v: Float) =
+            if (v == v.toInt().toFloat()) "${v.toInt()}x" else "${v}x"
+        fun switchSection(title: String, key: String, def: Boolean = true) {
+            section(title, if (prefs().getBoolean(key, def)) "开" else "关") { box, setCur ->
+                box.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(TextView(this@SettingsActivity).apply {
+                        text = title; textSize = 15f
+                        setTextColor(Color.parseColor("#222222"))
+                        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    })
+                    addView(Switch(this@SettingsActivity).apply {
+                        isChecked = prefs().getBoolean(key, def)
+                        setOnCheckedChangeListener { _, on ->
+                            prefs().edit().putBoolean(key, on).apply()
+                            setCur(if (on) "开" else "关")
+                        }
+                    })
+                })
             }
-        })
-        card2.addView(histRow)
-        val clearRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
         }
-        clearRow.addView(Ui.chip(this, "清空观看历史").apply {
-            setOnClickListener {
-                Store.clearRecent(this@SettingsActivity)
-                histLabel.text = "🕐 历史记录(最多30条,当前 0 条)"
-                Toast.makeText(this@SettingsActivity, "观看历史已清空",
-                    Toast.LENGTH_SHORT).show()
+        val curPlayer = when (prefs().getString("default_player", "exo")) {
+            "ijk" -> "IJK"; "mpv" -> "MPV"; else -> "EXO" }
+        section("默认播放内核", curPlayer) { box, setCur ->
+            box.addView(hintLabel("全屏菜单也可切换"))
+            box.addView(choiceRow(listOf("EXO", "IJK", "MPV"), curPlayer) { v ->
+                prefs().edit().putString("default_player", v.lowercase()).apply()
+                setCur(v)
+            })
+        }
+        val curJs = if (prefs().getString("js_engine", "webview") == "quickjs")
+            "QuickJS" else "WebView"
+        section("JS 源引擎", curJs) { box, setCur ->
+            box.addView(hintLabel("WebView 兼容最好;QuickJS 更轻,失败自动回退"))
+            box.addView(choiceRow(listOf("WebView", "QuickJS"), curJs) { v ->
+                prefs().edit().putString("js_engine", v.lowercase()).apply()
+                setCur(v)
+            })
+        }
+        section("默认倍速", speedText(prefs().getFloat("default_speed", 1f))) { box, setCur ->
+            box.addView(hintLabel("进播放时"))
+            box.addView(speedRow("default_speed", 1f) { setCur(speedText(it)) })
+        }
+        section("长按倍速", speedText(prefs().getFloat("longpress_speed", 3f))) { box, setCur ->
+            box.addView(hintLabel("长按屏幕快进,松手恢复"))
+            box.addView(speedRow("longpress_speed", 3f) { setCur(speedText(it)) })
+        }
+        val curRatio = prefs().getString("player_ratio", "裁剪") ?: "裁剪"
+        section("默认画幅", curRatio) { box, setCur ->
+            box.addView(choiceRow(
+                listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3"), curRatio) { v ->
+                prefs().edit().putString("player_ratio", v).apply()
+                setCur(v)
+            })
+        }
+        val histOn = prefs().getBoolean("history_enabled", true)
+        section("🕐 历史记录",
+            "${if (histOn) "开" else "关"} · ${Store.recentCount(this)}条") { box, setCur ->
+            val histLabel = TextView(this).apply {
+                text = "最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条"
+                textSize = 15f
+                setTextColor(Color.parseColor("#222222"))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             }
-        })
-        card2.addView(clearRow)
-        // 去广告:摘掉 m3u8 里插进来的广告段(片头/片中),画面里烧死的
-        // 广告水印去不掉;拿不准的不跳,免得误杀正片。默认开,可关。
-        card2.addView(switchRow("🚫 去广告(跳过插进来的广告段)", "adblock"))
-        // 开关区整块折叠
-        val switchHead = foldHead("播放开关")
-        card2.addView(switchHead.first)
-        val switchBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(histLabel)
+                addView(Switch(this@SettingsActivity).apply {
+                    isChecked = histOn
+                    setOnCheckedChangeListener { _, on ->
+                        prefs().edit().putBoolean("history_enabled", on).apply()
+                        setCur("${if (on) "开" else "关"} · " +
+                            "${Store.recentCount(this@SettingsActivity)}条")
+                        Toast.makeText(this@SettingsActivity,
+                            if (on) "历史记录已开启" else "历史记录已关闭,不再记录观看历史",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                })
+            })
+            box.addView(Ui.chip(this, "清空观看历史").apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    setMargins(0, dp(12), 0, 0) }
+                setOnClickListener {
+                    Store.clearRecent(this@SettingsActivity)
+                    histLabel.text = "最多30条,当前 0 条"
+                    setCur("${if (prefs().getBoolean("history_enabled", true)) "开" else "关"} · 0条")
+                    Toast.makeText(this@SettingsActivity, "观看历史已清空",
+                        Toast.LENGTH_SHORT).show()
+                }
+            })
         }
-        switchHead.first.setOnClickListener { toggleFold(switchBox, switchHead.second) }
-        switchBox.addView(switchRow("全屏按视频比例自动横竖屏", "auto_orientation"))
-        switchBox.addView(switchRow("播完自动播放下一集", "auto_next"))
-        switchBox.addView(switchRow("记忆播放进度(下次续播)", "resume_play"))
-        card2.addView(switchBox)
-        body.addView(card2)
+        // 去广告:摘掉 m3u8 里插进来的广告段,画面里烧死的广告水印去不掉
+        switchSection("🚫 去广告", "adblock")
+        switchSection("全屏按视频比例自动横竖屏", "auto_orientation")
+        switchSection("播完自动播放下一集", "auto_next")
+        switchSection("记忆播放进度(下次续播)", "resume_play")
     }
 
     // ---------- 插件(设置页单独一栏,只留已接入的) ----------
@@ -1759,7 +1796,8 @@ class SettingsActivity : Activity() {
         return row
     }
 
-    private fun speedRow(key: String, def: Float): HorizontalScrollView {
+    private fun speedRow(key: String, def: Float,
+                         onPick: ((Float) -> Unit)? = null): HorizontalScrollView {
         val speeds = listOf(0.5f, 1f, 1.25f, 1.5f, 2f, 3f, 5f)
         val cur = prefs().getFloat(key, def)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1774,6 +1812,7 @@ class SettingsActivity : Activity() {
                         setMargins(0, 0, dp(8), 0) }
                     setOnClickListener {
                         prefs().edit().putFloat(key, s).apply()
+                        onPick?.invoke(s)
                         render(s)
                     }
                 })
