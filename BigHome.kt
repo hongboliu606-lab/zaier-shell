@@ -297,8 +297,9 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             }
             navViews[label] = this
         }
+        // 影视/影院折叠成一个模式键:🎞️影院(当前),双击切影视;底栏三键
         listOf(
-            "🎬" to "影视", "📺" to "直播", "⚙" to "设置", "🖼" to "影院"
+            "🎞️" to "影院", "📺" to "直播", "⚙" to "设置"
         ).forEach { (sym, label) -> capsule.addView(nav(sym, label)) }
         refreshNav()
         content.addView(capsule)
