@@ -101,7 +101,8 @@ class LiveActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0x66000000)
-            setPadding(dp(10), dp(8), dp(14), dp(8))
+            // 右边让出横屏导航键,不和上一台/下一台重叠切边
+            setPadding(dp(14), dp(8), dp(64), dp(8))
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.TOP)
             visibility = View.GONE
             isClickable = true
@@ -128,14 +129,15 @@ class LiveActivity : Activity() {
         })
         root.addView(topBar)
 
-        // 选台面板:右侧半透明,搜索+分组+频道列表
+        // 选台面板:左侧半透明,搜索+分组(全部在最前)+频道列表全在左边;
+        // 顶部留出顶栏高度,选台标题不和上一台/下一台重叠;左边多留边不切边
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xB3000000.toInt())
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(20), dp(64), dp(14), dp(16))
             layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.42f).toInt(), -1,
-                Gravity.END)
+                (resources.displayMetrics.widthPixels * 0.40f).toInt(), -1,
+                Gravity.START)
             visibility = View.GONE
             isClickable = true
         }
@@ -774,15 +776,15 @@ class LiveActivity : Activity() {
                 nameTv = row.getChildAt(0) as TextView
                 groupTv = row.getChildAt(1) as TextView
             } else {
+                // 频道名整行显示看全,分组名放第二行小字,不挤名字不截断
                 row = LinearLayout(this@LiveActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
                 }
                 nameTv = TextView(this@LiveActivity).apply {
                     textSize = 15f
-                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    maxLines = 3
+                    layoutParams = LinearLayout.LayoutParams(-1, -2)
                 }
                 groupTv = TextView(this@LiveActivity).apply { textSize = 11f }
                 row.addView(nameTv); row.addView(groupTv)
@@ -797,6 +799,7 @@ class LiveActivity : Activity() {
             nameTv.setTypeface(nameTv.typeface,
                 if (playing) Typeface.BOLD else Typeface.NORMAL)
             groupTv.text = ch.group
+            groupTv.visibility = if (ch.group.isBlank()) View.GONE else View.VISIBLE
             groupTv.setTextColor(if (playing) Color.BLACK else 0xCCFFFFFF.toInt())
             return wrap
         }
