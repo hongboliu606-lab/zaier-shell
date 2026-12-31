@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private val catFilters = mutableMapOf<String, JSONArray>() // categoryContent 返回的 filters
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
 
+    private var builtLang = "zh" // 建页时的语言,切换后回主页重建
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun posterColumns() = when (prefs().getString("poster_size", "medium")) {
         "small" -> 4; "large" -> 2; else -> 3 }
@@ -153,7 +154,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Ui.loadTheme(this)
+        Ui.loadTheme(this); builtLang = Ui.lang(this)
         KillSwitch.check(this) // 远程停用开关:停用时弹窗退出,查不到放行
         SpiderManager.initCtx(this)
         ImageLoader.init(this)
@@ -432,7 +433,7 @@ class MainActivity : Activity() {
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
-                text = android.text.SpannableString("$sym\n$label").apply {
+                text = android.text.SpannableString("$sym\n${Ui.t(this@MainActivity, label)}").apply {
                     setSpan(android.text.style.AbsoluteSizeSpan(if (sym == "⚙") 17 else 15, true), 0, sym.length, 0) // 齿轮字形偏小,放大到与影视/直播一致
                     setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
                 }
@@ -581,7 +582,7 @@ class MainActivity : Activity() {
             openVod(pos)
         }
         if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
-            siteNameTv.text = "未设置接口"
+            siteNameTv.text = Ui.t(this, "未设置接口")
             status.text = "请先填接口地址"
             showSetup()
         } else loadConfig()
@@ -698,6 +699,7 @@ class MainActivity : Activity() {
         Ui.releaseHanded() // 已回主页:交接播放器若还残留就是后台声音源,停掉
         val themeKey = prefs().getString("theme", "teal")
         if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
+        if (Ui.lang(this) != builtLang) { recreate(); return } // 语言切换回主页立即生效
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
         if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 图片大小设置
         // 图片清晰度换档:同步到加载器并重绑网格,回主页立即看得出变化
@@ -715,7 +717,7 @@ class MainActivity : Activity() {
                 sites = JSONArray(); curSite = null; curKey = ""; curTid = null
                 items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
-                siteNameTv.text = "未设置接口"
+                siteNameTv.text = Ui.t(this, "未设置接口")
                 status.text = "请先填接口地址"
                 updateFilterBtn()
                 showSetup()
@@ -1224,7 +1226,7 @@ class MainActivity : Activity() {
                 sites = JSONArray(); curSite = null; curKey = ""
                 items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
-                siteNameTv.text = "未设置接口"
+                siteNameTv.text = Ui.t(this, "未设置接口")
                 status.text = "请先填接口地址"
                 dlg.dismiss(); showSetup()
             }
@@ -1636,7 +1638,7 @@ class MainActivity : Activity() {
             homeFilters = result.optJSONObject("filters")
             catRow.removeAllViews()
             // 大分类最前面加「推荐」页(homeVideoContent)
-            catRow.addView(catCapsule("推荐") {
+            catRow.addView(catCapsule(Ui.t(this, "推荐")) {
                 curCatIndex = 0; highlightCat(0)
                 loadHomeVideo()
             })
