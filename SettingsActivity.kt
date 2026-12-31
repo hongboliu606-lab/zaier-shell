@@ -37,6 +37,7 @@ class SettingsActivity : Activity() {
     private var urlEdit: EditText? = null
     private var liveEditRef: EditText? = null
     private var histBox: LinearLayout? = null
+    private var histSection: LinearLayout? = null // 点播接口历史:默认藏起,点📂展开
     private var pySub: TextView? = null
     private var jsSub: TextView? = null
     private var jarSub: TextView? = null
@@ -59,26 +60,45 @@ class SettingsActivity : Activity() {
         private const val REQ_JS_TREE = 49
     }
 
-    /** 输入框后面的导入文件图标:点选本地 json/txt/m3u 导入。 */
+    /** 选本地 json/txt/m3u 文件导入接口/直播。 */
+    private fun pickImportFile(kind: String) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/json", "text/plain", "text/*",
+                "audio/x-mpegurl", "application/x-mpegurl",
+                "application/octet-stream"))
+        }
+        try {
+            startActivityForResult(intent,
+                if (kind == "vod") REQ_IMPORT_VOD else REQ_IMPORT_LIVE)
+        } catch (e: Exception) {
+            Toast.makeText(this, "打不开文件选择器:${e.message}",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 输入框后面的文件夹图标:直播页点选本地文件导入。 */
     private fun importIcon(kind: String) = TextView(this).apply {
         text = "📂"; textSize = 22f; gravity = Gravity.CENTER
         setPadding(dp(10), dp(4), dp(2), dp(4))
         contentDescription = "导入文件"
+        setOnClickListener { pickImportFile(kind) }
+    }
+
+    /** 点播输入框后面的文件夹图标:点开/收起接口历史列表。 */
+    private fun vodHistIcon() = TextView(this).apply {
+        text = "📂"; textSize = 22f; gravity = Gravity.CENTER
+        setPadding(dp(10), dp(4), dp(2), dp(4))
+        contentDescription = "接口历史"
         setOnClickListener {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
-                    "application/json", "text/plain", "text/*",
-                    "audio/x-mpegurl", "application/x-mpegurl",
-                    "application/octet-stream"))
-            }
-            try {
-                startActivityForResult(intent,
-                    if (kind == "vod") REQ_IMPORT_VOD else REQ_IMPORT_LIVE)
-            } catch (e: Exception) {
-                Toast.makeText(this@SettingsActivity,
-                    "打不开文件选择器:${e.message}", Toast.LENGTH_LONG).show()
+            val sec = histSection ?: return@setOnClickListener
+            if (sec.visibility == View.VISIBLE) {
+                sec.visibility = View.GONE
+            } else {
+                renderHist()
+                sec.visibility = View.VISIBLE
             }
         }
     }
@@ -350,7 +370,7 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(edit)
-            addView(importIcon("vod"))
+            addView(vodHistIcon())
         })
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -389,18 +409,35 @@ class SettingsActivity : Activity() {
             }
         })
         card1.addView(btnRow)
+        card1.addView(TextView(this).apply {
+            text = "点输入框后面的📂看接口历史"; textSize = 12f
+            setTextColor(Color.parseColor("#999999"))
+            setPadding(0, dp(10), 0, 0)
+        })
+        // 接口历史默认藏起:点播页只剩输入框,点📂才展开(开关切换/删除照旧)
         val hb = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, 0)
         }
         histBox = hb
-        card1.addView(TextView(this).apply {
-            text = "接口列表(开关切换,🗑删除)"; textSize = 15f
+        val sec = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        histSection = sec
+        sec.addView(TextView(this).apply {
+            text = "接口历史(开关切换,🗑删除)"; textSize = 15f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(16), 0, dp(4))
         })
-        card1.addView(hb)
+        sec.addView(hb)
+        sec.addView(Ui.chip(this, "📂 导入本地接口文件").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(0, dp(4), 0, 0) }
+            setOnClickListener { pickImportFile("vod") }
+        })
+        card1.addView(sec)
         body.addView(card1)
         renderHist()
 
