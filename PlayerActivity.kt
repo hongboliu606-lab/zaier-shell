@@ -228,6 +228,8 @@ class PlayerActivity : Activity() {
     private var ijkBuffering = false
     private var recoverTries = 0 // 中途报错同线路重连次数
     private var lastRecoverAt = 0L
+    private var droppedFramesTotal = 0L // 播放信息:累计丢帧(EXO)
+    private var rebufferCount = 0 // 播放信息:出画面后重缓冲次数
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
     private var vodId = ""
@@ -1437,6 +1439,7 @@ class PlayerActivity : Activity() {
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         badHandling = false
         playedOk = false; recoverTries = 0; stallSeq++; stallArmed = false
+        droppedFramesTotal = 0; rebufferCount = 0
         curFallback = fallback
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(curLine)
@@ -1602,6 +1605,11 @@ class PlayerActivity : Activity() {
                 initializedTimestampMs: Long, initializationDurationMs: Long) {
                 audioDecoder = decoderName
             }
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int, elapsedMs: Long) {
+                droppedFramesTotal += droppedFrames
+            }
         }
         analyticsListener = al; exo.addAnalyticsListener(al)
         val l = object : Player.Listener {
@@ -1650,8 +1658,10 @@ class PlayerActivity : Activity() {
                     curFallback = 0; triedLines.clear(); triedLines.add(curLine)
                 }
                 if (state == Player.STATE_BUFFERING &&
-                    player?.playWhenReady == true)
+                    player?.playWhenReady == true) {
+                    if (playedOk) rebufferCount++
                     armStallWatchdog() // 中途缓冲只挂长卡死判定,短暂缓冲不切
+                }
                 if (state == Player.STATE_ENDED) onEnded()
             }
         }
@@ -1941,7 +1951,7 @@ class PlayerActivity : Activity() {
             }
             p.setOnInfoListener { _, what, _ ->
                 // 701 缓冲开始 / 702 缓冲结束:中途只挂长卡死判定
-                if (what == 701) { ijkBuffering = true; armStallWatchdog() }
+                if (what == 701) { ijkBuffering = true; if (playedOk) rebufferCount++; armStallWatchdog() }
                 if (what == 702) { ijkBuffering = false; stallSeq++; stallArmed = false }
                 false
             }
@@ -2170,6 +2180,7 @@ class PlayerActivity : Activity() {
                 return true
             }
             override fun onPip(): Boolean = enterPip()
+            override fun onPlayInfo(): Boolean { showPlayInfo(); return true }
             override fun onSettings() {
                 startActivity(Intent(this@PlayerActivity, SettingsActivity::class.java))
             }
@@ -2384,6 +2395,296 @@ class PlayerActivity : Activity() {
         }
         Dlna.showCastDialog(this, curUrl, titleView.text.toString(), curFormat,
             ctl()?.currentPosition ?: 0L, castingDevice) { dev -> castingDevice = dev }
+    }
+
+
+    /** 播放信息面板(调节菜单最下面):照参考图分段列全,每秒刷新,
+     *  拿不到的写未知不编。 */
+    private fun showPlayInfo() {
+        var prevRx = android.net.TrafficStats.getUidRxBytes(
+            android.os.Process.myUid())
+        var prevAt = System.currentTimeMillis()
+        val tv = TextView(this).apply {
+            textSize = 13.5f; setTextIsSelectable(true)
+            setPadding(Ui.dp(this@PlayerActivity, 20), Ui.dp(this@PlayerActivity, 10),
+                Ui.dp(this@PlayerActivity, 20), Ui.dp(this@PlayerActivity, 10))
+        }
+        fun refresh() {
+            val now = System.currentTimeMillis()
+            val rx = android.net.TrafficStats.getUidRxBytes(
+                android.os.Process.myUid())
+            val speedBps = if (rx >= 0 && prevRx >= 0 && now > prevAt)
+                (rx - prevRx) * 1000 / (now - prevAt) else -1L
+            prevRx = rx; prevAt = now
+            tv.text = buildPlayInfo(speedBps)
+        }
+        refresh()
+        val tick = object : Runnable {
+            override fun run() { refresh(); handler.postDelayed(this, 1000) }
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle("播放信息")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("复制全部") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                    "播放信息", tv.text.toString()))
+                Toast.makeText(this, "已复制播放信息", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("关闭", null)
+            .create()
+        dlg.setOnDismissListener { handler.removeCallbacks(tick) }
+        dlg.show()
+        handler.postDelayed(tick, 1000)
+    }
+
+    private fun buildPlayInfo(speedBps: Long): String {
+        fun mb(bytes: Long): String =
+            if (bytes < 0) "未知" else "%.1f MB".format(bytes / 1048576f)
+        fun rate(bps: Long): String = when {
+            bps < 0 -> "未知"
+            bps >= 1048576 -> "%.2f MB/s".format(bps / 1048576f)
+            bps >= 1024 -> "%.0f KB/s".format(bps / 1024f)
+            else -> "$bps B/s"
+        }
+        fun codecName(codecs: String?, mime: String?): String {
+            val c = (codecs ?: "").lowercase()
+            return when {
+                c.startsWith("avc") || c.startsWith("h264") -> "H.264"
+                c.startsWith("hev") || c.startsWith("hvc") ||
+                    c.startsWith("h265") -> "H.265/HEVC"
+                c.startsWith("av01") -> "AV1"
+                c.startsWith("vp9") || c.startsWith("vp09") -> "VP9"
+                c.startsWith("mp4a") -> "AAC"
+                c.startsWith("ac-3") || c.startsWith("ec-3") -> "AC-3/E-AC-3"
+                c.isNotEmpty() -> codecs!!
+                !mime.isNullOrEmpty() -> mime
+                else -> "未知"
+            }
+        }
+        fun decodeType(name: String): String = when {
+            name.isEmpty() -> "未知"
+            name.startsWith("OMX.google") || name.startsWith("c2.android") -> "软解"
+            name.startsWith("OMX.") || name.startsWith("c2.") -> "硬解"
+            else -> "未知"
+        }
+        // ---- 视频/音频(按内核取真实值) ----
+        var vCodec = "未知"; var vRes = "未知"; var vFps = "未知"
+        var vBitrate = -1L; var vDecoder = "未知"
+        var aCodec = "未知"; var aCh = "未知"; var aRate = "未知"
+        var aBitrate = -1L; var aDecoder = "未知"
+        when (kernel) {
+            "ijk" -> {
+                val p = ijk
+                if (p != null) {
+                    val vw = try { p.videoWidth } catch (e: Exception) { 0 }
+                    val vh = try { p.videoHeight } catch (e: Exception) { 0 }
+                    if (vw > 0) vRes = "${vw}×${vh}"
+                    val fps = try { p.videoOutputFramesPerSecond }
+                        catch (e: Exception) { 0f }
+                    if (fps > 0) vFps = "%.0f fps".format(fps)
+                    vBitrate = try { p.bitRate } catch (e: Exception) { -1L }
+                    try {
+                        p.trackInfo?.forEach { t ->
+                            val f = t.format
+                            val name = f?.getString("codec_name") ?: ""
+                            when (t.trackType) {
+                                ITrackInfo.MEDIA_TRACK_TYPE_VIDEO ->
+                                    if (name.isNotEmpty()) vCodec = name
+                                ITrackInfo.MEDIA_TRACK_TYPE_AUDIO -> {
+                                    if (name.isNotEmpty()) aCodec = name
+                                    f?.getString("sample_rate")?.takeIf {
+                                        it.isNotEmpty() }?.let { aRate = "${it}Hz" }
+                                    f?.getString("channel_layout")?.takeIf {
+                                        it.isNotEmpty() }?.let { aCh = it }
+                                }
+                            }
+                        }
+                    } catch (e: Exception) { }
+                }
+                vDecoder = if (decodeMode == "软解") "软解 (FFmpeg)"
+                    else "硬解 (MediaCodec,失败自动软解)"
+                aDecoder = "软解 (FFmpeg)"
+            }
+            "mpv" -> {
+                fun prop(n: String): String = try {
+                    MPVLib.getPropertyString(n) ?: "" } catch (e: Exception) { "" }
+                if (mpvOn) {
+                    prop("video-codec").takeIf { it.isNotEmpty() }
+                        ?.let { vCodec = it }
+                    if (mpvVideoW() > 0) vRes = "${mpvVideoW()}×${mpvVideoH()}"
+                    prop("container-fps").ifEmpty { prop("estimated-vf-fps") }
+                        .takeIf { it.isNotEmpty() }?.let { vFps = "$it fps" }
+                    vBitrate = try {
+                        MPVLib.getPropertyInt("video-bitrate")?.toLong() ?: -1L
+                    } catch (e: Exception) { -1L }
+                    prop("audio-codec").takeIf { it.isNotEmpty() }
+                        ?.let { aCodec = it }
+                    prop("audio-params/channel-count").takeIf { it.isNotEmpty() }
+                        ?.let { aCh = "${it}声道" }
+                    prop("audio-params/samplerate").takeIf { it.isNotEmpty() }
+                        ?.let { aRate = "${it}Hz" }
+                    aBitrate = try {
+                        MPVLib.getPropertyInt("audio-bitrate")?.toLong() ?: -1L
+                    } catch (e: Exception) { -1L }
+                }
+                vDecoder = if (decodeMode == "软解") "软解 (FFmpeg)"
+                    else "硬解 (MediaCodec,失败自动软解)"
+                aDecoder = "软解 (FFmpeg)"
+            }
+            else -> {
+                val vf = player?.videoFormat; val af = player?.audioFormat
+                if (vf != null) {
+                    vCodec = codecName(vf.codecs, vf.sampleMimeType)
+                    if (vf.width > 0) vRes = "${vf.width}×${vf.height}"
+                    if (vf.frameRate > 0) vFps = "%.0f fps".format(vf.frameRate)
+                    vBitrate = vf.bitrate.toLong()
+                }
+                if (af != null) {
+                    aCodec = codecName(af.codecs, af.sampleMimeType)
+                    if (af.channelCount > 0) aCh = "${af.channelCount}声道"
+                    if (af.sampleRate > 0) aRate = "${af.sampleRate}Hz"
+                    aBitrate = af.bitrate.toLong()
+                }
+                vDecoder = decodeType(videoDecoder) +
+                    (if (videoDecoder.isNotEmpty()) " ($videoDecoder)" else "")
+                aDecoder = decodeType(audioDecoder) +
+                    (if (audioDecoder.isNotEmpty()) " ($audioDecoder)" else "")
+            }
+        }
+        // ---- 状态/进度/缓冲 ----
+        val c = ctl()
+        val pos = c?.currentPosition ?: 0L
+        val dur = c?.duration ?: 0L
+        val buffered = c?.bufferedPosition ?: -1L
+        val stateText = when (kernel) {
+            "exo" -> when (player?.playbackState) {
+                Player.STATE_READY -> if (player?.isPlaying == true) "播放中" else "已暂停"
+                Player.STATE_BUFFERING -> "缓冲中"
+                Player.STATE_ENDED -> "已播完"
+                Player.STATE_IDLE -> "未开始"
+                else -> "未知"
+            }
+            else -> if (c?.isPlaying == true) "播放中" else "已暂停/未知"
+        }
+        val dropped = when (kernel) {
+            "mpv" -> try {
+                (MPVLib.getPropertyInt("frame-drop-count") ?: 0).toLong()
+            } catch (e: Exception) { -1L }
+            "ijk" -> -1L
+            else -> droppedFramesTotal
+        }
+        // ---- 内存 ----
+        val am = getSystemService(Context.ACTIVITY_SERVICE)
+            as android.app.ActivityManager
+        val memInfo = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val pssKb = try {
+            val di = android.os.Debug.MemoryInfo()
+            android.os.Debug.getMemoryInfo(di); di.totalPss.toLong()
+        } catch (e: Exception) { -1L }
+        val rt = Runtime.getRuntime()
+        val heapUsed = rt.totalMemory() - rt.freeMemory()
+        // ---- 设备/网络环境 ----
+        val dm = resources.displayMetrics
+        val refresh = try {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay?.refreshRate ?: 0f
+        } catch (e: Exception) { 0f }
+        val webviewVer = try {
+            android.webkit.WebView.getCurrentWebViewPackage()?.versionName ?: "未知"
+        } catch (e: Exception) { "未知" }
+        val chip = if (android.os.Build.VERSION.SDK_INT >= 31)
+            android.os.Build.SOC_MODEL else android.os.Build.HARDWARE
+        var netType = "未知"; var netEst = "未知"
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            if (caps != null) {
+                val kinds = mutableListOf<String>()
+                if (caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_WIFI)) kinds.add("WiFi")
+                if (caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) kinds.add("移动数据")
+                if (caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) kinds.add("有线")
+                if (caps.hasTransport(
+                        android.net.NetworkCapabilities.TRANSPORT_VPN)) kinds.add("VPN/代理隧道")
+                if (kinds.isNotEmpty()) netType = kinds.joinToString("+")
+                val down = caps.linkDownstreamBandwidthKbps
+                if (down > 0) netEst = "%.1f Mbps(系统估算)".format(down / 1000f)
+            }
+        } catch (e: Exception) { }
+        val directFirst = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getBoolean("direct_first", true)
+        // ---- 结论(只按真实数值判断) ----
+        val conclusion = when {
+            stateText == "缓冲中" && speedBps in 0..10240 ->
+                "正在缓冲且网速很低,多半是源或网络慢"
+            stateText == "缓冲中" -> "正在缓冲,等缓冲攒够或换线路试试"
+            dropped > 300 -> "丢帧偏多,解码可能吃力,可换软解/MPV 内核试试"
+            vBitrate > 0 && speedBps in 0 until vBitrate / 8 && playedOk ->
+                "当前网速低于视频码率,播久了可能卡"
+            stateText == "播放中" -> "播放正常"
+            else -> "数据不足,未知"
+        }
+        val bufText = when {
+            buffered > pos -> "已缓冲到 ${PlayerBar.fmt(buffered)}" +
+                "(领先 ${"%.0f".format((buffered - pos) / 1000f)}秒)"
+            kernel == "exo" && player != null ->
+                "已缓冲 ${player!!.bufferedPercentage}%"
+            else -> "未知"
+        }
+        return buildString {
+            append("【视频】\n")
+            append("编码: $vCodec\n分辨率: $vRes\n帧率: $vFps\n")
+            append("码率: ${if (vBitrate > 0) "%.2f Mbps".format(vBitrate / 1e6f) else "未知"}\n")
+            append("解码器: $vDecoder\n")
+            append("\n【音频】\n")
+            append("编码: $aCodec\n声道: $aCh\n采样率: $aRate\n")
+            append("码率: ${if (aBitrate > 0) "%.0f Kbps".format(aBitrate / 1000f) else "未知"}\n")
+            append("解码: $aDecoder\n")
+            append("\n【网络】\n")
+            append("当前速度: ${rate(speedBps)}\n$bufText\n")
+            append("\n【内存】\n")
+            append("系统可用: ${mb(memInfo.availMem)} / 总 ${mb(memInfo.totalMem)}\n")
+            append("本应用占用: ${if (pssKb > 0) mb(pssKb * 1024) else "未知"}\n")
+            append("Java堆: 已用 ${mb(heapUsed)} / 上限 ${mb(rt.maxMemory())}\n")
+            append("\n【播放状态】\n")
+            append("状态: $stateText\n")
+            append("进度: ${PlayerBar.fmt(pos)} / ${if (dur > 0) PlayerBar.fmt(dur) else "未知"}\n")
+            append("倍速: ${speedLabel(speed)}\n")
+            append("丢帧: ${if (dropped >= 0) dropped.toString() else "未知"}\n")
+            append("重缓冲次数: $rebufferCount\n")
+            append("\n【结论】\n$conclusion\n")
+            append("\n【配置】\n")
+            append("内核: ${kernel.uppercase()}" +
+                (if (kernel == "exo") " (Media3 ${MediaLibraryInfo.VERSION})" else "") + "\n")
+            append("解码模式: $decodeMode\n")
+            append("预载: 下一集预解析开;缓冲" + when (kernel) {
+                "mpv" -> "缓存60秒"
+                "ijk" -> "最多缓存60秒"
+                else -> "25~90秒"
+            } + "\n")
+            append("缓存: 播放缓存已用 " +
+                mb(CacheTrim.dirSize(java.io.File(cacheDir, "exo_cache"))) +
+                "(封顶64MB),总封顶200MB\n")
+            append("\n【设备】\n")
+            append("设备: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n")
+            append("系统: Android ${android.os.Build.VERSION.RELEASE}" +
+                " (API ${android.os.Build.VERSION.SDK_INT})\n")
+            append("芯片: ${chip.ifEmpty { "未知" }}\n")
+            append("架构: ${android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "未知"}\n")
+            append("屏幕: ${dm.widthPixels}×${dm.heightPixels}" +
+                " ${dm.densityDpi}dpi" +
+                (if (refresh > 0) " ${"%.0f".format(refresh)}Hz" else "") + "\n")
+            append("WebView: $webviewVer\n")
+            append("网络环境: $netType,下行 $netEst" +
+                ",直连优先${if (directFirst) "开" else "关"}" +
+                ",壳子代理${ShellProxy.summary(this@PlayerActivity)}")
+        }
     }
 
     /** ⓘ 视频数据:剧名/UA/Referer/播放地址,可复制。 */
