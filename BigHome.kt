@@ -536,15 +536,15 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         scoreTv.text = if (score.isNotEmpty() && score != "0" && score != "0.0") "★ $score" else ""
         scoreTv.visibility = if (scoreTv.text.isEmpty()) View.GONE else View.VISIBLE
         val meta = listOf(
-            vod.optString("vod_year"), vod.optString("vod_area"),
-            vod.optString("vod_class").ifEmpty { vod.optString("type_name") },
-            vod.optString("vod_remarks")
+            Ui.cleanField(vod.optString("vod_year")), Ui.cleanField(vod.optString("vod_area")),
+            Ui.cleanField(vod.optString("vod_class").ifEmpty { vod.optString("type_name") }),
+            Ui.cleanField(vod.optString("vod_remarks"))
         ).filter { it.isNotBlank() }.distinct().joinToString("  /  ")
         metaTv.text = meta
         metaTv.visibility = if (meta.isEmpty()) View.GONE else View.VISIBLE
         val cast = listOf(
-            vod.optString("vod_director").let { if (it.isBlank()) "" else "导演 $it" },
-            vod.optString("vod_actor").let { if (it.isBlank()) "" else "主演 $it" }
+            Ui.cleanField(vod.optString("vod_director")).let { if (it.isBlank()) "" else "导演 $it" },
+            Ui.cleanField(vod.optString("vod_actor")).let { if (it.isBlank()) "" else "主演 $it" }
         ).filter { it.isNotBlank() }.joinToString("  ·  ")
         castTv.text = cast
         castTv.visibility = if (cast.isEmpty()) View.GONE else View.VISIBLE
