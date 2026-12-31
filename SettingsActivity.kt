@@ -37,7 +37,6 @@ class SettingsActivity : Activity() {
     private var urlEdit: EditText? = null
     private var liveEditRef: EditText? = null
     private var histBox: LinearLayout? = null
-    private var histSection: LinearLayout? = null // 点播接口历史:默认藏起,点「历史」展开
     private var pySub: TextView? = null
     private var jsSub: TextView? = null
     private var jarSub: TextView? = null
@@ -85,23 +84,6 @@ class SettingsActivity : Activity() {
         setPadding(dp(10), dp(4), dp(2), dp(4))
         contentDescription = "导入文件"
         setOnClickListener { pickImportFile(kind) }
-    }
-
-    /** 点播输入框旁的「历史」小按键:点开/收起接口历史列表(文件夹图标是导入本地接口)。 */
-    private fun vodHistIcon() = Ui.chip(this, "历史").apply {
-        textSize = 13f
-        layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-            setMargins(dp(6), 0, 0, 0) }
-        contentDescription = "接口历史"
-        setOnClickListener {
-            val sec = histSection ?: return@setOnClickListener
-            if (sec.visibility == View.VISIBLE) {
-                sec.visibility = View.GONE
-            } else {
-                renderHist()
-                sec.visibility = View.VISIBLE
-            }
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -298,8 +280,8 @@ class SettingsActivity : Activity() {
         body.removeAllViews()
         val cfg = prefs().getString("config_url", "") ?: ""
         menuRow("点播", if (cfg.isEmpty()) "未设置接口" else cfg, "🕐",
-            { showPanel("点播") { panelVod(it) } }) {
-            showPanel("点播") { panelVod(it) }
+            { showPanel("接口历史") { panelHist(it) } }) {
+            showVodDialog()
         }
         menuRow("本地源导入", "") { showPanel("本地源导入") { panelLocal(it) } }
         val live = prefs().getString("live_url", "") ?: ""
@@ -350,45 +332,76 @@ class SettingsActivity : Activity() {
         if (::scrollView.isInitialized) scrollView.post { scrollView.scrollTo(0, 0) }
     }
 
-    // ---------- 点播:接口地址/历史 ----------
-    private fun panelVod(body: LinearLayout) {
-        val card1 = card()
+    // ---------- 点播:点行弹窗输入配置(定版样式) ----------
+    /** 点「点播」弹输入框弹窗:标题点播+输入框(文件夹在框内右侧导入本地接口)+取消/确定。 */
+    private fun showVodDialog() {
         val edit = EditText(this).apply {
             setText(prefs().getString("config_url", "") ?: "")
-            hint = "https://…/tvbox.json"; textSize = 12.5f
+            hint = "输入配置地址"; textSize = 14f
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.MIDDLE
             setTextColor(Color.parseColor("#222222"))
             setHintTextColor(Color.parseColor("#999999"))
             background = Ui.round(Color.parseColor("#F2F2F2"), 10, this@SettingsActivity)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            // 右侧留出文件夹图标的位置,图标在输入框里面
+            setPadding(dp(12), dp(8), dp(48), dp(8))
             minHeight = 0; minimumHeight = 0
-            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+            layoutParams = FrameLayout.LayoutParams(-1, dp(46))
         }
         urlEdit = edit
-        card1.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val inputBox = FrameLayout(this).apply {
             addView(edit)
-            addView(importIcon("vod"))
-            addView(vodHistIcon())
-        })
+            addView(TextView(this@SettingsActivity).apply {
+                text = "📂"; textSize = 20f; gravity = Gravity.CENTER
+                setPadding(dp(8), dp(4), dp(10), dp(4))
+                contentDescription = "导入本地接口文件"
+                layoutParams = FrameLayout.LayoutParams(-2, -1,
+                    Gravity.END or Gravity.CENTER_VERTICAL)
+                setOnClickListener { pickImportFile("vod") }
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(14))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "点播"; textSize = 20f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 0, 0, dp(14))
+            })
+            addView(inputBox)
+            addView(TextView(this@SettingsActivity).apply {
+                text = "点输入框里的📂导入本地接口文件"; textSize = 12f
+                setTextColor(Color.parseColor("#999999"))
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setView(box)
+            .create()
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(14), 0, 0)
+            gravity = Gravity.END
+            setPadding(0, dp(16), 0, 0)
         }
-        btnRow.addView(Ui.chip(this, "保存并加载", true).apply {
+        btnRow.addView(Ui.chip(this, "取消").apply {
+            setOnClickListener { dlg.dismiss() }
+        })
+        btnRow.addView(Ui.chip(this, "确定", true).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(dp(10), 0, 0, 0) }
             setOnClickListener {
                 val u = edit.text.toString().trim()
                 if (u.isEmpty()) {
                     Toast.makeText(this@SettingsActivity, "先输入接口地址",
                         Toast.LENGTH_SHORT).show()
                 } else {
+                    // 确定=保存并加载,直接回首页强制加载新接口
                     saveUrl(u)
-                    // 直接回主页面并强制加载新接口(地址没变也重新加载)
                     prefs().edit().putBoolean("force_reload_config", true).apply()
                     Toast.makeText(this@SettingsActivity, "已保存,回首页加载新接口",
                         Toast.LENGTH_SHORT).show()
+                    dlg.dismiss()
                     startActivity(Intent(this@SettingsActivity,
                         MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -398,42 +411,24 @@ class SettingsActivity : Activity() {
                 }
             }
         })
-        btnRow.addView(Ui.chip(this, "清空接口").apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(dp(10), 0, 0, 0) }
-            setOnClickListener {
-                prefs().edit().remove("config_url").apply()
-                edit.setText("")
-                renderHist()
-                Toast.makeText(this@SettingsActivity, "接口已清空",
-                    Toast.LENGTH_SHORT).show()
-            }
-        })
-        card1.addView(btnRow)
+        box.addView(btnRow)
+        dlg.show()
+    }
+
+    /** 接口历史:点播行旁时钟图标进来,开关切换/删除照旧。 */
+    private fun panelHist(body: LinearLayout) {
+        val card1 = card()
         card1.addView(TextView(this).apply {
-            text = "点📂导入本地接口文件,点「历史」看接口历史"; textSize = 12f
-            setTextColor(Color.parseColor("#999999"))
-            setPadding(0, dp(10), 0, 0)
-        })
-        // 接口历史默认藏起:点播页只剩输入框和保存加载,点「历史」才展开(开关切换/删除照旧)
-        val hb = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        histBox = hb
-        val sec = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        histSection = sec
-        sec.addView(TextView(this).apply {
             text = "接口历史(开关切换,🗑删除)"; textSize = 15f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(16), 0, dp(4))
+            setPadding(0, 0, 0, dp(8))
         })
-        sec.addView(hb)
-        card1.addView(sec)
+        val hb = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        histBox = hb
+        card1.addView(hb)
         body.addView(card1)
         renderHist()
     }
