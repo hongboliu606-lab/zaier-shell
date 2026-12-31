@@ -2008,21 +2008,32 @@ class MainActivity : Activity() {
             val vod = items[pos]
             val name = vod.optString("vod_name")
             val remarks = vod.optString("vod_remarks")
-            initial.text = name.trim().take(1).ifEmpty { "影" }
-            initial.textSize = when (cols) { 2 -> 56f; 4 -> 34f; else -> 44f }
-            initial.setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
-            remarksBar.text = remarks
-            remarksBar.visibility = if (remarks.isEmpty()) View.GONE else View.VISIBLE
+            val pic = vod.optString("vod_pic")
             val siteTag = vod.optString("_siteName")
-            nameBar.textSize = when (cols) { 2 -> 15f; 4 -> 12f; else -> 13.5f }
-            // 飞滑中长名先静止不抢帧,停稳重绑(notifyDataSetChanged)再滚
-            Ui.setNameMarquee(nameBar,
-                (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name,
-                colW, animate = !ImageLoader.deferLoads)
-            initial.visibility = View.VISIBLE
-            ImageLoader.load(iv, vod.optString("vod_pic")) { ok ->
-                if (ok) initial.visibility = View.INVISIBLE // 图到了藏占位字,少一层叠加绘制
+            // 同一格内容没变(停稳整表重绑/回收到同一条):文字跑马灯备注全不重设,
+            // 只补海报(飞滑延后的那张),免得整屏重绘闪一下、跑马灯从头滚。
+            val bindKey = "$cols|$siteTag|$name|$remarks|$pic"
+            if (cell.tag != bindKey) {
+                cell.tag = bindKey
+                val first = name.trim().take(1).ifEmpty { "影" }
+                if (initial.text.toString() != first) initial.text = first
+                initial.textSize = when (cols) { 2 -> 56f; 4 -> 34f; else -> 44f }
+                initial.setBackgroundColor(palette[abs(name.hashCode()) % palette.size])
+                if (remarksBar.text.toString() != remarks) remarksBar.text = remarks
+                val rv = if (remarks.isEmpty()) View.GONE else View.VISIBLE
+                if (remarksBar.visibility != rv) remarksBar.visibility = rv
+                nameBar.textSize = when (cols) { 2 -> 15f; 4 -> 12f; else -> 13.5f }
+                // 跑马灯一直滚:同名 setNameMarquee 内部不重启,别随飞滑开关 isSelected
+                Ui.setNameMarquee(nameBar,
+                    (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name, colW)
             }
+            val shown = ImageLoader.load(iv, pic) { ok ->
+                initial.visibility = if (ok) View.INVISIBLE else View.VISIBLE
+            }
+            // 已同步上图、或旧图还顶着(新图加载中):占位字藏起来不闪;
+            // 一张图都没有才露占位字。
+            initial.visibility =
+                if (shown || iv.drawable != null) View.INVISIBLE else View.VISIBLE
             return cell
         }
         private fun abs(v: Int) = if (v < 0) -v else v
