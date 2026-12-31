@@ -83,6 +83,17 @@ class DetailActivity : Activity() {
     private var badHandling = false
     private val triedLines = mutableSetOf<Int>()
     private var vodId = ""
+    // 列表上下文(主页/搜索带入):观看中按列表顺序切上一位/下一位主播,不用返回列表
+    private var siblings = listOf<Triple<String, String, String>>() // id/名字/海报
+    private var siblingIndex = -1
+    private var curPic = ""
+    private var curSiteName = ""
+    private var detailSeq = 0 // 快速连切主播时只认最后一次详情返回
+    private lateinit var favBtn: Button
+    private lateinit var sibRow: LinearLayout
+    private lateinit var prevSibBtn: Button
+    private lateinit var nextSibBtn: Button
+    private lateinit var lowerScroll: ScrollView
     private val saveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val saveRunnable = object : Runnable {
         override fun run() {
@@ -108,6 +119,10 @@ class DetailActivity : Activity() {
         if (autoNext && curEp + 1 < eps.size) {
             status.text = "自动播放下一集…"
             playEp(curLine, curEp + 1)
+        } else if (autoNext && eps.size <= 1 && siblingIndex + 1 < siblings.size) {
+            // 直播类单集播完(主播下播):自动切下一位,不用返回列表
+            status.text = "自动播放下一位…"
+            switchSiblingTo(siblingIndex + 1)
         } else {
             status.text = "已经是最后一集,播放完毕"
             Toast.makeText(this, "已经是最后一集,播放完毕", Toast.LENGTH_SHORT).show()
@@ -123,6 +138,17 @@ class DetailActivity : Activity() {
         vodId = intent.getStringExtra("vodId") ?: ""
         val vodName = intent.getStringExtra("vodName") ?: "详情"
         val siteName = intent.getStringExtra("siteName") ?: ""
+        curSiteName = siteName
+        curPic = intent.getStringExtra("pic") ?: ""
+        try {
+            val arr = JSONArray(intent.getStringExtra("siblings") ?: "[]")
+            siblings = (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                Triple(o.optString("id"), o.optString("name"), o.optString("pic"))
+            }
+        } catch (e: Exception) { }
+        siblingIndex = intent.getIntExtra("siblingIndex", -1)
+        if (siblingIndex !in siblings.indices) { siblings = emptyList(); siblingIndex = -1 }
         title = vodName
         val d = { v: Int -> Ui.dp(this, v) }
 
@@ -302,17 +328,38 @@ class DetailActivity : Activity() {
             // 简介不限行:下半部分可上拉滚动,剧情简介完整看
             setPadding(pad, d(4), pad, d(24))
         }
-        val favBtn = Ui.chip(this, if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏")
+        favBtn = Ui.chip(this, if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏")
         favBtn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
             setMargins(pad, d(6), 0, d(2)) }
         favBtn.setOnClickListener {
             Store.addFav(this, Store.item(key, vodId, titleView.text.toString(),
-                intent.getStringExtra("pic") ?: "", siteName,
+                curPic, curSiteName,
                 intent.getStringExtra("apiUrl") ?: "",
                 intent.getStringExtra("ext") ?: ""))
             favBtn.text = "★ 已收藏"
             Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
         }
+        // 上一位/下一位:按进详情前的列表顺序切(半糖等直播源换主播不用返回列表),
+        // 下一位按钮带名字,一眼知道换到谁;没有列表上下文(收藏/最近进的)不显示。
+        sibRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = if (siblings.size > 1) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(pad, d(8), pad, d(2)) }
+        }
+        prevSibBtn = Ui.chip(this, "‹ 上一位").apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(0, 0, d(10), 0) }
+            setOnClickListener { switchSibling(-1) }
+        }
+        nextSibBtn = Ui.chip(this, "下一位 ›").apply {
+            layoutParams = LinearLayout.LayoutParams(0, -2, 2f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setOnClickListener { switchSibling(1) }
+        }
+        sibRow.addView(prevSibBtn); sibRow.addView(nextSibBtn)
+        refreshSiblingBtns()
         // 下半部分(标题/站源/收藏/线路/选集/简介)装进可滚动区:
         // 上面播放屏大小位置不动,手指在下半部分上滑内容滚动,
         // 简介再长、选集再多都能拉着看完,不带动播放器。
@@ -320,11 +367,12 @@ class DetailActivity : Activity() {
             orientation = LinearLayout.VERTICAL
         }
         lower.addView(titleView); lower.addView(metaView); lower.addView(favBtn)
+        lower.addView(sibRow)
         lower.addView(status)
         lower.addView(lineLabel); lower.addView(lineScroll)
         lower.addView(epLabel); lower.addView(epScroll)
         lower.addView(introView)
-        val lowerScroll = ScrollView(this).apply {
+        lowerScroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
@@ -334,26 +382,105 @@ class DetailActivity : Activity() {
         Ui.applyBarInsets(root)
         setContentView(root)
 
-        
+        loadDetail()
+    }
 
+    /** 单集(直播类)叫上一位/下一位,多集叫上一个/下一个。 */
+    private fun sibWord(): String =
+        if (episodes.sumOf { it.size } <= 1) "位" else "个"
+
+    private fun refreshSiblingBtns() {
+        if (!::sibRow.isInitialized) return
+        sibRow.visibility = if (siblings.size > 1) View.VISIBLE else View.GONE
+        if (siblings.size <= 1) return
+        val w = sibWord()
+        val prev = siblings.getOrNull(siblingIndex - 1)
+        val next = siblings.getOrNull(siblingIndex + 1)
+        prevSibBtn.text = if (prev != null) "‹ 上一$w" else "已是第一$w"
+        prevSibBtn.alpha = if (prev != null) 1f else 0.45f
+        nextSibBtn.text = when {
+            next == null -> "已是最后一位".replace("位", w)
+            next.second.isNotEmpty() -> "下一$w:${next.second} ›"
+            else -> "下一$w ›"
+        }
+        nextSibBtn.alpha = if (next != null) 1f else 0.45f
+    }
+
+    private fun switchSibling(delta: Int) {
+        val target = siblingIndex + delta
+        if (target !in siblings.indices) {
+            Toast.makeText(this,
+                if (delta > 0) "已经是最后一位了" else "已经是第一位了",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        switchSiblingTo(target)
+    }
+
+    /** 观看中直接换到列表里另一条(主播):不返回列表,播放器实例复用。 */
+    private fun switchSiblingTo(idx: Int, keepUrl: String = "", keepPos: Long = 0L,
+                                keepPlaying: Boolean = true, keepEp: Int = 0) {
+        val sib = siblings.getOrNull(idx) ?: return
+        saveProgress()
+        siblingIndex = idx
+        vodId = sib.first
+        curPic = sib.third
+        if (sib.second.isNotEmpty()) {
+            titleView.text = sib.second
+            title = sib.second
+        }
+        favBtn.text = if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏"
+        status.text = "正在切换:${sib.second} …"
+        loadingView?.visibility = View.VISIBLE
+        curUrl = ""; curEp = -1; curLine = 0
+        flags = emptyList(); episodes = emptyList()
+        prefetchKey = ""; prefetchUrl = ""
+        lineRow.removeAllViews(); epRow.removeAllViews()
+        introView.text = ""
+        refreshSiblingBtns()
+        updateDetailTopTitle()
+        lowerScroll.smoothScrollTo(0, 0)
+        loadDetail(keepUrl, keepPos, keepPlaying, keepEp)
+    }
+
+    /**
+     * 拉当前 vodId 的详情并自动播放第一集。
+     * keepUrl 非空 = 全屏里已换好主播交回:接回同一播放器继续播,不重新解析不断缓冲。
+     */
+    private fun loadDetail(keepUrl: String = "", keepPos: Long = 0L,
+                           keepPlaying: Boolean = true, keepEp: Int = 0) {
+        val seq = ++detailSeq
         val args = JSONArray().put(JSONArray().put(vodId))
         SpiderManager.call(key, "detailContent", args) { result, err ->
+            if (seq != detailSeq || isFinishing || isDestroyed) return@call
             val vod = result?.optJSONArray("list")?.optJSONObject(0)
             if (vod == null) {
+                loadingView?.visibility = View.GONE
                 status.text = "详情加载失败: " + SpiderManager.resultError(result, err, "详情返回为空")
                 return@call
             }
-            titleView.text = vod.optString("vod_name", vodName)
+            titleView.text = vod.optString("vod_name", titleView.text.toString())
             title = titleView.text
             val remarks = vod.optString("vod_remarks")
-            if (remarks.isNotEmpty() && siteName.isEmpty()) metaView.text = remarks
+            if (remarks.isNotEmpty() && curSiteName.isEmpty()) metaView.text = remarks
             val intro = vod.optString("vod_content").trim()
             introView.text = if (intro.isNotEmpty()) "简介\n$intro" else ""
-            parseLines(vod)
+            parseLines(vod, autoPlay = keepUrl.isEmpty())
+            refreshSiblingBtns()
+            if (keepUrl.isNotEmpty() && episodes.isNotEmpty()) {
+                curEp = keepEp.coerceIn(0, maxOf(0, (episodes.getOrNull(curLine)?.size ?: 1) - 1))
+                showLine(curLine)
+                updateDetailTopTitle()
+                curUrl = keepUrl
+                curHeader = Ui.handedHeader.ifEmpty { curHeader }
+                status.text = "正在播放 " +
+                    (episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: "")
+                startInline(curUrl, curHeader, keepPos, autoPlay = keepPlaying)
+            }
         }
     }
 
-    private fun parseLines(vod: JSONObject) {
+    private fun parseLines(vod: JSONObject, autoPlay: Boolean = true) {
         flags = vod.optString("vod_play_from").split("$$$")
         episodes = vod.optString("vod_play_url").split("$$$").map { line ->
             line.split("#").filter { it.isNotEmpty() }.map { ep ->
@@ -364,8 +491,8 @@ class DetailActivity : Activity() {
             status.text = "没有可播放的集数"
             return
         }
-        showLine(0)
-        playEp(0, 0)
+        if (autoPlay) { showLine(0); playEp(0, 0) }
+        else showLine(curLine.coerceIn(0, maxOf(0, episodes.size - 1)))
     }
 
     private fun showLine(i: Int) {
@@ -578,9 +705,9 @@ class DetailActivity : Activity() {
         curFormat = format
         status.text = "正在播放 $epName"
         Store.addRecent(this, Store.item(key,
-            intent.getStringExtra("vodId") ?: "", titleView.text.toString(),
-            intent.getStringExtra("pic") ?: "",
-            intent.getStringExtra("siteName") ?: "",
+            vodId, titleView.text.toString(),
+            curPic,
+            curSiteName,
             intent.getStringExtra("apiUrl") ?: "",
             intent.getStringExtra("ext") ?: ""))
         val resumePos = if (pendingPos > 0) pendingPos
@@ -785,8 +912,13 @@ class DetailActivity : Activity() {
             putExtra("curLine", curLine)
             putExtra("epIndex", curEp)
             putExtra("vodId", vodId)
-            putExtra("pic", intent.getStringExtra("pic") ?: "")
-            putExtra("siteName", intent.getStringExtra("siteName") ?: "")
+            putExtra("pic", curPic)
+            putExtra("siteName", curSiteName)
+            putExtra("siblings", JSONArray().apply {
+                siblings.forEach { s -> put(JSONObject().apply {
+                    put("id", s.first); put("name", s.second); put("pic", s.third) }) }
+            }.toString())
+            putExtra("siblingIndex", siblingIndex)
             putExtra("vw", vw); putExtra("vh", vh)
         }, 1)
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
@@ -804,7 +936,13 @@ class DetailActivity : Activity() {
         val pos = data.getLongExtra("pos", 0L)
         val playing = data.getBooleanExtra("playing", true)
         wasPlaying = playing
-        if ((ep != curEp || line != curLine) && ep >= 0) {
+        val sibIdx = data.getIntExtra("siblingIndex", siblingIndex)
+        if (sibIdx != siblingIndex && sibIdx in siblings.indices) {
+            // 全屏里换了主播:详情页同步到新主播,接回同一播放器继续播
+            curLine = line
+            switchSiblingTo(sibIdx, keepUrl = data.getStringExtra("url") ?: "",
+                keepPos = pos, keepPlaying = playing, keepEp = ep)
+        } else if ((ep != curEp || line != curLine) && ep >= 0) {
             pendingPos = pos
             playEp(line, ep)
         } else if (Ui.handedPlayer != null) {
