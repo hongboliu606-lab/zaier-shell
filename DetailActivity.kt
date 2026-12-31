@@ -82,6 +82,7 @@ class DetailActivity : Activity() {
     private var lastHeaderJson: String? = null
     private var inPip = false
     private var pendingFullscreen = false
+    private var pendingKernel = ""
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
     // 拿到图片/坏清单的兜底链:0正常 1重新解析 2嗅探 3换线路,防死循环
@@ -569,7 +570,7 @@ class DetailActivity : Activity() {
     }
 
     private fun normTitle(t: String): String =
-        t.lowercase().replace(Regex("[\s\p{Punct}·・\-—_《》「」【】()（）]"), "")
+        t.lowercase().replace(Regex("[\\s\\p{Punct}·・\\-—_《》「」【】()（）]"), "")
 
     /**
      * 播不出来自动切源:同片名去其他源搜,标题完全对上自动切过去并提示;
@@ -999,7 +1000,14 @@ class DetailActivity : Activity() {
         exoListener?.let { exo.removeListener(it) }
         val l = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
+                if (Ui.isDecoderError(error) && curUrl.isNotEmpty()) {
+                    // 4K/蓝光 HEVC/杜比视界 EXO 解不了:自动全屏换 MPV 内核试
+                    status.text = "这个格式 EXO 解不了,换 MPV 内核播放…"
+                    Toast.makeText(this@DetailActivity,
+                        "换 MPV 内核播放", Toast.LENGTH_SHORT).show()
+                    pendingKernel = "mpv"
+                    goFullscreen()
+                } else if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
                     onBadStream(curLine, curEp, curFallback)
                 } else if (curFallback < 3) {
                     onBadStream(curLine, curEp, maxOf(curFallback, 2))
@@ -1162,6 +1170,7 @@ class DetailActivity : Activity() {
             }.toString())
             putExtra("siblingIndex", siblingIndex)
             putExtra("liveStreamer", isLiveStreamer())
+            if (pendingKernel.isNotEmpty()) putExtra("kernel", pendingKernel); pendingKernel = ""
             putExtra("vw", vw); putExtra("vh", vh)
         }, 1)
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
