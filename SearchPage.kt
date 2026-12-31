@@ -81,7 +81,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             setOnClickListener { cb.onBack() }
         })
         edit = EditText(context).apply {
-            hint = "关键字..."; setSingleLine(true); textSize = 20f
+            hint = Ui.t(context, "关键字..."); setSingleLine(true); textSize = 20f
             setTextColor(Color.WHITE); setHintTextColor(0xB3FFFFFF.toInt())
             background = null
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -111,7 +111,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             setOnClickListener { cb.onHome() }
         })
         top.addView(Button(context).apply {
-            text = "✨崽搜Ai搜"; isAllCaps = false
+            text = Ui.t(context, "✨崽搜Ai搜"); isAllCaps = false
             textSize = 16f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
             background = gradientCapsule(22)
@@ -120,7 +120,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             layoutParams = LayoutParams(-2, -2)
             setOnClickListener {
                 // Ai搜=全部站点一起搜
-                if (!global) { global = true; scopeBtn.text = "全局" }
+                if (!global) { global = true; scopeBtn.text = Ui.t(context, "全局") }
                 submit()
             }
         })
@@ -132,7 +132,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             setPadding(dp(4), dp(8), dp(0), dp(2))
         }
         statusTv = TextView(context).apply {
-            text = "输入片名开始搜索"; textSize = 13f
+            text = Ui.t(context, "输入片名开始搜索"); textSize = 13f
             setTextColor(0xE6FFFFFF.toInt()); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LayoutParams(0, -2, 1f)
@@ -143,7 +143,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
             setOnClickListener {
                 global = !global
-                text = if (global) "全局" else "本源"
+                text = Ui.t(context, if (global) "全局" else "本源")
                 submit() // 切范围立即按新范围重搜
             }
         }
@@ -238,7 +238,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
         stopBtn.visibility = GONE; progress.visibility = GONE
-        statusTv.text = "输入片名开始搜索"
+        statusTv.text = Ui.t(context, "输入片名开始搜索")
         suppressWatch = true; edit.setText(prefill)
         edit.setSelection(edit.text.length); suppressWatch = false
         showIdle()
@@ -433,12 +433,12 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         idleBox.removeAllViews()
         val history = historyList()
         if (history.isNotEmpty()) {
-            sectionTitle("历史", "清空") {
+            sectionTitle(Ui.t(context, "历史"), Ui.t(context, "清空")) {
                 prefs().edit().remove("search_history").apply(); showIdle()
             }
             addCapsules(history)
         }
-        sectionTitle("热搜")
+        sectionTitle(Ui.t(context, "热搜"))
         addCapsules(listOf("开心锤锤", "战狼2", "小猪佩奇全集", "欢迎来龙餐馆",
             "新猫和老鼠 第四季", "斗罗大陆", "庆余年", "繁花"))
     }
