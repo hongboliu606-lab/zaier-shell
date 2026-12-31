@@ -56,6 +56,17 @@ class DetailActivity : Activity() {
     private lateinit var detailRoot: LinearLayout
     private lateinit var danmakuLayer: FrameLayout
     private lateinit var detailTopBar: LinearLayout
+    private lateinit var qualityView: TextView // 小屏左上角真分辨率
+
+    private fun updateQuality(w: Int, h: Int) {
+        if (!::qualityView.isInitialized) return
+        val show = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getBoolean("show_quality", true)
+        if (show && w > 0 && h > 0) {
+            qualityView.text = "${w}×${h}"
+            qualityView.visibility = View.VISIBLE
+        } else if (!show) qualityView.visibility = View.GONE
+    }
     private lateinit var detailTopTitle: TextView
     private var detailTopShown = true
     private val detailHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -241,6 +252,18 @@ class DetailActivity : Activity() {
             setOnClickListener { showDetailMenu(); pokeDetailTop() }
         })
         playerBox.addView(detailTopBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        // 左上角画质(真分辨率):顶栏下方,不挡返回和剧名;开关在全屏底栏选集后面
+        qualityView = TextView(this).apply {
+            textSize = 12f; setTextColor(Color.WHITE)
+            setBackgroundColor(0x66000000)
+            setPadding(d(8), d(3), d(8), d(3))
+            visibility = View.GONE
+            isClickable = false
+        }
+        playerBox.addView(qualityView, FrameLayout.LayoutParams(-2, -2,
+            Gravity.TOP or Gravity.START).apply {
+            leftMargin = d(10); topMargin = d(52)
+        })
         // 点小屏切换顶栏显隐
         playerView.setOnClickListener { setDetailTop(!detailTopShown) }
         pokeDetailTop()
@@ -591,6 +614,7 @@ class DetailActivity : Activity() {
         AdFilter.consumeNotice()?.let {
             Toast.makeText(this, it, Toast.LENGTH_SHORT).show()
         }
+        exo.videoFormat?.let { updateQuality(it.width, it.height) }
         if (exo.playbackState == Player.STATE_READY) {
             curFallback = 0; triedLines.clear(); triedLines.add(curLine)
         }
@@ -614,6 +638,9 @@ class DetailActivity : Activity() {
                     loadingView?.visibility = View.GONE
                     status.text = Ui.plainPlayError(error)
                 }
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                updateQuality(videoSize.width, videoSize.height)
             }
             override fun onPlaybackStateChanged(state: Int) {
                 syncPlaybackUi(exo)
