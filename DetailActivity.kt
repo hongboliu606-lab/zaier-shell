@@ -362,7 +362,7 @@ class DetailActivity : Activity() {
         }
     }
 
-    private fun playEp(line: Int, epIdx: Int) {
+    private fun playEp(line: Int, epIdx: Int, attempt: Int = 0) {
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         if (line != curLine || epIdx != curEp) saveProgress()
@@ -370,7 +370,7 @@ class DetailActivity : Activity() {
         showLine(line)
         updateDetailTopTitle()
         // 预解析命中直接播
-        if (prefetchKey == "$line|$epIdx" && prefetchUrl.isNotEmpty() &&
+        if (attempt == 0 && prefetchKey == "$line|$epIdx" && prefetchUrl.isNotEmpty() &&
             System.currentTimeMillis() - prefetchAt < 10 * 60 * 1000) {
             curUrl = prefetchUrl; curHeader = prefetchHeader
             curFormat = prefetchFormat; prefetchKey = ""; prefetchUrl = ""
@@ -389,8 +389,17 @@ class DetailActivity : Activity() {
         SpiderManager.call(key, "playerContent", args) { result, err ->
             if (isFinishing || isDestroyed) return@call
             if (result == null) {
-                pendingFullscreen = false
-                status.text = "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空")
+                // 解析加强:失败自动重试一次;还失败且集地址是网页就嗅探兜底
+                if (attempt == 0) {
+                    status.text = "解析失败,自动重试 ${ep.first} …"
+                    detailHandler.postDelayed({ playEp(line, epIdx, 1) }, 600)
+                } else if (attempt == 1 && (ep.second.startsWith("http://") ||
+                        ep.second.startsWith("https://"))) {
+                    sniffFallback(line, epIdx, ep.first, ep.second, "{}")
+                } else {
+                    pendingFullscreen = false
+                    status.text = "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空")
+                }
                 return@call
             }
             val url = result.optString("url")
@@ -411,9 +420,15 @@ class DetailActivity : Activity() {
                     if (isFinishing || isDestroyed || token != sniffToken) return@sniff
                     sniffCancel = null
                     if (sniffed.isNullOrEmpty()) {
-                        pendingFullscreen = false
-                        loadingView?.visibility = View.GONE
-                        status.text = sniffErr ?: "嗅探失败,换一集或换个站试试"
+                        // 嗅探失败自动重新解析一次(换新地址再嗅),互相兜底
+                        if (attempt == 0) {
+                            status.text = "嗅探失败,重新解析 ${ep.first} …"
+                            playEp(line, epIdx, 1)
+                        } else {
+                            pendingFullscreen = false
+                            loadingView?.visibility = View.GONE
+                            status.text = sniffErr ?: "嗅探失败,换一集或换个站试试"
+                        }
                         return@sniff
                     }
                     playResolved(line, epIdx, ep.first, sniffed, headers,
@@ -423,6 +438,27 @@ class DetailActivity : Activity() {
             }
             playResolved(line, epIdx, ep.first, url, headerJson,
                 result.optString("format"))
+        }
+    }
+
+    /** 解析彻底失败时对集网页地址嗅探兜底。 */
+    private fun sniffFallback(line: Int, epIdx: Int, epName: String,
+                              pageUrl: String, headerJson: String) {
+        status.text = "解析失败,改嗅探 $epName …"
+        loadingView?.visibility = View.VISIBLE
+        sniffCancel?.invoke()
+        val token = ++sniffToken
+        sniffCancel = Sniffer.sniff(this, pageUrl, headerJson) { sniffed, headers, sniffErr ->
+            if (isFinishing || isDestroyed || token != sniffToken) return@sniff
+            sniffCancel = null
+            if (sniffed.isNullOrEmpty()) {
+                pendingFullscreen = false
+                loadingView?.visibility = View.GONE
+                status.text = sniffErr ?: "解析和嗅探都失败,换一集或换个站试试"
+                return@sniff
+            }
+            playResolved(line, epIdx, epName, sniffed, headers,
+                if (sniffed.contains(".m3u8", true)) "hls" else "")
         }
     }
 
