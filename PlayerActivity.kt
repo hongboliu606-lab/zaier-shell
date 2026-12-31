@@ -156,7 +156,7 @@ class PlayerActivity : Activity() {
         hideHint()
         centerHideRunnable?.let { handler.removeCallbacks(it) }
         centerIcon.animate().cancel(); centerIcon.alpha = 1f
-        centerIcon.setImageDrawable(PlayIcons.drawable(this, kind, 76, true))
+        centerIcon.setImageDrawable(PlayIcons.drawable(this, kind, 64, true))
         centerIcon.visibility = View.VISIBLE
         setCenterRowForHint(true) // 双击提示时隐藏中央三按钮,不重叠
         doubleTapHintUntil = System.currentTimeMillis() + 700
@@ -276,6 +276,11 @@ class PlayerActivity : Activity() {
         override val currentPosition get() = try {
             ((MPVLib.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong()
         } catch (e: Exception) { 0L }
+        override val bufferedPosition get() = try {
+            // demuxer-cache-time = 已缓存到的时间点(秒)
+            val t = MPVLib.getPropertyDouble("demuxer-cache-time") ?: -1.0
+            if (t > 0) (t * 1000).toLong() else -1L
+        } catch (e: Exception) { -1L }
         override fun play() { try { MPVLib.setPropertyBoolean("pause", false) } catch (e: Exception) { } }
         override fun pause() { try { MPVLib.setPropertyBoolean("pause", true) } catch (e: Exception) { } }
         override fun seekTo(pos: Long) {
@@ -291,6 +296,10 @@ class PlayerActivity : Activity() {
         override val isPlaying get() = try { p.isPlaying } catch (e: Exception) { false }
         override val duration get() = try { p.duration } catch (e: Exception) { 0L }
         override val currentPosition get() = try { p.currentPosition } catch (e: Exception) { 0L }
+        override val bufferedPosition get() = try {
+            val pct = p.bufferedPercentage
+            if (pct > 0 && p.duration > 0) p.duration * pct / 100 else -1L
+        } catch (e: Exception) { -1L }
         override fun play() { try { p.start() } catch (e: Exception) { } }
         override fun pause() { try { p.pause() } catch (e: Exception) { } }
         override fun seekTo(pos: Long) { try { p.seekTo(pos) } catch (e: Exception) { } }
@@ -386,14 +395,14 @@ class PlayerActivity : Activity() {
             setBackgroundColor(0x99000000.toInt())
             setPadding(d(2), d(2), d(2), d(2))
         }
-        topBar.addView(menuText("‹返回", 14f).apply {
+        topBar.addView(menuText("‹返回", 13f).apply {
             setPadding(d(4), d(8), d(2), d(8))
             maxLines = 1
             setOnClickListener { finish() }
         })
         // 剧名+集数跑马灯滚动,长了自动滚,不占满顶栏
         titleView = TextView(this).apply {
-            textSize = 15f; setTextColor(Color.WHITE); maxLines = 1
+            textSize = 14f; setTextColor(Color.WHITE); maxLines = 1
             isSingleLine = true
             ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
             marqueeRepeatLimit = -1
@@ -407,18 +416,18 @@ class PlayerActivity : Activity() {
         topBar.addView(titleView)
         fun topIcon(kind: Int, desc: String, click: () -> Unit): ImageView =
             ImageView(this).apply {
-                setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 24, false))
+                setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, 21, false))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = desc
-                setPadding(d(8), d(8), d(8), d(8))
-                layoutParams = LinearLayout.LayoutParams(d(40), d(44))
+                setPadding(d(7), d(8), d(7), d(8))
+                layoutParams = LinearLayout.LayoutParams(d(36), d(40))
                 setOnClickListener { click(); poke() }
             }
         // 顺序:投屏 -> 下载 -> 视频数据 -> 横竖屏 -> ⋮
         topBar.addView(topIcon(PlayIcons.CAST, "投屏") { doCast() })
         topBar.addView(topIcon(PlayIcons.DOWNLOAD, "下载") { doDownload() })
         topBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showVideoInfo() })
-        rotateBtn = menuText("竖屏", 13f).apply { setPadding(d(3), d(8), d(3), d(8)); maxLines = 1 }.apply {
+        rotateBtn = menuText("竖屏", 12f).apply { setPadding(d(3), d(8), d(3), d(8)); maxLines = 1 }.apply {
             setOnClickListener {
                 manualOrientation = true
                 landscape = !landscape
@@ -430,10 +439,10 @@ class PlayerActivity : Activity() {
             }
         }
         topBar.addView(rotateBtn)
-        topBar.addView(menuText("⋮", 20f).apply {
+        topBar.addView(menuText("⋮", 18f).apply {
             gravity = Gravity.CENTER
             setPadding(0, d(6), 0, d(6))
-            layoutParams = LinearLayout.LayoutParams(d(36), d(44))
+            layoutParams = LinearLayout.LayoutParams(d(32), d(40))
             setOnClickListener { showMenu(); poke() }
         })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -443,17 +452,17 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        prevBtn = circleBtn(PlayIcons.PREV, 52).apply {
+        prevBtn = circleBtn(PlayIcons.PREV, 56).apply {
             setOnClickListener { switchEp(epIndex - 1) }
         }
-        playBtn = circleBtn(PlayIcons.PAUSE, 68).apply {
+        playBtn = circleBtn(PlayIcons.PAUSE, 56).apply {
             setOnClickListener {
                 val p = ctl() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
                 refreshPlayBtn(); poke()
             }
         }
-        nextBtn = circleBtn(PlayIcons.NEXT, 52).apply {
+        nextBtn = circleBtn(PlayIcons.NEXT, 56).apply {
             setOnClickListener { switchEp(epIndex + 1) }
         }
         centerRow.addView(prevBtn)
@@ -472,10 +481,10 @@ class PlayerActivity : Activity() {
             setPadding(d(6), d(1), d(6), d(3))
         }
         fun menu(label: String, w: Float = 1f, click: () -> Unit): TextView =
-            menuText(label, 13f).apply {
+            menuText(label, 12f).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setPadding(d(2), d(4), d(2), d(5))
+                setPadding(d(2), d(5), d(2), d(6))
                 layoutParams = LinearLayout.LayoutParams(0, -2, w)
                 setOnClickListener { click(); poke() }
             }
@@ -491,7 +500,7 @@ class PlayerActivity : Activity() {
         // 锁定前面:收藏当前剧 / 循环↔顺序切换,图标位窄一点给文字项让宽
         favMenuBtn = menu(if (Store.isFav(this, key, vodId)) "★" else "☆", 0.7f) {
             toggleFav()
-        }.apply { textSize = 17f }
+        }.apply { textSize = 15f }
         menuRow.addView(favMenuBtn)
         // 三模式折叠一个图标:点一下顺序➡️→循环🔁→重播🔂→顺序,图标提示跟着变
         loopMenuBtn = menu(playModeIcon(), 0.7f) {
@@ -508,11 +517,11 @@ class PlayerActivity : Activity() {
                 "loop_one" -> "🔂 重播:播完重播这一集"
                 else -> "➡️ 顺序播放:播完自动下一集,最后一集停"
             }, Toast.LENGTH_SHORT).show()
-        }.apply { textSize = 15f }
+        }.apply { textSize = 14f }
         menuRow.addView(loopMenuBtn)
         // 原「刷新」位换锁定:🔓点按进🔒沉浸锁定(解锁键是右下角浮动🔒)
         menuRow.addView(menu("🔓", 0.7f) { setLocked(true) }
-            .apply { textSize = 15f })
+            .apply { textSize = 14f })
         bottomBox.addView(menuRow)
         root.addView(bottomBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -745,12 +754,12 @@ class PlayerActivity : Activity() {
     }
 
     private fun refreshPlayBtn() {
-        playBtn.setImageDrawable(PlayIcons.drawable(this, if (ctl()?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 68, true))
+        playBtn.setImageDrawable(PlayIcons.drawable(this, if (ctl()?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 56, true))
     }
 
     private fun refreshEpBtns() {
-        prevBtn.alpha = if (epIndex > 0) 1f else 0.35f
-        nextBtn.alpha = if (epIndex in 0 until episodes.size - 1) 1f else 0.35f
+        prevBtn.alpha = if (epIndex > 0) 1f else 0.55f // 第一集上一集淡一点但别太淡
+        nextBtn.alpha = if (epIndex in 0 until episodes.size - 1) 1f else 0.55f
         // 选集面板开着时同步高亮
         if (::panel.isInitialized && panelKind == "ep" && panel.visibility == View.VISIBLE) {
             panelKind = ""; togglePanel("ep")
