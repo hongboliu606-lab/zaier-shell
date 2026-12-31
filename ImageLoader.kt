@@ -2,7 +2,6 @@ package com.zaier.shell
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -27,17 +26,19 @@ object ImageLoader {
     fun setQuality(q: String) {
         if (q != quality) { quality = q; cache.evictAll() } // 换档清内存图,立即按新档重解
     }
-    /** 格子海报解码宽:按格子实际像素倍数,档位越高越清。 */
+    /** 格子海报解码宽:按格子实际像素倍数,档位越高越清。
+     *  归到固定档(540/720/1080/1440):以前每种格宽一个缓存键,
+     *  预取的图和格子要的对不上键,滑动时等于没缓存、张张重解闪占位。 */
     fun cellTargetW(cellW: Int): Int = when (quality) {
-        "saver" -> (cellW * 5 / 4).coerceIn(360, 540)
-        "hd" -> (cellW * 3).coerceIn(1080, 1440)
-        else -> (cellW * 2).coerceIn(720, 1080)
+        "saver" -> 540
+        "hd" -> if (cellW * 3 > 1260) 1440 else 1080
+        else -> if (cellW * 2 > 900) 1080 else 720
     }
     private fun bigTargetW() = when (quality) {
         "saver" -> 720; "hd" -> 1440; else -> 1080
     }
     private fun prefetchTargetW() = when (quality) {
-        "saver" -> 480; "hd" -> 1080; else -> 720
+        "saver" -> 540; "hd" -> 1080; else -> 720
     }
     // 同一地址只下载一次:大图背景/小海报/预取经常撞同一张图,重复下载是卡顿大头
     private val inFlight = java.util.concurrent.ConcurrentHashMap<String,
@@ -71,7 +72,7 @@ object ImageLoader {
     }
     /** 预取一批海报进缓存(列表出来先把前几屏图拉好,低优先级不抢可见图)。 */
     fun prefetch(urls: List<String>) {
-        for (raw in urls.take(12)) { // 预取只拉前一屏多,别和可见海报抢带宽
+        for (raw in urls.take(36)) { // 预取前几屏,低优先级线程不抢可见海报;滑过去时已在缓存不闪
             var u = raw.trim(); if (u.startsWith("//")) u = "https:$u"
             if (u.isEmpty() || u.startsWith("data:") ||
                 cache.get(cacheKey(u, prefetchTargetW())) != null) continue
@@ -209,40 +210,71 @@ object ImageLoader {
         return if (out != u) out else null
     }
 
-    fun load(iv: ImageView, url: String?, onResult: ((Boolean) -> Unit)? = null) {
-        iv.setImageBitmap(null)
-        iv.setBackgroundColor(Color.TRANSPARENT)
-        if (url.isNullOrEmpty()) { iv.tag = null; onResult?.invoke(false); return }
+    // 每个 ImageView 当前真正显示的是哪张图(tag 只记最后请求的地址,
+    // 飞滑延后/加载中时两者不一样)。只在主线程读写。
+    private val displayed = java.util.WeakHashMap<ImageView, String>()
+
+    /**
+     * 加载海报,返回 true=已同步显示(缓存命中/同图)。
+     * 防闪三条:同图已显示直接返回不重载;缓存命中同步上图不先清;
+     * 缓存没命中也不清回收格的旧图,新图到了直接换,中间不露占位闪一下。
+     * 只有真失败才清旧图露占位。
+     */
+    fun load(iv: ImageView, url: String?, onResult: ((Boolean) -> Unit)? = null): Boolean {
+        if (url.isNullOrEmpty()) {
+            iv.tag = null; displayed.remove(iv)
+            iv.setImageBitmap(null); onResult?.invoke(false); return false
+        }
         var u = url.trim()
         if (u.startsWith("//")) u = "https:$u"
         else if (!u.startsWith("http") && !u.startsWith("data:") &&
             u.contains(".") && !u.startsWith("/")) u = "https://$u" // 裸域名相对图补协议
+        if (iv.tag == u && displayed[iv] == u && iv.drawable != null) {
+            onResult?.invoke(true); return true // 同图已在显示,重绑不重载不闪
+        }
         iv.tag = u
-        // 格子实际像素x2解码:量不到宽按三列估,720~1080档
+        // 格子实际像素x2解码:量不到宽按三列估,归固定档
         val cellW = if (iv.width > 0) iv.width
             else iv.context.resources.displayMetrics.widthPixels / 3
         val targetW = cellTargetW(cellW)
         cache.get(cacheKey(u, targetW))?.let {
-            iv.setImageBitmap(it); onResult?.invoke(true); return
+            iv.setImageBitmap(it); displayed[iv] = u
+            onResult?.invoke(true); return true
         }
-        if (deferLoads) { onResult?.invoke(false); return } // 惯性滑动中先占位,停下重绑补图
+        // 别的档缓存里有这张图(预取/大图拉过):先同步显示它不闪占位,
+        // 档不够再后台补高清档,到了同图无缝换。
+        for (w in intArrayOf(1440, 1080, 720, 540)) {
+            if (w == targetW) continue
+            val hit = cache.get(cacheKey(u, w)) ?: continue
+            iv.setImageBitmap(hit); displayed[iv] = u
+            onResult?.invoke(true)
+            if (w < targetW && !deferLoads) requestBitmap(u, pool, targetW) { b ->
+                if (b != null && iv.tag == u) iv.setImageBitmap(b)
+            }
+            return true
+        }
+        if (deferLoads) { onResult?.invoke(false); return false } // 飞滑中不下载,旧图先顶着,停下重绑补
         requestBitmap(u, pool, targetW) { b ->
             if (iv.tag != u) return@requestBitmap
-            if (b != null) { iv.setImageBitmap(b); onResult?.invoke(true) }
-            else {
+            if (b != null) {
+                iv.setImageBitmap(b); displayed[iv] = u; onResult?.invoke(true)
+            } else {
+                // 真失败才清旧图露占位,免得错图一直顶着新标题
+                displayed.remove(iv); iv.setImageBitmap(null)
                 onResult?.invoke(false)
                 // 失败不永不重试:1.5秒后同一格还显示这张图就再拉一次
                 iv.postDelayed({
-                    if (iv.tag == u && cache.get(cacheKey(u, targetW)) == null &&
-                        !deferLoads)
+                    if (iv.tag == u && displayed[iv] != u && !deferLoads)
                         requestBitmap(u, pool, targetW) { b2 ->
                             if (b2 != null && iv.tag == u) {
-                                iv.setImageBitmap(b2); onResult?.invoke(true)
+                                iv.setImageBitmap(b2); displayed[iv] = u
+                                onResult?.invoke(true)
                             }
                         }
                 }, 1500)
             }
         }
+        return false
     }
 
     /** 异步拿海报 Bitmap(大图主页背景交叉淡入用):命中缓存立即回,回调在主线程。 */
