@@ -1226,7 +1226,7 @@ class MainActivity : Activity() {
                 sites = JSONArray(); curSite = null; curKey = ""
                 items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
-                siteNameTv.text = Ui.t(this, "未设置接口")
+                siteNameTv.text = Ui.t(this@MainActivity, "未设置接口")
                 status.text = "请先填接口地址"
                 dlg.dismiss(); showSetup()
             }
