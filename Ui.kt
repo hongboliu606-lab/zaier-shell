@@ -299,6 +299,9 @@ object Ui {
         "主页样式" to "Home Style",
         "下拉刷新" to "Pull Refresh",
         "长按一条可以删除" to "Long-press to delete",
+        "翻译开" to "Trans On", "翻译关" to "Trans Off",
+        "语音翻译" to "Voice Translate", "字幕翻译" to "Subtitle Translate",
+        "关闭全部" to "Turn All Off",
         "下拉刷新(主页顶部下拉刷新当前分类)" to "Pull to refresh home",
         "网格是普通海报墙,影院是全屏大海报+三排小海报" to "Grid wall / Cinema full-screen poster"
     )
