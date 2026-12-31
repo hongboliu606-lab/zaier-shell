@@ -170,14 +170,21 @@ object Ui {
         intArrayOf(Color.parseColor(theme.top), Color.parseColor(theme.mid),
             Color.parseColor(theme.bottom)))
 
-    /** 壁纸文件(壁纸页下载保存),存在则各页背景用它。 */
+    /** 壁纸文件(壁纸页下载/内置保存),存在则各页背景用它。 */
     fun wallpaperFile(ctx: Context) = java.io.File(ctx.filesDir, "wallpaper.jpg")
+
+    /** 本地图片壁纸文件(相册选图存壳子本地,单独存,换内置/主题不丢)。 */
+    fun localWallpaperFile(ctx: Context) =
+        java.io.File(ctx.filesDir, "wallpaper_local.jpg")
 
     /** 根布局背景:有壁纸用壁纸图(铺满裁切),否则主题渐变。 */
     fun applyBackground(ctx: Context, root: View) {
-        val f = wallpaperFile(ctx)
-        val use = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
-            .getBoolean("wallpaper_on", false)
+        val prefs = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        // wallpaper_source=local 用相册本地图,其余用下载/内置壁纸文件
+        val f = if (prefs.getString("wallpaper_source", "") == "local" &&
+            localWallpaperFile(ctx).exists()) localWallpaperFile(ctx)
+        else wallpaperFile(ctx)
+        val use = prefs.getBoolean("wallpaper_on", false)
         if (use && f.exists() && f.length() > 0) {
             try {
                 val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
@@ -212,6 +219,34 @@ object Ui {
             setColor(color)
             cornerRadius = dp(ctx, radiusDp).toFloat()
         }
+
+    /**
+     * 剧名一行显示:放得下居中,太长横滚跑马灯看全名(不省略号截断)。
+     * availPx 是这一行可用宽度;animate=false 时长名先静止(滑动飞掠中
+     * 别让一排跑马灯抢帧,停稳重绑时再滚)。同文重绑不重启滚动。
+     */
+    fun setNameMarquee(tv: TextView, text: String, availPx: Int,
+                       animate: Boolean = true) {
+        tv.isSingleLine = true; tv.maxLines = 1
+        val inner = availPx - tv.paddingLeft - tv.paddingRight
+        val tooLong = inner > 0 && tv.paint.measureText(text) > inner
+        if (!tooLong) {
+            if (tv.text.toString() != text) tv.text = text
+            tv.gravity = Gravity.CENTER
+            tv.ellipsize = android.text.TextUtils.TruncateAt.END
+            tv.isSelected = false
+            return
+        }
+        val same = tv.text.toString() == text &&
+            tv.ellipsize == android.text.TextUtils.TruncateAt.MARQUEE
+        if (!same) {
+            tv.text = text
+            tv.gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
+            tv.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            tv.marqueeRepeatLimit = -1
+        }
+        if (tv.isSelected != animate) tv.isSelected = animate
+    }
 
     fun roundStroke(radiusDp: Int, ctx: Context): GradientDrawable =
         GradientDrawable().apply {
