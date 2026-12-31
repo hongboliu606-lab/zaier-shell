@@ -217,6 +217,13 @@ class PlayerActivity : Activity() {
     private var curFallback = 0
     private var badHandling = false
     private val triedLines = mutableSetOf<Int>()
+    // 已出画面正常播过:中途短暂缓冲/报错先同线路重连,不马上切线路/切源
+    private var playedOk = false
+    private var stallSeq = 0 // 中途卡死看门狗序号
+    private var stallArmed = false
+    private var ijkBuffering = false
+    private var recoverTries = 0 // 中途报错同线路重连次数
+    private var lastRecoverAt = 0L
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
     private var vodId = ""
@@ -1399,6 +1406,7 @@ class PlayerActivity : Activity() {
         val ep = episodes.getOrNull(idx) ?: return
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         badHandling = false
+        playedOk = false; recoverTries = 0; stallSeq++; stallArmed = false
         curFallback = fallback
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(curLine)
@@ -1571,6 +1579,8 @@ class PlayerActivity : Activity() {
                 if (Ui.isDecoderError(error) && kernel == "exo") {
                     showHint("这个格式 EXO 解不了,换 MPV 内核…")
                     switchKernel("mpv")
+                } else if (playedOk) {
+                    recoverMidPlay() // 已正常播过:先重连,不马上换源
                 } else if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
                     onBadStream(epIndex, curFallback, ctl()?.currentPosition ?: 0L)
                 } else {
@@ -1603,8 +1613,12 @@ class PlayerActivity : Activity() {
                 }
                 if (state == Player.STATE_READY) {
                     watchSeq++
+                    playedOk = true; stallSeq++; stallArmed = false
                     curFallback = 0; triedLines.clear(); triedLines.add(curLine)
                 }
+                if (state == Player.STATE_BUFFERING &&
+                    player?.playWhenReady == true)
+                    armStallWatchdog() // 中途缓冲只挂长卡死判定,短暂缓冲不切
                 if (state == Player.STATE_ENDED) onEnded()
             }
         }
@@ -1614,7 +1628,69 @@ class PlayerActivity : Activity() {
     /**
      * 拿到图片/坏清单自动兜底:重新解析 -> 嗅探播放页 -> 换线路 -> 大白话。
      */
-    private fun onBadStream(idx: Int, fallback: Int, pos: Long) {
+    /** 中途卡死判定秒数:明显长于设定切换间隔(5~30秒 -> 45~90秒),
+     *  短暂缓冲不切源。 */
+    private fun stallLimitSec(): Int {
+        val w = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getInt("switch_interval_sec", 10)
+        return maxOf(w * 3, 45)
+    }
+
+    /** 已出画面后中途缓冲:卡满 stallLimitSec 且进度没动才切线路/切源。 */
+    private fun armStallWatchdog() {
+        if (!playedOk || stallArmed) return
+        stallArmed = true
+        val seq = ++stallSeq
+        val posAtStart = ctl()?.currentPosition ?: 0L
+        val limit = stallLimitSec()
+        handler.postDelayed({
+            if (seq != stallSeq || isFinishing || isDestroyed) return@postDelayed
+            stallArmed = false
+            val buffering = when (kernel) {
+                "ijk" -> ijkBuffering
+                "mpv" -> false // MPV 自带缓存重连,不挂卡死判定
+                else -> player?.playbackState == Player.STATE_BUFFERING &&
+                    player?.playWhenReady == true
+            }
+            val posNow = ctl()?.currentPosition ?: 0L
+            if (buffering && posNow <= posAtStart + 1000) {
+                showHint("卡住${limit}秒没动静,自动切下一条线路…")
+                onBadStream(epIndex, 2, posNow, "卡住${limit}秒没动静")
+            }
+        }, limit * 1000L)
+    }
+
+    /** 已出画面后中途报错(分片超时/地址失效等):先同线路原地重连2次,
+     *  还不行才进切线路/切源链并提示原因,不一报错就换源。 */
+    private fun recoverMidPlay() {
+        stallSeq++; stallArmed = false
+        val now = System.currentTimeMillis()
+        if (now - lastRecoverAt > 120_000) recoverTries = 0
+        val pos = ctl()?.currentPosition ?: 0L
+        if (recoverTries >= 2 || curUrl.isEmpty()) {
+            onBadStream(epIndex, 2, pos, "播放中断,重连几次还不行")
+            return
+        }
+        recoverTries++; lastRecoverAt = now
+        showHint("播放中断,正在重连(第${recoverTries}次)…")
+        val exo = player
+        val wantPlay = exo?.playWhenReady ?: true
+        handler.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            if (kernel == "exo" && exo != null && player === exo) {
+                try {
+                    exo.seekTo(pos); exo.prepare()
+                    if (wantPlay) exo.play()
+                } catch (e: Exception) {
+                    onBadStream(epIndex, 2, pos, "播放中断,重连失败")
+                }
+            } else {
+                startPlay(curUrl, curHeader, pos) // IJK 等:同地址保进度重开
+            }
+        }, 1500)
+    }
+
+    private fun onBadStream(idx: Int, fallback: Int, pos: Long, reason: String = "") {
         if (isFinishing || isDestroyed || badHandling) return
         if (idx !in episodes.indices || key.isEmpty()) {
             Toast.makeText(this, "播放失败:这个地址不是视频,换一集或换个线路试试",
@@ -1663,7 +1739,9 @@ class PlayerActivity : Activity() {
                 if (nextLine == null) {
                     badHandling = false
                     hideHint()
-                    Toast.makeText(this, "所有线路都放不出来,自动切别的源…",
+                    Toast.makeText(this,
+                        (if (reason.isNotEmpty()) "$reason," else "") +
+                            "所有线路都放不出来,自动切别的源…",
                         Toast.LENGTH_LONG).show()
                     autoSwitchBack = true
                     finish()
@@ -1674,7 +1752,8 @@ class PlayerActivity : Activity() {
                     if (target < 0) target = idx.coerceIn(0, line.second.size - 1)
                     val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
                         .getInt("switch_interval_sec", 10)
-                    showHint("这条线路放不出来,${waitSec}秒后自动切到「${line.first}」…")
+                    showHint((reason.ifEmpty { "这条线路放不出来" }) +
+                        ",${waitSec}秒后自动切到「${line.first}」…")
                     handler.postDelayed({
                         badHandling = false
                         curLine = nextLine; flag = line.first; episodes = line.second
@@ -1688,21 +1767,24 @@ class PlayerActivity : Activity() {
     private fun startPlay(url: String, headerJson: String, pos: Long) {
         // 图片地址不喂播放器,直接进兜底链
         if (Ui.isImageUrl(url)) { onBadStream(epIndex, curFallback, pos); return }
-        // 看门狗:到设定时间还没出画面才切下一条线路,不一报错就乱切
+        // 看门狗:到设定时间还没出画面才切下一条线路,不一报错就乱切;
+        // 已正常播过(换内核/刷新重开)改用长卡死判定,短暂缓冲不切
         val wseq = ++watchSeq
         val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
             .getInt("switch_interval_sec", 10)
+        val limitSec = if (playedOk) stallLimitSec() else waitSec
         handler.postDelayed({
             val ready = when (kernel) {
                 "ijk" -> (ijk?.videoWidth ?: 0) > 0
                 "mpv" -> mpvVideoW() > 0
-                else -> player?.playbackState == Player.STATE_READY
+                else -> player?.playbackState == Player.STATE_READY ||
+                    player?.playWhenReady == false // 暂停中不切
             }
             if (wseq == watchSeq && !isFinishing && !isDestroyed && !ready) {
-                showHint("${waitSec}秒还没出画面,自动切下一条线路…")
-                onBadStream(epIndex, 2, pos)
+                showHint("${limitSec}秒还没出画面,自动切下一条线路…")
+                onBadStream(epIndex, 2, pos, "${limitSec}秒还没出画面")
             }
-        }, waitSec * 1000L)
+        }, limitSec * 1000L)
         endedHandled = false
         if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
         if (kernel == "mpv") { startMpv(url, headerJson, pos); return }
@@ -1725,6 +1807,7 @@ class PlayerActivity : Activity() {
             player = handed; lastHeaderJson = headerJson
             playerView.player = handed
             attachExoListeners(handed)
+            if (handed.playbackState == Player.STATE_READY) playedOk = true
             handed.setPlaybackSpeed(speed)
             if (pos > 0 && kotlin.math.abs(handed.currentPosition - pos) > 2000)
                 handed.seekTo(pos)
@@ -1771,41 +1854,7 @@ class PlayerActivity : Activity() {
                         audioDecoder = decoderName
                     }
                 })
-                exo.addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        if (Ui.isDecoderError(error) && kernel == "exo") {
-                            showHint("这个格式 EXO 解不了,换 MPV 内核…")
-                            switchKernel("mpv")
-                        } else if (Ui.isBadStreamError(error) || Ui.isImageUrl(curUrl)) {
-                            onBadStream(epIndex, curFallback,
-                                ctl()?.currentPosition ?: 0L)
-                        } else {
-                            Toast.makeText(this@PlayerActivity,
-                                Ui.plainPlayError(error), Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    override fun onVideoSizeChanged(videoSize: VideoSize) {
-                        if (manualOrientation) return
-                        if (!getSharedPreferences("zaier", MODE_PRIVATE)
-                                .getBoolean("auto_orientation", true)) return
-                        var w = videoSize.width; var h = videoSize.height
-                        if (videoSize.unappliedRotationDegrees == 90 ||
-                            videoSize.unappliedRotationDegrees == 270) { val t = w; w = h; h = t }
-                        if (w <= 0 || h <= 0) return
-                        landscape = w >= h
-                        requestedOrientation = if (landscape)
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                        rotateBtn.text = if (landscape) "竖屏" else "横屏"
-                    }
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        refreshPlayBtn()
-                        if (isPlaying && controlsShown) poke()
-                    }
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == Player.STATE_ENDED) onEnded()
-                    }
-                })
+                // 监听只挂 attachExoListeners 一份,防报错重复处理
                 exo.setPlaybackSpeed(speed)
                 exo.setMediaItem(Ui.mediaItem(url, curFormat))
                 if (pos > 0) exo.seekTo(pos)
@@ -1851,9 +1900,16 @@ class PlayerActivity : Activity() {
             if (ijkSurface.holder.surface?.isValid == true)
                 p.setSurface(ijkSurface.holder.surface)
             p.setOnPreparedListener {
+                playedOk = true; watchSeq++ // 出画面了,取消看门狗
                 if (pos > 0) p.seekTo(pos)
                 try { p.setSpeed(speed) } catch (e: Exception) { }
                 p.start(); refreshPlayBtn(); poke()
+            }
+            p.setOnInfoListener { _, what, _ ->
+                // 701 缓冲开始 / 702 缓冲结束:中途只挂长卡死判定
+                if (what == 701) { ijkBuffering = true; armStallWatchdog() }
+                if (what == 702) { ijkBuffering = false; stallSeq++; stallArmed = false }
+                false
             }
             p.setOnVideoSizeChangedListener { _, w, h, _, _ ->
                 ijkVideoW = w; ijkVideoH = h; layoutIjk(); updateQuality(w, h)
@@ -1868,8 +1924,9 @@ class PlayerActivity : Activity() {
                 }
             }
             p.setOnErrorListener { _, _, _ ->
-                // IJK 分不清图片/清单坏,统一进兜底链(重新解析/嗅探/换线路)
-                onBadStream(epIndex, curFallback, pos)
+                // 已正常播过先同线路重连;没出过画面才进兜底链
+                if (playedOk) recoverMidPlay()
+                else onBadStream(epIndex, curFallback, pos)
                 true
             }
             p.setOnCompletionListener { refreshPlayBtn(); onEnded() }
