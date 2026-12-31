@@ -221,7 +221,8 @@ class PlayerActivity : Activity() {
     private var siblings = listOf<Triple<String, String, String>>() // id/名字/海报
     private var siblingIndex = -1
     private var liveStreamer = false
-    private var autoSwitchBack = false // 详情页判定:单集直播主播源才切上一位/下一位
+    private var autoSwitchBack = false
+    private var watchSeq = 0 // 详情页判定:单集直播主播源才切上一位/下一位
     private var curPic = ""
     private var sibSeq = 0 // 快速连切只认最后一次
     private lateinit var nextSibLabel: TextView // 中央按钮下方:下一位名字,可点
@@ -1570,6 +1571,7 @@ class PlayerActivity : Activity() {
                     Toast.makeText(this@PlayerActivity, it, Toast.LENGTH_SHORT).show()
                 }
                 if (state == Player.STATE_READY) {
+                    watchSeq++
                     curFallback = 0; triedLines.clear(); triedLines.add(curLine)
                 }
                 if (state == Player.STATE_ENDED) onEnded()
@@ -1655,6 +1657,21 @@ class PlayerActivity : Activity() {
     private fun startPlay(url: String, headerJson: String, pos: Long) {
         // 图片地址不喂播放器,直接进兜底链
         if (Ui.isImageUrl(url)) { onBadStream(epIndex, curFallback, pos); return }
+        // 看门狗:到设定时间还没出画面才切下一条线路,不一报错就乱切
+        val wseq = ++watchSeq
+        val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getInt("switch_interval_sec", 10)
+        handler.postDelayed({
+            val ready = when (kernel) {
+                "ijk" -> (ijk?.videoWidth ?: 0) > 0
+                "mpv" -> mpvVideoW() > 0
+                else -> player?.playbackState == Player.STATE_READY
+            }
+            if (wseq == watchSeq && !isFinishing && !isDestroyed && !ready) {
+                showHint("${waitSec}秒还没出画面,自动切下一条线路…")
+                onBadStream(epIndex, 2, pos)
+            }
+        }, waitSec * 1000L)
         endedHandled = false
         if (kernel == "ijk") { startIjk(url, headerJson, pos); return }
         if (kernel == "mpv") { startMpv(url, headerJson, pos); return }
