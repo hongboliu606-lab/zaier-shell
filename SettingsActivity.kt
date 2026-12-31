@@ -963,39 +963,61 @@ class SettingsActivity : Activity() {
                     .show()
             }
         })
-        // 图片(大小/清晰度)折叠,默认收起
-        cardP.addView(fold("🖼 图片") { box ->
-            box.addView(hintLabel("图片大小(首页网格列数)").apply {
+        // 图片板块:和别的折叠开关一样,标题+当前值,点开选大小/清晰度
+        run {
+            val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium",
+                "大 · 2列" to "large")
+            val qualityMap = mapOf("省流" to "saver", "标准" to "standard",
+                "高清" to "hd")
+            fun curSize() = sizeMap.entries.firstOrNull {
+                it.value == prefs().getString("poster_size", "medium") }?.key
+                ?: "中 · 3列"
+            fun curQuality() = qualityMap.entries.firstOrNull {
+                it.value == prefs().getString("image_quality", "standard") }?.key
+                ?: "标准"
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
+            val head = TextView(this).apply {
+                textSize = 15f; setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(16), 0, dp(6))
+            }
+            fun paintHead() {
+                val open = content.visibility == View.VISIBLE
+                head.text = Ui.t(this@SettingsActivity, "🖼 图片") + " · " +
+                    Ui.t(this@SettingsActivity, curSize()) + "/" +
+                    Ui.t(this@SettingsActivity, curQuality()) +
+                    if (open) "  ⌄" else "  ›"
+            }
+            head.setOnClickListener {
+                content.visibility =
+                    if (content.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                paintHead()
+            }
+            content.addView(hintLabel("图片大小(首页网格列数)").apply {
                 setPadding(0, dp(8), 0, dp(8)) })
-            val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium", "大 · 2列" to "large")
-            val curSize = sizeMap.entries.firstOrNull {
-                it.value == prefs().getString("poster_size", "medium") }?.key ?: "中 · 3列"
-            box.addView(choiceRow(sizeMap.keys.toList(), curSize) { pick ->
+            content.addView(choiceRow(sizeMap.keys.toList(), curSize()) { pick ->
                 prefs().edit().putString("poster_size", sizeMap[pick]).apply()
-                Toast.makeText(this, "图片大小:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+                paintHead()
+                Toast.makeText(this, "图片大小:$pick,回主页生效",
+                    Toast.LENGTH_SHORT).show()
             })
-            box.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
+            content.addView(hintLabel("图片显示清晰度(省流省流量,高清最清晰)").apply {
                 setPadding(0, dp(16), 0, dp(8)) })
-            val qualityMap = mapOf("省流" to "saver", "标准" to "standard", "高清" to "hd")
-            val curQuality = qualityMap.entries.firstOrNull {
-                it.value == prefs().getString("image_quality", "standard") }?.key ?: "标准"
-            box.addView(choiceRow(qualityMap.keys.toList(), curQuality) { pick ->
+            content.addView(choiceRow(qualityMap.keys.toList(), curQuality()) { pick ->
                 val v = qualityMap[pick] ?: "standard"
                 prefs().edit().putString("image_quality", v).apply()
                 ImageLoader.setQuality(v)
-                Toast.makeText(this, "图片清晰度:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+                paintHead()
+                Toast.makeText(this, "图片清晰度:$pick,回主页生效",
+                    Toast.LENGTH_SHORT).show()
             })
-        })
-        // 壁纸折叠,默认收起,展开后点按钮进壁纸页
-        cardP.addView(fold("🌆 壁纸") { box ->
-            box.addView(Ui.chip(this, "🖼 壁纸图片", true).apply {
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                    setMargins(0, dp(8), 0, 0) }
-                setOnClickListener {
-                    startActivity(Intent(this@SettingsActivity,
-                        WallpaperActivity::class.java)) }
-            })
-        })
+            paintHead()
+            cardP.addView(head); cardP.addView(content)
+        }
+        // 个性设置里不再重复壁纸板块(设置页壁纸单独行保留)
         body.addView(cardP)
     }
 
