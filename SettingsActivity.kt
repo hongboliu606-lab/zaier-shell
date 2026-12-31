@@ -1,5 +1,5 @@
 package com.zaier.shell
-// 设置页(大图主页开关已去掉,主页就是普通网格)
+// 设置页(主页样式网格/大图在个性设置里切换,默认网格)
 
 import android.app.Activity
 import android.content.Intent
@@ -761,7 +761,16 @@ class SettingsActivity : Activity() {
         }
         body.addView(cardT)
         val cardP = card()
-        cardP.addView(hintLabel("图片大小(首页网格列数)"))
+        cardP.addView(hintLabel("主页样式(网格是普通海报墙,大图是全屏大海报+三排小海报)"))
+        val styleMap = mapOf("网格" to "grid", "大图" to "big")
+        val curStyle = styleMap.entries.firstOrNull {
+            it.value == prefs().getString("home_style", "grid") }?.key ?: "网格"
+        cardP.addView(choiceRow(styleMap.keys.toList(), curStyle) { pick ->
+            prefs().edit().putString("home_style", styleMap[pick]).apply()
+            Toast.makeText(this, "主页样式:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+        })
+        cardP.addView(hintLabel("图片大小(首页网格列数)").apply {
+            setPadding(0, dp(16), 0, dp(8)) })
         val sizeMap = mapOf("小 · 4列" to "small", "中 · 3列" to "medium", "大 · 2列" to "large")
         val curSize = sizeMap.entries.firstOrNull {
             it.value == prefs().getString("poster_size", "medium") }?.key ?: "中 · 3列"
