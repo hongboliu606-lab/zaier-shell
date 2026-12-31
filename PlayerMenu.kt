@@ -65,7 +65,7 @@ object PlayerMenu {
             setPadding(d(6), d(10), d(6), d(10))
         }
         box.addView(TextView(act).apply {
-            text = if (host.playing) "播放菜单" else "功能菜单"
+            text = Ui.t(act, if (host.playing) "播放菜单" else "功能菜单")
             textSize = 17f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
             setPadding(d(14), d(4), d(14), d(10))
@@ -78,7 +78,7 @@ object PlayerMenu {
             setPadding(d(14), d(2), d(14), d(8))
         }
         speedRow.addView(TextView(act).apply {
-            text = "倍速"; textSize = 15f; setTextColor(Color.WHITE)
+            text = Ui.t(act, "倍速"); textSize = 15f; setTextColor(Color.WHITE)
             setPadding(0, 0, d(10), 0)
         })
         val speedChips = ArrayList<TextView>()
@@ -136,15 +136,15 @@ object PlayerMenu {
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             }
             mid.addView(TextView(act).apply {
-                text = label; textSize = 16f; setTextColor(Color.WHITE)
+                text = Ui.t(act, label); textSize = 16f; setTextColor(Color.WHITE)
             })
             if (sub.isNotEmpty()) mid.addView(TextView(act).apply {
-                text = sub; textSize = 12f; setTextColor(0xB3FFFFFF.toInt())
+                text = Ui.t(act, sub); textSize = 12f; setTextColor(0xB3FFFFFF.toInt())
                 setPadding(0, d(2), 0, 0)
             })
             r.addView(mid)
             val valueTv = TextView(act).apply {
-                text = value(); textSize = 14f
+                text = Ui.t(act, value()); textSize = 14f
                 setTextColor(0xCCFFFFFF.toInt()); maxLines = 1
             }
             r.addView(valueTv)
