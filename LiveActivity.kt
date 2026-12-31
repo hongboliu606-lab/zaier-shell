@@ -574,7 +574,6 @@ class LiveActivity : Activity() {
                     }
                     cause = cause.cause
                 }
-                val codeText = if (httpCode > 0) " HTTP $httpCode" else ""
                 // 1) 格式猜错先换一种再试
                 if (!formatRetried && httpCode == 0) {
                     formatRetried = true
@@ -585,7 +584,7 @@ class LiveActivity : Activity() {
                 val altUas = listOf("bingcha", "okhttp/4.12.0")
                 if (uaRetry < altUas.size && altUas[uaRetry] != ch.ua) {
                     val ua = altUas[uaRetry++]
-                    status.text = "播放失败$codeText,换 UA 重试: ${ch.name}"
+                    status.text = "这台播不了,换个方式重试: ${ch.name}"
                     status.visibility = View.VISIBLE
                     startLive(ch, liveFormat(ch.url), ua)
                     return
@@ -594,7 +593,7 @@ class LiveActivity : Activity() {
                 val altIdx = channels.indexOfFirst {
                     it.name == ch.name && it.url !in triedUrls }
                 if (altIdx >= 0) {
-                    status.text = "播放失败$codeText,换线路: ${ch.name}" +
+                    status.text = "这台播不了,换线路: ${ch.name}" +
                         "(${channels[altIdx].group})"
                     status.visibility = View.VISIBLE
                     handler.postDelayed({
@@ -604,7 +603,7 @@ class LiveActivity : Activity() {
                     return
                 }
                 failStreak++
-                status.text = "播放失败(${error.errorCodeName}$codeText): ${ch.name}" +
+                status.text = "播放失败: ${ch.name}" +
                     if (failStreak < 10) ",自动换下一台…" else ",点屏幕换个台试试"
                 status.visibility = View.VISIBLE
                 if (failStreak < 10 && channels.size > 1)
