@@ -1381,6 +1381,9 @@ class PlayerActivity : Activity() {
                 if (isPlaying && controlsShown) poke()
             }
             override fun onPlaybackStateChanged(state: Int) {
+                AdFilter.consumeNotice()?.let {
+                    Toast.makeText(this@PlayerActivity, it, Toast.LENGTH_SHORT).show()
+                }
                 if (state == Player.STATE_READY) {
                     curFallback = 0; triedLines.clear(); triedLines.add(curLine)
                 }
