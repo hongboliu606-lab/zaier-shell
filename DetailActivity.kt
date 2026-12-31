@@ -85,6 +85,7 @@ class DetailActivity : Activity() {
     private var lastHeaderJson: String? = null
     private var inPip = false
     private var pendingFullscreen = false
+    private var epTapArmed = "" // 选集第一下只选集小屏播,第二下点同一集才全屏
     private var pendingKernel = ""
     private var sniffCancel: (() -> Unit)? = null
     private var sniffToken = 0
@@ -786,8 +787,20 @@ class DetailActivity : Activity() {
                 setMargins(0, 0, 0, Ui.dp(this@DetailActivity, 8))
             }
             btn.setOnClickListener {
-                if (i == curLine && idx == curEp && curUrl.isNotEmpty()) goFullscreen()
-                else { pendingFullscreen = true; playEp(i, idx) }
+                val key = "$i|$idx"
+                if (epTapArmed == key && i == curLine && idx == curEp) {
+                    // 第二下点同一集:确认切换大屏(还在解析就解析完再进)
+                    if (curUrl.isNotEmpty()) goFullscreen()
+                    else pendingFullscreen = true
+                } else {
+                    // 第一一下只确认选哪一集,小屏播,不直接切大屏
+                    epTapArmed = key
+                    pendingFullscreen = false
+                    if (i != curLine || idx != curEp) playEp(i, idx)
+                    else android.widget.Toast.makeText(this@DetailActivity,
+                        "已选${ep.first},再点一次全屏",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
             epRow.addView(btn)
         }
