@@ -249,14 +249,15 @@ object Ui {
                 LeastRecentlyUsedCacheEvictor(CacheTrim.EXO_CAP),
                 StandaloneDatabaseProvider(ctx)).also { exoCache = it }
         } catch (e: Exception) { null }
-        if (cache == null) return upstream
-        return CacheDataSource.Factory()
+        if (cache == null) return AdFilter.wrap(ctx, upstream)
+        // 去广告过滤包在缓存外层:m3u8 清单先摘广告段再喂播放器
+        return AdFilter.wrap(ctx, CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
             // 不再边播边写盘:每段分片落盘+64MB封顶淘汰在慢闪存上拖缓冲;
             // 已有缓存仍可读,小屏<->全屏交接靠内存缓冲不断,封顶不变。
             .setCacheWriteDataSinkFactory(null)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR))
     }
 
     /** 设置页清缓存前释放播放缓存,免得删了目录索引还占着。 */
