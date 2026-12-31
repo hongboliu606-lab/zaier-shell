@@ -176,7 +176,7 @@ class MainActivity : Activity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(14), dp(2)) // 上下恢复收紧前;右侧图标组往左让一点
+            setPadding(dp(10), dp(6), dp(6), dp(2)) // 右侧收一点,源名区域拉大
         }
         topBar.addView(Ui.logo(this, 28).apply {
             setOnClickListener { showHistoryPicker() } // 点图标弹历史接口切换
@@ -184,7 +184,9 @@ class MainActivity : Activity() {
         siteNameTv = TextView(this).apply {
             text = "加载中…"; textSize = 17f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // 源名跑马灯横滚显示全名,不再只剩省略号
+            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1; isSelected = true; isSingleLine = true
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(dp(10), 0, dp(4), 0) }
             setOnClickListener { showSitePicker() }
@@ -195,20 +197,9 @@ class MainActivity : Activity() {
             text = sym; textSize = size; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER; includeFontPadding = false
             setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(36))
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(36))
             setOnClickListener { act() }
         }
-        // 主页样式切换:网格顶栏点「大图」进大图主页,大图页左上点「网格」回来
-        topBar.addView(TextView(this).apply {
-            text = "大图"; textSize = 13f; setTextColor(Color.WHITE)
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER; includeFontPadding = false
-            background = Ui.round(0x55000000, 14, this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(30)).apply {
-                setMargins(0, 0, dp(2), 0) }
-            contentDescription = "切换大图主页"
-            setOnClickListener { setHomeStyle(big = true) }
-        })
         topBar.addView(iconBtn("🔍", 16f) { openSearchPage() }) // 独立搜索页面
         topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
@@ -437,7 +428,7 @@ class MainActivity : Activity() {
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(3), dp(14), dp(5))
+            setPadding(dp(10), dp(3), dp(10), dp(5))
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
@@ -449,14 +440,15 @@ class MainActivity : Activity() {
                 setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
                 if (selected) background = Ui.round(Color.WHITE, 16, this@MainActivity)
                 setPadding(0, dp(2), 0, dp(2))
-                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(8), 0, dp(8), 0) }
                 setOnClickListener { act() }
             }
         bottom.addView(navBtn("🎬", "影视", true) {
-            // 已在影视主页(网格/大图样式由顶栏切换键决定),不重置列表和滚动位置
+            // 已在网格影视主页,不重置列表和滚动位置
         })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
+        bottom.addView(navBtn("🖼", "大图", false) { setHomeStyle(big = true) })
         root.addView(bottom)
         Ui.applyBarInsets(root)
         // 右下漏斗悬浮钮:当前分类有细分类筛选时才显示
@@ -477,9 +469,10 @@ class MainActivity : Activity() {
             override fun onNearEnd() = loadMore()
             override fun onHome() = exitBigHome() // 切回网格主页(记住样式选择)
             override fun onNav(label: String) {
-                // 大图底部导航照咱们自己的:影视/直播/设置
+                // 大图底部导航四图标:影视回网格/直播/设置/大图(当前)
                 when (label) {
-                    "影视" -> Unit // 已在大图影视主页,停在当前选中海报不回顶部
+                    "影视" -> exitBigHome() // 点影视回网格主页
+                    "大图" -> Unit // 已在大图页,停在当前选中海报
                     "直播" -> startActivity(Intent(this@MainActivity, LiveActivity::class.java))
                     "设置" ->
                         startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
