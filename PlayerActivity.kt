@@ -82,7 +82,7 @@ class PlayerActivity : Activity() {
     private lateinit var lockBtn: TextView // 🔒锁定后右下角浮动解锁键
     private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
     private lateinit var favMenuBtn: TextView  // ☆/★收藏当前剧
-    private lateinit var qualityView: TextView // 左上角真分辨率(画质显示)
+    private lateinit var resLabel: TextView // 左上角真分辨率(画质显示)
     private lateinit var qualityBtn: TextView  // 底栏选集后面的画质开关
     private var showQuality = true
     private var qualityW = 0
@@ -91,11 +91,11 @@ class PlayerActivity : Activity() {
     /** 画质显示:真分辨率,拿不到就不显示不造假;开关记住。 */
     private fun updateQuality(w: Int, h: Int) {
         if (w > 0 && h > 0) { qualityW = w; qualityH = h }
-        if (!::qualityView.isInitialized) return
+        if (!::resLabel.isInitialized) return
         if (showQuality && qualityW > 0 && qualityH > 0) {
-            qualityView.text = "${qualityW}×${qualityH}"
-            qualityView.visibility = View.VISIBLE
-        } else qualityView.visibility = View.GONE
+            resLabel.text = "${qualityW}×${qualityH}"
+            resLabel.visibility = View.VISIBLE
+        } else resLabel.visibility = View.GONE
     }
     private lateinit var loopMenuBtn: TextView // 播放模式三合一图标,点一下换一个
     // order顺序(下一集,末集停)/loop_all循环(末集回第1集)/loop_one重播(单集循环)
@@ -470,19 +470,19 @@ class PlayerActivity : Activity() {
         })
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         // 左上角画质(真分辨率):在顶栏下方,不挡返回和剧名
-        qualityView = TextView(this).apply {
+        resLabel = TextView(this).apply {
             textSize = 12f; setTextColor(Color.WHITE)
             setBackgroundColor(0x66000000)
             setPadding(d(8), d(3), d(8), d(3))
             visibility = View.GONE
             isClickable = false
         }
-        root.addView(qualityView, FrameLayout.LayoutParams(-2, -2,
+        root.addView(resLabel, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.START).apply {
             leftMargin = d(10); topMargin = d(10)
         })
         // 控制层在时画质往下拉避开顶栏,藏起来回左上角(顺滑移动不跳)
-        qualityView.translationY = Ui.dp(this, 42).toFloat()
+        resLabel.translationY = Ui.dp(this, 42).toFloat()
         updateQuality(intent.getIntExtra("vw", 0), intent.getIntExtra("vh", 0))
 
         // 中间:上一集 / 播放暂停 / 下一集 大圆按钮
@@ -600,11 +600,11 @@ class PlayerActivity : Activity() {
                 @Suppress("DEPRECATION") right = insets.systemWindowInsetRight
             }
             topBar.setPadding(d(6) + left, d(4) + top, d(6) + right, d(4))
-            if (::qualityView.isInitialized) {
-                (qualityView.layoutParams as FrameLayout.LayoutParams).apply {
+            if (::resLabel.isInitialized) {
+                (resLabel.layoutParams as FrameLayout.LayoutParams).apply {
                     leftMargin = d(10) + left; topMargin = d(10) + top
                 }
-                qualityView.requestLayout()
+                resLabel.requestLayout()
             }
             bottomBox.setPadding(left, 0, right, bottom)
             (panel.layoutParams as FrameLayout.LayoutParams).apply {
@@ -868,8 +868,8 @@ class PlayerActivity : Activity() {
         controlsShown = show
         val v = if (show) View.VISIBLE else View.GONE
         topBar.visibility = v; bottomBox.visibility = v
-        if (::qualityView.isInitialized) {
-            qualityView.animate()
+        if (::resLabel.isInitialized) {
+            resLabel.animate()
                 .translationY(if (show) Ui.dp(this, 42).toFloat() else 0f)
                 .setDuration(250)
                 .setInterpolator(android.view.animation.DecelerateInterpolator())
