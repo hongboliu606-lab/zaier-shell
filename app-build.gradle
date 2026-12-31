@@ -73,4 +73,8 @@ dependencies {
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     // 真二维码生成(网盘扫码登录线路:夸父/优汐/嘟嘟等 guard 调 QRCode.createBitmap)
     implementation 'com.google.zxing:core:3.5.3'
+    // 语音翻译插件:Vosk 离线识别(模型首次开启时下载,不进包)+ ML Kit 离线翻译
+    implementation 'com.alphacephei:vosk-android:0.3.47@aar'
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+    implementation 'com.google.mlkit:translate:17.0.3'
 }
