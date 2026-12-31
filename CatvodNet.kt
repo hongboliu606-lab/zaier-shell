@@ -13,6 +13,11 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.Proxy
+import java.net.URL
+import java.net.UnknownHostException
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
@@ -46,6 +51,68 @@ class OkResult(
 const val DEFAULT_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+/**
+ * 安全 DNS:系统 DNS 查不到时用国内 DoH(阿里/腾讯)兜底解析。
+ * FongMi 的 safeDns 就是干这个的;以前咱直接 Dns.SYSTEM,
+ * 详情域名被污染/查不到时 jar 请求直接连接超时,别的壳能出咱出不来。
+ */
+object SafeDns : Dns {
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+
+    override fun lookup(hostname: String): List<InetAddress> {
+        try {
+            val sys = Dns.SYSTEM.lookup(hostname)
+            if (sys.isNotEmpty()) return sys
+        } catch (e: Exception) { /* 落到 DoH */ }
+        return doh(hostname) ?: throw UnknownHostException(hostname)
+    }
+
+    /** DoH 优先解析(重试换路用,治系统 DNS 返回污染 IP 连不上)。 */
+    fun lookupDohFirst(hostname: String): List<InetAddress> =
+        doh(hostname) ?: Dns.SYSTEM.lookup(hostname)
+
+    fun doh(hostname: String): List<InetAddress>? {
+        if (hostname.all { it.isDigit() || it == '.' }) return null
+        cache[hostname]?.let {
+            if (System.currentTimeMillis() - it.first < 5 * 60 * 1000) return it.second
+        }
+        for (base in listOf("https://dns.alidns.com/resolve",
+                            "https://doh.pub/dns-query")) {
+            try {
+                val url = URL("$base?name=$hostname&type=A")
+                // 先直连(国内 DoH 直连通),不通再走系统默认连接
+                for (conn in listOf(
+                        url.openConnection(Proxy.NO_PROXY) as HttpURLConnection,
+                        url.openConnection() as HttpURLConnection)) {
+                    try {
+                        conn.connectTimeout = 4000; conn.readTimeout = 4000
+                        conn.setRequestProperty("Accept", "application/dns-json")
+                        if (conn.responseCode != 200) continue
+                        val txt = conn.inputStream.bufferedReader().readText()
+                        val ips = Regex("\"data\"\\s*:\\s*\"([0-9.]+)\"")
+                            .findAll(txt).map { it.groupValues[1] }
+                            .filter { it.count { c -> c == '.' } == 3 }
+                            .distinct().toList()
+                        if (ips.isNotEmpty()) {
+                            val addrs = ips.map { InetAddress.getByName(it) }
+                            cache[hostname] = System.currentTimeMillis() to addrs
+                            return addrs
+                        }
+                    } catch (e: Exception) { } finally { conn.disconnect() }
+                }
+            } catch (e: Exception) { }
+        }
+        return null
+    }
+}
+
+/** DoH 优先的 Dns(连接超时重试换路时用)。 */
+object DohFirstDns : Dns {
+    override fun lookup(hostname: String): List<InetAddress> =
+        SafeDns.lookupDohFirst(hostname)
+}
+
 
 /** URL 里的空格/中文等非法字符百分号编码,okhttp Builder.url 遇之直接抛。 */
 fun normalizeUrl(url: String): String {
@@ -124,16 +191,19 @@ class OkRequest(
             if (method.equals("POST", true)) builder.post(body ?: FormBody.Builder().build())
             else builder.get()
             var lastErr: Throwable? = null
-            for (attempt in 0..1) {
+            // 三轮:原 client -> 换路 client(系统代理+DoH优先,治直连不通/DNS污染)
+            // -> 原 client 再试。饭太硬瓜子详情就是直连超时、换路才通。
+            val clients = listOf(client, OkHttp.altClient(), client)
+            for (attempt in clients.indices) {
                 try {
-                    return client.newCall(builder.build()).execute().use { resp ->
+                    return clients[attempt].newCall(builder.build()).execute().use { resp ->
                         val map = resp.headers().toMultimap()
                         respHeader?.putAll(map)
                         OkResult(resp.code(), resp.body()?.string() ?: "", map)
                     }
                 } catch (e: Throwable) {
                     lastErr = e
-                    if (attempt == 0) Thread.sleep(300)
+                    if (attempt < clients.size - 1) Thread.sleep(300)
                 }
             }
             throw lastErr ?: IOException("request failed")
@@ -189,10 +259,30 @@ class OkHttp {
         fun get(): OkHttp = instance
 
         @JvmStatic
-        fun dns(): Dns = Spider.safeDns()
+        fun dns(): Dns = SafeDns
 
         @JvmStatic
-        fun safeDns(): Dns = Spider.safeDns()
+        fun safeDns(): Dns = SafeDns
+
+        @Volatile private var altClientCache: OkHttpClient? = null
+        @Volatile private var altProxyFp: String? = null
+
+        /** 换路 client:走系统代理(不直连优先)+DoH 优先解析,连接失败重试用。 */
+        @JvmStatic
+        fun altClient(): OkHttpClient {
+            val fp = ShellProxy.fingerprint()
+            altClientCache?.let { if (altProxyFp == fp) return it }
+            synchronized(this) {
+                altClientCache?.let { if (altProxyFp == fp) return it }
+                val b = getBuilder().dns(DohFirstDns)
+                val cfg = ShellProxy.current
+                if (cfg != null) b.proxy(cfg.javaProxy())
+                else ShellProxy.systemSelector()?.let { b.proxySelector(it) }
+                val c = b.build()
+                altClientCache = c; altProxyFp = fp
+                return c
+            }
+        }
 
         // 共享 client 按代理指纹缓存:设置里改了代理,下次取 client 自动重建
         @Volatile private var sharedClient: OkHttpClient? = null
