@@ -295,7 +295,9 @@ object Ui {
         "复制全部" to "Copy All", "复制地址" to "Copy URL",
         "视频数据" to "Video Info", "菜单" to "Menu",
         "语言已切换" to "Language switched",
-        "重置 App" to "Reset App"
+        "重置 App" to "Reset App",
+        "主页样式" to "Home Style",
+        "网格是普通海报墙,大图是全屏大海报+三排小海报" to "Grid wall / full-screen poster"
     )
 
     /** 翻界面文字:中文模式原样;英文模式查词典+常见前缀,查不到原样。 */
