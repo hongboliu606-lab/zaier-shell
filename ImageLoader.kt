@@ -21,6 +21,24 @@ object ImageLoader {
     private val prefetchPool = Executors.newFixedThreadPool(2) // 预取低优先级,不抢可见图
     /** 快速滑动(惯性)中:新海报先不下载,停下再补,滑动跟手不掉帧。 */
     @Volatile var deferLoads: Boolean = false
+    /** 显示清晰度(个性设置):saver省流 / standard标准(默认,偏清晰) / hd高清。 */
+    @Volatile var quality: String = "standard"
+        private set
+    fun setQuality(q: String) {
+        if (q != quality) { quality = q; cache.evictAll() } // 换档清内存图,立即按新档重解
+    }
+    /** 格子海报解码宽:按格子实际像素倍数,档位越高越清。 */
+    fun cellTargetW(cellW: Int): Int = when (quality) {
+        "saver" -> (cellW * 5 / 4).coerceIn(360, 540)
+        "hd" -> (cellW * 3).coerceIn(1080, 1440)
+        else -> (cellW * 2).coerceIn(720, 1080)
+    }
+    private fun bigTargetW() = when (quality) {
+        "saver" -> 720; "hd" -> 1440; else -> 1080
+    }
+    private fun prefetchTargetW() = when (quality) {
+        "saver" -> 480; "hd" -> 1080; else -> 720
+    }
     // 同一地址只下载一次:大图背景/小海报/预取经常撞同一张图,重复下载是卡顿大头
     private val inFlight = java.util.concurrent.ConcurrentHashMap<String,
         MutableList<(Bitmap?) -> Unit>>()
@@ -42,6 +60,8 @@ object ImageLoader {
     /** 各页 onCreate 调:海报磁盘缓存目录(重进/重启秒出图)。 */
     fun init(ctx: android.content.Context) {
         diskDir = java.io.File(ctx.cacheDir, "posters").apply { mkdirs() }
+        quality = ctx.getSharedPreferences("zaier", android.content.Context.MODE_PRIVATE)
+            .getString("image_quality", "standard") ?: "standard"
     }
     private val writeCount = java.util.concurrent.atomic.AtomicInteger(0)
     /** 海报落盘后偶尔压一次:封顶48MB,删最旧的,免得越攒越大。 */
@@ -54,8 +74,8 @@ object ImageLoader {
         for (raw in urls.take(12)) { // 预取只拉前一屏多,别和可见海报抢带宽
             var u = raw.trim(); if (u.startsWith("//")) u = "https:$u"
             if (u.isEmpty() || u.startsWith("data:") ||
-                cache.get(cacheKey(u, 720)) != null) continue
-            requestBitmap(u, prefetchPool, 720) { }
+                cache.get(cacheKey(u, prefetchTargetW())) != null) continue
+            requestBitmap(u, prefetchPool, prefetchTargetW()) { }
         }
     }
 
@@ -99,7 +119,8 @@ object ImageLoader {
                         } else {
                             // 地址里带小尺寸参数的图床:先试大图地址,失败回原地址
                             var bytes = ByteArray(0)
-                            val big = upgradeThumbUrl(u, targetW)
+                            val big = if (quality == "saver") null
+                                else upgradeThumbUrl(u, targetW)
                             if (big != null) {
                                 try { bytes = fetch(big) } catch (e: Exception) { }
                                 if (decode(bytes, targetW) == null) bytes = ByteArray(0)
@@ -173,12 +194,12 @@ object ImageLoader {
      *  签名地址改了可能失效,调用方失败自动回原地址。 */
     private fun upgradeThumbUrl(u: String, targetW: Int): String? {
         var out = u
-        val param = Regex("([?&](?:w|width|size|thumb|resize)=)(\d+)")
+        val param = Regex("([?&](?:w|width|size|thumb|resize)=)(\\d+)")
         out = param.replace(out) { m ->
             val v = m.groupValues[2].toIntOrNull() ?: 0
             if (v in 1 until targetW) m.groupValues[1] + targetW else m.value
         }
-        val suffix = Regex("_(\d{2,4})x(\d{2,4})(?=\.)")
+        val suffix = Regex("_(\\d{2,4})x(\\d{2,4})(?=\\.)")
         out = suffix.replace(out) { m ->
             val w = m.groupValues[1].toIntOrNull() ?: 0
             val h = m.groupValues[2].toIntOrNull() ?: 0
@@ -200,7 +221,7 @@ object ImageLoader {
         // 格子实际像素x2解码:量不到宽按三列估,720~1080档
         val cellW = if (iv.width > 0) iv.width
             else iv.context.resources.displayMetrics.widthPixels / 3
-        val targetW = (cellW * 2).coerceIn(720, 1080)
+        val targetW = cellTargetW(cellW)
         cache.get(cacheKey(u, targetW))?.let {
             iv.setImageBitmap(it); onResult?.invoke(true); return
         }
@@ -229,8 +250,8 @@ object ImageLoader {
         if (url.isNullOrEmpty()) { cb(null); return }
         var u = url.trim()
         if (u.startsWith("//")) u = "https:$u"
-        cache.get(cacheKey(u, 1080))?.let { cb(it); return }
-        requestBitmap(u, pool, 1080, cb)
+        cache.get(cacheKey(u, bigTargetW()))?.let { cb(it); return }
+        requestBitmap(u, pool, bigTargetW(), cb)
     }
 
     /** dx158系图床(91/黄果等)整图AES-128-CBC加密,密钥固定藏在站点crypto-worker.js里;
