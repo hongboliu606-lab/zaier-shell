@@ -988,6 +988,17 @@ class SettingsActivity : Activity() {
         switchSection("全屏按视频比例自动横竖屏", "auto_orientation")
         switchSection("播完自动播放下一集", "auto_next")
         switchSection("记忆播放进度(下次续播)", "resume_play")
+        // 切换时间间隔:一条线路放不出来等几秒自动切下一条/切源
+        val curInterval = prefs().getInt("switch_interval_sec", 10)
+        section("⏱ 切换时间间隔", "${curInterval}秒") { box, setCur ->
+            box.addView(hintLabel("自动切线路/切源等待秒数"))
+            box.addView(choiceRow(listOf("5秒", "10秒", "15秒", "30秒"),
+                "${curInterval}秒") { v ->
+                prefs().edit().putInt("switch_interval_sec",
+                    v.removeSuffix("秒").toInt()).apply()
+                setCur(v)
+            })
+        }
     }
 
     // ---------- 插件(设置页单独一栏,只留已接入的) ----------
@@ -1023,6 +1034,10 @@ class SettingsActivity : Activity() {
         pluginRow(cardP, "🔤 OCR 插件", "✅ 已接入 · 选图识字提取接口地址",
             "ML Kit 中文文字识别(离线,模型随包)。点下面「OCR 选图识字」选一张" +
             "截图/图片,识别出的文字和网址可复制;识别到网址可一键设为点播接口。")
+        pluginRow(cardP, "🔳 二维码插件", "✅ 已接入 · 网盘扫码登录线路出码",
+            "ZXing core 3.5.3(纯 Java,约 0.5MB,本地生成不联网)。\n" +
+            "夸父/优汐/嘟嘟等网盘线路需要扫码登录时,壳子生成真二维码弹窗," +
+            "扫好点重试播放;以前是空白图根本扫不了。")
         val ocrBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, 0)
