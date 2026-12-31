@@ -318,16 +318,7 @@ class SettingsActivity : Activity() {
             (if (prefs().getBoolean("direct_first", true)) "开" else "关") +
                 " · 代理 " + ShellProxy.summary(this)) {
             showPanel("直连优先") { panelDirect(it) } }
-        menuRow("下拉刷新",
-            if (prefs().getBoolean("pull_refresh", true)) "开" else "关") {
-            val now = !prefs().getBoolean("pull_refresh", true)
-            prefs().edit().putBoolean("pull_refresh", now).apply()
-            Toast.makeText(this,
-                if (now) "下拉刷新已开:主页顶部下拉刷新当前分类/推荐"
-                else "下拉刷新已关",
-                Toast.LENGTH_SHORT).show()
-            showMain()
-        }
+        // 下拉刷新开关已挪进个性设置,设置主页不再单独占一栏
         val dlN = Downloader.downloadingCount()
         menuRow("下载", if (dlN > 0) "$dlN 个下载中" else "") {
             showPanel("下载") { panelDownload(it) } }
@@ -806,6 +797,8 @@ class SettingsActivity : Activity() {
             prefs().edit().putString("home_style", styleMap[pick]).apply()
             Toast.makeText(this, "主页样式:$pick,回主页生效", Toast.LENGTH_SHORT).show()
         })
+        // 下拉刷新开关(从设置主页挪进来,功能/记住选择不变)
+        cardP.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)", "pull_refresh", true))
         // 折叠区:默认收起,点标题展开,再点收起
         fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
             val wrap = LinearLayout(this).apply {
@@ -1283,11 +1276,17 @@ class SettingsActivity : Activity() {
     }
 
     // ---------- 代理:壳子单独代理(http/socks5) ----------
-    /** 直连优先面板:开关 + 代理设置(收进来,点开才显示)。 */
+    /** 直连优先面板:两个小板块(直连开关/壳子代理)都折叠,默认收起,点标题展开。 */
     private fun panelDirect(body: LinearLayout) {
         val c = card()
         val on = prefs().getBoolean("direct_first", true)
-        c.addView(Ui.chip(this, if (on) "直连优先:开(点关)" else "直连优先:关(点开)", on).apply {
+        val (head1, arrow1) = foldHead(
+            "直连优先开关(现在${if (on) "开" else "关"})")
+        val box1 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        head1.setOnClickListener { toggleFold(box1, arrow1) }
+        c.addView(head1); c.addView(box1)
+        box1.addView(Ui.chip(this, if (on) "直连优先:开(点关)" else "直连优先:关(点开)", on).apply {
             setOnClickListener {
                 val now = !prefs().getBoolean("direct_first", true)
                 prefs().edit().putBoolean("direct_first", now).apply()
@@ -1300,14 +1299,18 @@ class SettingsActivity : Activity() {
                 showPanel("直连优先") { panelDirect(it) }
             }
         })
-        c.addView(hintLabel("开:不走系统代理、DoH 解析、连接重置自动重试换镜像;关:跟随系统代理。下方可填壳子自己的代理。").apply {
+        box1.addView(hintLabel("开:不走系统代理、DoH 解析、连接重置自动重试换镜像;关:跟随系统代理。下方可填壳子自己的代理。").apply {
             setPadding(0, dp(8), 0, 0) })
+        val (head2, arrow2) = foldHead("壳子代理")
+        val box2 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        head2.setOnClickListener { toggleFold(box2, arrow2) }
+        c.addView(head2); c.addView(box2)
+        panelProxy(box2)
         body.addView(c)
-        panelProxy(body)
     }
 
-    private fun panelProxy(body: LinearLayout) {
-        val cardP = card()
+    private fun panelProxy(cardP: LinearLayout) {
         cardP.addView(hintLabel("填代理地址,壳子的接口/源/直播/海报/更新/播放都走它," +
             "别的软件不受影响。格式:http://主机:端口、socks5://账号:密码@主机:端口," +
             "只填 主机:端口 默认 http。"))
@@ -1412,7 +1415,6 @@ class SettingsActivity : Activity() {
             "IJK 内核只支持 http 代理,EXO 都支持。本地地址永远直连。" +
             "注意:全局 VPN 代理软件开着时流量仍走它,在代理软件里把崽播设直连/绕过才真直连。").apply {
             setPadding(0, dp(12), 0, 0) })
-        body.addView(cardP)
     }
 
     // ---------- DoH:见 showDohDialog 单选弹窗 ----------
