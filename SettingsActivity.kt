@@ -992,7 +992,7 @@ class SettingsActivity : Activity() {
         val curInterval = prefs().getInt("switch_interval_sec", 10)
         section("⏱ 切换时间间隔", "${curInterval}秒") { box, setCur ->
             box.addView(hintLabel("自动切线路/切源等待秒数"))
-            box.addView(choiceRow(listOf("5秒", "10秒", "15秒", "30秒"),
+            box.addView(choiceRow(listOf("5秒", "10秒", "15秒", "20秒", "30秒"),
                 "${curInterval}秒") { v ->
                 prefs().edit().putInt("switch_interval_sec",
                     v.removeSuffix("秒").toInt()).apply()
