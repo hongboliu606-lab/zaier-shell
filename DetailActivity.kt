@@ -1121,6 +1121,7 @@ class DetailActivity : Activity() {
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(Ui.audioAttributes(), true)
             .setLoadControl(Ui.loadControl())
+            .setRenderersFactory(VoiceTranslate.renderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(
                 Ui.cachedFactory(this, httpFactory))).build()
             .also { exo ->
