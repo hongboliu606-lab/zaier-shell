@@ -187,7 +187,7 @@ class DetailActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, screenW * 9 / 16)
         playerBox.addView(playerView, FrameLayout.LayoutParams(-1, -1))
         val fullBtn = Button(this).apply {
-            text = "⛶ 全屏"; isAllCaps = false; textSize = 15f
+            text = Ui.t(this@DetailActivity, "⛶ 全屏"); isAllCaps = false; textSize = 15f
             setTextColor(Color.WHITE)
             background = Ui.roundStroke(20, this@DetailActivity)
             setPadding(d(18), d(6), d(18), d(6)); minHeight = 0; minimumHeight = 0
@@ -747,7 +747,7 @@ class DetailActivity : Activity() {
             }
         }
         if (::lineLabel.isInitialized)
-            lineLabel.text = if (n > 1) "线路（共${n}条）" else "线路"
+            lineLabel.text = Ui.t(this, if (n > 1) "线路（共${n}条）" else "线路")
         detailOk = episodes.any { it.isNotEmpty() }
         refreshSiblingBtns()
         if (episodes.all { it.isEmpty() }) {
@@ -799,9 +799,10 @@ class DetailActivity : Activity() {
         if (!::epLabel.isInitialized) return
         val eps = episodes.getOrNull(curLine) ?: emptyList()
         val cur = eps.getOrNull(curEp)?.first ?: ""
-        epLabel.text = (if (epExpanded) "▾ 选集" else "▸ 选集") +
+        epLabel.text = (if (epExpanded) "▾ " else "▸ ") +
+            Ui.t(this, "选集") +
             (if (cur.isNotEmpty()) " · $cur" else "") +
-            (if (eps.size > 1) "（共${eps.size}集）" else "")
+            (if (eps.size > 1) Ui.t(this, "（共${eps.size}集）") else "")
     }
 
     private fun playEp(line: Int, epIdx: Int, attempt: Int = 0, fallback: Int = 0) {
