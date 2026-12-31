@@ -104,7 +104,10 @@ class SiteActivity : Activity() {
         moreBtn.setOnClickListener { if (!searching) loadCategory(curTid, curPage + 1, true) }
         grid.setOnItemClickListener { _, _, pos, _ ->
             val vod = items.getOrNull(pos) ?: return@setOnItemClickListener
+            val (sibJson, sibIdx) = Ui.siblingsJson(items, vod)
             startActivity(Intent(this, DetailActivity::class.java).apply {
+                putExtra("siblings", sibJson)
+                putExtra("siblingIndex", sibIdx)
                 putExtra("key", key)
                 putExtra("vodId", vod.optString("vod_id"))
                 putExtra("vodName", vod.optString("vod_name"))
