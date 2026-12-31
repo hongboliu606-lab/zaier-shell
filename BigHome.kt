@@ -66,7 +66,8 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private val navViews = mutableMapOf<String, TextView>()
     private var navSelected = "大图"
     private var programmaticSelect = false // 点上下排/网格定位时,滚动联动不抢选中
-    private val cells = mutableListOf<FrameLayout>()
+    private val cells = mutableListOf<View>()
+    private val cellNames = mutableListOf<TextView>()
     private val borders = mutableListOf<View>()
     private val cellImages = mutableListOf<ImageView>()
     private val cellPics = mutableListOf<String>()
@@ -255,13 +256,13 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             val rowR = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(-2, if (r == 1) dp(118) else dp(82))
+                layoutParams = LinearLayout.LayoutParams(-2, if (r == 1) dp(120) else dp(88))
             }
             rows.add(rowR); rowsBox.addView(rowR)
         }
         strip = StripScroll(context).apply {
             isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(-1, dp(284))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(296))
             addView(rowsBox)
             onScrollCb = { x -> onStripScroll(x) }
             onSettle = { snapToNearest() }
@@ -335,7 +336,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         val firstId = items[0].optString("vod_id") + "|" + items[0].optString("vod_name")
         val append = firstId == renderedFirstId && items.size >= renderedCount
         if (!append) {
-            rows.forEach { it.removeAllViews() }; cells.clear(); borders.clear()
+            rows.forEach { it.removeAllViews() }; cells.clear(); cellNames.clear(); borders.clear()
             cellImages.clear(); cellPics.clear(); cellLoaded.clear()
             renderedCount = 0; selected = minOf(1, items.size - 1) // 中间排第一张
         }
@@ -371,9 +372,12 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         val name = vod.optString("vod_name")
         val mid = i % 3 == 1 // 中间排大海报,上下排小海报
         val posterW = if (mid) cellW else dp(54)
-        val posterH = if (mid) cellH else dp(74)
-        val cell = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(cellW, posterH).apply {
+        val posterH = if (mid) cellH else dp(70)
+        // 海报在上、剧名在下面单独一行(同网格卡片),长名横滚
+        val cell = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(cellW, posterH + dp(16)).apply {
                 setMargins(dp(6), 0, dp(6), 0) }
             setOnClickListener {
                 if (i == selected) cb.onOpen(i)
@@ -414,13 +418,24 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         }
         poster.addView(border)
         cell.addView(poster)
+        val nameTv = TextView(context).apply {
+            textSize = if (mid) 11f else 10.5f
+            setTextColor(Color.WHITE)
+            setShadowLayer(5f, 0f, 2f, 0xAA000000.toInt())
+            setPadding(dp(2), 0, dp(2), 0)
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(cellW, dp(16))
+        }
+        // 先静止,updateBorders 只让选中附近几张滚,免得满屏跑马灯拖卡横滑
+        Ui.setNameMarquee(nameTv, name, cellW, animate = false)
+        cell.addView(nameTv)
         rows[i % 3].addView(cell)
         // cells/borders 按下标对齐:追加顺序即下标顺序
         while (cells.size < i) {
-            cells.add(cell); borders.add(border)
+            cells.add(cell); cellNames.add(nameTv); borders.add(border)
             cellImages.add(posterIv); cellPics.add(""); cellLoaded.add(true)
         }
-        cells.add(cell); borders.add(border)
+        cells.add(cell); cellNames.add(nameTv); borders.add(border)
         cellImages.add(posterIv); cellPics.add(vod.optString("vod_pic"))
         cellLoaded.add(false)
     }
@@ -502,11 +517,21 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
                 setStroke(dp(2), Color.WHITE)
             } else null
         }
+        // 长剧名只滚选中附近几张,远处静止,横滑不被跑马灯拖卡
+        for (i in cellNames.indices) {
+            val tv = cellNames[i]
+            val want = abs(i - selected) <= 6 &&
+                tv.ellipsize == android.text.TextUtils.TruncateAt.MARQUEE
+            if (tv.isSelected != want) tv.isSelected = want
+        }
     }
 
     private fun updateInfo(i: Int, animate: Boolean) {
         val vod = items.getOrNull(i) ?: return
-        titleTv.text = vod.optString("vod_name")
+        // 大标题:短名居中,太长横滚看全名(给评分留位)
+        val titleAvail = resources.displayMetrics.widthPixels - dp(110)
+        titleTv.maxWidth = titleAvail
+        Ui.setNameMarquee(titleTv, vod.optString("vod_name"), titleAvail)
         val score = vod.optString("vod_score").ifEmpty { vod.optString("vod_douban_score") }
         scoreTv.text = if (score.isNotEmpty() && score != "0" && score != "0.0") "★ $score" else ""
         scoreTv.visibility = if (scoreTv.text.isEmpty()) View.GONE else View.VISIBLE
