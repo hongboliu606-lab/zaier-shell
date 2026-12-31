@@ -89,6 +89,7 @@ class DetailActivity : Activity() {
     private var curPic = ""
     private var curSiteName = ""
     private var detailSeq = 0 // 快速连切主播时只认最后一次详情返回
+    private var detailOk = false // 详情加载成功才可能显示上一位/下一位
     private lateinit var favBtn: Button
     private lateinit var sibRow: LinearLayout
     private lateinit var prevSibBtn: Button
@@ -119,7 +120,7 @@ class DetailActivity : Activity() {
         if (autoNext && curEp + 1 < eps.size) {
             status.text = "自动播放下一集…"
             playEp(curLine, curEp + 1)
-        } else if (autoNext && eps.size <= 1 && siblingIndex + 1 < siblings.size) {
+        } else if (autoNext && isLiveStreamer() && siblingIndex + 1 < siblings.size) {
             // 直播类单集播完(主播下播):自动切下一位,不用返回列表
             status.text = "自动播放下一位…"
             switchSiblingTo(siblingIndex + 1)
@@ -343,7 +344,7 @@ class DetailActivity : Activity() {
         // 下一位按钮带名字,一眼知道换到谁;没有列表上下文(收藏/最近进的)不显示。
         sibRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            visibility = if (siblings.size > 1) View.VISIBLE else View.GONE
+            visibility = View.GONE // 详情出来确认是单集直播主播源后才显示
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(pad, d(8), pad, d(2)) }
         }
@@ -385,15 +386,27 @@ class DetailActivity : Activity() {
         loadDetail()
     }
 
-    /** 单集(直播类)叫上一位/下一位,多集叫上一个/下一个。 */
-    private fun sibWord(): String =
-        if (episodes.sumOf { it.size } <= 1) "位" else "个"
+    /**
+     * 上一位/下一位只给半糖这类单集直播主播源:详情加载成功、每条线路只有一集,
+     * 且站名/key/线路名/集名带直播主播特征。普通影视(多集/单集电影)、
+     * 详情加载失败时都不显示,免得瓜子这类普通站也冒出换主播按钮。
+     */
+    private fun isLiveStreamer(): Boolean {
+        if (!detailOk) return false
+        val maxEps = episodes.maxOfOrNull { it.size } ?: 0
+        if (maxEps != 1) return false
+        val hay = (curSiteName + " " + key + " " + flags.joinToString(" ") + " " +
+            episodes.flatten().joinToString(" ") { it.first }).lowercase()
+        return listOf("直播", "主播", "半糖", "bantang", "pandalive", "cam4",
+            "chaturbate", "stripchat", "myfreecams", "live").any { hay.contains(it) }
+    }
 
     private fun refreshSiblingBtns() {
         if (!::sibRow.isInitialized) return
-        sibRow.visibility = if (siblings.size > 1) View.VISIBLE else View.GONE
-        if (siblings.size <= 1) return
-        val w = sibWord()
+        sibRow.visibility = if (siblings.size > 1 && isLiveStreamer())
+            View.VISIBLE else View.GONE
+        if (siblings.size <= 1 || !isLiveStreamer()) return
+        val w = "位"
         val prev = siblings.getOrNull(siblingIndex - 1)
         val next = siblings.getOrNull(siblingIndex + 1)
         prevSibBtn.text = if (prev != null) "‹ 上一$w" else "已是第一$w"
@@ -432,6 +445,7 @@ class DetailActivity : Activity() {
         favBtn.text = if (Store.isFav(this, key, vodId)) "★ 已收藏" else "☆ 收藏"
         status.text = "正在切换:${sib.second} …"
         loadingView?.visibility = View.VISIBLE
+        detailOk = false
         curUrl = ""; curEp = -1; curLine = 0
         flags = emptyList(); episodes = emptyList()
         prefetchKey = ""; prefetchUrl = ""
@@ -449,6 +463,7 @@ class DetailActivity : Activity() {
      */
     private fun loadDetail(keepUrl: String = "", keepPos: Long = 0L,
                            keepPlaying: Boolean = true, keepEp: Int = 0) {
+        detailOk = false; refreshSiblingBtns()
         val seq = ++detailSeq
         val args = JSONArray().put(JSONArray().put(vodId))
         SpiderManager.call(key, "detailContent", args) { result, err ->
@@ -457,12 +472,23 @@ class DetailActivity : Activity() {
             if (vod == null) {
                 loadingView?.visibility = View.GONE
                 status.text = "详情加载失败: " + SpiderManager.resultError(result, err, "详情返回为空")
+                refreshSiblingBtns()
                 return@call
             }
             titleView.text = vod.optString("vod_name", titleView.text.toString())
             title = titleView.text
-            val remarks = vod.optString("vod_remarks")
-            if (remarks.isNotEmpty() && curSiteName.isEmpty()) metaView.text = remarks
+            // 详情信息行:站源/年份/地区/类型/状态/导演/演员,数组字段拆开、英文状态翻中文
+            val metaParts = mutableListOf<String>()
+            if (curSiteName.isNotEmpty()) metaParts.add("站源：$curSiteName")
+            listOf("vod_year", "vod_area", "vod_class", "type_name", "vod_remarks")
+                .map { Ui.cleanField(vod.optString(it)) }
+                .filter { it.isNotEmpty() }.distinct()
+                .forEach { if (it !in metaParts) metaParts.add(it) }
+            Ui.cleanField(vod.optString("vod_director"))
+                .let { if (it.isNotEmpty()) metaParts.add("导演 $it") }
+            Ui.cleanField(vod.optString("vod_actor"))
+                .let { if (it.isNotEmpty()) metaParts.add("主演 $it") }
+            if (metaParts.isNotEmpty()) metaView.text = metaParts.joinToString("  ·  ")
             val intro = vod.optString("vod_content").trim()
             introView.text = if (intro.isNotEmpty()) "简介\n$intro" else ""
             parseLines(vod, autoPlay = keepUrl.isEmpty())
@@ -487,6 +513,8 @@ class DetailActivity : Activity() {
                 ep.substringBefore("$", ep) to ep.substringAfter("$", ep)
             }
         }
+        detailOk = episodes.any { it.isNotEmpty() }
+        refreshSiblingBtns()
         if (episodes.all { it.isEmpty() }) {
             status.text = "没有可播放的集数"
             return
@@ -919,6 +947,7 @@ class DetailActivity : Activity() {
                     put("id", s.first); put("name", s.second); put("pic", s.third) }) }
             }.toString())
             putExtra("siblingIndex", siblingIndex)
+            putExtra("liveStreamer", isLiveStreamer())
             putExtra("vw", vw); putExtra("vh", vh)
         }, 1)
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
