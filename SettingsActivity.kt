@@ -437,13 +437,23 @@ class SettingsActivity : Activity() {
     private fun panelLocal(body: LinearLayout) {
         // 本地源导入:单体 py / py 文件夹 / JS 包 / JS 批量(文件夹)
         val cardLocal = card()
+        // 整块默认折叠只露标题,点标题才展开导入按钮和说明
+        val localContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
         cardLocal.addView(TextView(this).apply {
-            text = "本地源导入(自己加源)"; textSize = 15f
+            text = "▸ 本地源导入(自己加源)"; textSize = 15f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(6))
+            setPadding(0, dp(4), 0, dp(4))
+            setOnClickListener {
+                val open = localContent.visibility != View.VISIBLE
+                localContent.visibility = if (open) View.VISIBLE else View.GONE
+                text = (if (open) "▾ " else "▸ ") + "本地源导入(自己加源)"
+            }
         })
-        cardLocal.addView(hintLabel(
+        localContent.addView(hintLabel(
             "导入的 py/JS 源会排在源列表最前面(📁标记),没填接口也能用。" +
             "JS 包用现有 JS 引擎(WebView/QuickJS)跑 CatVod 风格源;" +
             "壳子没有 Node 引擎,依赖 Node 内置模块(fs/http/crypto等)或 npm 包的" +
@@ -454,12 +464,12 @@ class SettingsActivity : Activity() {
                     setMargins(dp(4), dp(4), dp(4), dp(4)) }
                 setOnClickListener { pickLocalSource(req, tree) }
             }
-        cardLocal.addView(LinearLayout(this).apply {
+        localContent.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(importBtn("导入.py文件", REQ_PY_FILE, false))
             addView(importBtn("导入.py文件夹", REQ_PY_TREE, true))
         })
-        cardLocal.addView(LinearLayout(this).apply {
+        localContent.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(importBtn("导入JS包", REQ_JS_FILE, false))
             addView(importBtn("批量导入JS包", REQ_JS_TREE, true))
@@ -469,7 +479,8 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(10), 0, 0)
         }
         localBox = lb
-        cardLocal.addView(lb)
+        localContent.addView(lb)
+        cardLocal.addView(localContent)
         body.addView(cardLocal)
         renderLocalSources()
 
