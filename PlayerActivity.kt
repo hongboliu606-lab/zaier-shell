@@ -177,7 +177,7 @@ class PlayerActivity : Activity() {
         hideHint()
         centerHideRunnable?.let { handler.removeCallbacks(it) }
         centerIcon.animate().cancel(); centerIcon.alpha = 1f
-        centerIcon.setImageDrawable(PlayIcons.drawable(this, kind, 64, true))
+        centerIcon.setImageDrawable(PlayIcons.drawable(this, kind, 52, false)) // 双击提示也只留图标
         centerIcon.visibility = View.VISIBLE
         setCenterRowForHint(true) // 双击提示时隐藏中央三按钮,不重叠
         doubleTapHintUntil = System.currentTimeMillis() + 700
@@ -579,21 +579,21 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        prevBtn = circleBtn(PlayIcons.PREV, 56).apply {
+        prevBtn = circleBtn(PlayIcons.PREV, 44).apply {
             setOnClickListener {
                 // 单集(直播类):上下键切上一位/下一位主播;多集照旧上下集
                 if (liveStreamer && siblings.size > 1) switchSibling(-1)
                 else switchEp(epIndex - 1)
             }
         }
-        playBtn = circleBtn(PlayIcons.PAUSE, 56).apply {
+        playBtn = circleBtn(PlayIcons.PAUSE, 44).apply {
             setOnClickListener {
                 val p = ctl() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
                 refreshPlayBtn(); poke()
             }
         }
-        nextBtn = circleBtn(PlayIcons.NEXT, 56).apply {
+        nextBtn = circleBtn(PlayIcons.NEXT, 44).apply {
             setOnClickListener {
                 if (liveStreamer && siblings.size > 1) switchSibling(1)
                 else switchEp(epIndex + 1)
@@ -601,7 +601,7 @@ class PlayerActivity : Activity() {
         }
         centerRow.addView(prevBtn)
         centerRow.addView(playBtn, LinearLayout.LayoutParams(-2, -2).apply {
-            setMargins(d(36), 0, d(36), 0)
+            setMargins(d(28), 0, d(28), 0)
         })
         centerRow.addView(nextBtn)
         root.addView(centerRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -734,7 +734,7 @@ class PlayerActivity : Activity() {
         }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         centerIcon = ImageView(this).apply { visibility = View.GONE }
-        root.addView(centerIcon, FrameLayout.LayoutParams(d(76), d(76), Gravity.CENTER))
+        root.addView(centerIcon, FrameLayout.LayoutParams(d(60), d(60), Gravity.CENTER))
         // 🔒锁定后唯一留下的键:右下角半透明圆底,点按解锁;未锁时隐藏
         lockBtn = TextView(this).apply {
             text = "🔒"; textSize = 20f; gravity = Gravity.CENTER
@@ -897,11 +897,14 @@ class PlayerActivity : Activity() {
             Ui.dp(this@PlayerActivity, 12), Ui.dp(this@PlayerActivity, 6))
     }
 
+    /** 中央三键:只留图标不要圆背景;触摸区比图标大一圈好点。 */
     private fun circleBtn(kind: Int, sizeDp: Int): ImageView {
-        val s = Ui.dp(this, sizeDp)
+        val s = Ui.dp(this, sizeDp + 12)
         return ImageView(this).apply {
-            setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, sizeDp, true))
+            setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, sizeDp, false))
             scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(Ui.dp(this@PlayerActivity, 6), Ui.dp(this@PlayerActivity, 6),
+                Ui.dp(this@PlayerActivity, 6), Ui.dp(this@PlayerActivity, 6))
             layoutParams = LinearLayout.LayoutParams(s, s)
         }
     }
@@ -917,7 +920,7 @@ class PlayerActivity : Activity() {
 
     private fun refreshPlayBtn() {
         if (kernel == "mpv") updateQuality(mpvVideoW(), mpvVideoH())
-        playBtn.setImageDrawable(PlayIcons.drawable(this, if (ctl()?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 56, true))
+        playBtn.setImageDrawable(PlayIcons.drawable(this, if (ctl()?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 44, false))
     }
 
     private fun refreshEpBtns() {
