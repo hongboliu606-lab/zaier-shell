@@ -1,0 +1,321 @@
+package com.zaier.shell
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.C
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipInputStream
+import kotlin.concurrent.thread
+import kotlin.math.roundToInt
+
+/**
+ * 语音翻译插件:EXO 播放时用 TeeAudioProcessor 抓解码后的声音(不用录音权限),
+ * Vosk 离线识别外语(英/日/韩小模型,首次开启下载一次,走国内镜像优先),
+ * ML Kit 离线翻成中文,底部字幕显示。说话到出字幕约延迟 2~4 秒。
+ * 只对 EXO 内核有效(IJK/MPV 抓不到声音);背景音乐/多人抢话识别会打折。
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+object VoiceTranslate {
+
+    data class Lang(val code: String, val name: String, val zip: String,
+                    val translateLang: String, val sizeMb: Int)
+
+    val LANGS = listOf(
+        Lang("ja", "日语", "vosk-model-small-ja-0.22.zip",
+            TranslateLanguage.JAPANESE, 48),
+        Lang("en", "英语", "vosk-model-small-en-us-0.15.zip",
+            TranslateLanguage.ENGLISH, 40),
+        Lang("ko", "韩语", "vosk-model-small-ko-0.22.zip",
+            TranslateLanguage.KOREAN, 82))
+
+    fun langOf(ctx: Context): Lang {
+        val code = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("voice_lang", "ja") ?: "ja"
+        return LANGS.firstOrNull { it.code == code } ?: LANGS[0]
+    }
+
+    fun isOn(ctx: Context): Boolean =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getBoolean("voice_translate_on", false)
+
+    @Volatile var enabled = false
+        private set
+    /** 字幕回调(主线程):中文译文。 */
+    @Volatile var onSubtitle: ((String) -> Unit)? = null
+    /** 状态回调(主线程):下载模型/准备好/失败原因。 */
+    @Volatile var onStatus: ((String) -> Unit)? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val queue = LinkedBlockingQueue<ByteArray>(240)
+    @Volatile private var workerRunning = false
+    @Volatile private var curLangCode = ""
+    private var model: Model? = null
+    private var recognizer: Recognizer? = null
+    private var translator: Translator? = null
+    @Volatile private var translatorReady = false
+
+    // ---------- 音频抓取:EXO 解码后 PCM 分一路出来 ----------
+    private var tapRate = 0
+    private var tapChannels = 0
+    private var tapEncoding = 0
+    private val pending = java.io.ByteArrayOutputStream()
+
+    private val sink = object : TeeAudioProcessor.AudioBufferSink {
+        override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+            tapRate = sampleRateHz; tapChannels = channelCount; tapEncoding = encoding
+            synchronized(pending) { pending.reset() }
+        }
+
+        override fun handleBuffer(buffer: ByteBuffer) {
+            if (!enabled) return
+            if (tapEncoding != C.ENCODING_PCM_16BIT || tapRate <= 0 ||
+                tapChannels <= 0) return
+            try {
+                val dup = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                val frames = dup.remaining() / (2 * tapChannels)
+                if (frames <= 0) return
+                // 多声道混成单声道
+                val mono = ShortArray(frames)
+                for (i in 0 until frames) {
+                    var sum = 0
+                    for (c in 0 until tapChannels) sum += dup.short.toInt()
+                    mono[i] = (sum / tapChannels).toShort()
+                }
+                // 重采样到 16000(Vosk 要的采样率)
+                val outFrames = (frames.toDouble() * 16000 / tapRate).roundToInt()
+                if (outFrames <= 0) return
+                val bytes = ByteArray(outFrames * 2)
+                for (i in 0 until outFrames) {
+                    val src = (i.toDouble() * tapRate / 16000).toInt()
+                        .coerceAtMost(frames - 1)
+                    val v = mono[src].toInt()
+                    bytes[i * 2] = (v and 0xFF).toByte()
+                    bytes[i * 2 + 1] = ((v shr 8) and 0xFF).toByte()
+                }
+                synchronized(pending) {
+                    pending.write(bytes)
+                    // 攒够约 0.25 秒再喂识别,别太碎
+                    if (pending.size() >= 8000) {
+                        val chunk = pending.toByteArray(); pending.reset()
+                        if (!queue.offer(chunk)) { queue.poll(); queue.offer(chunk) }
+                    }
+                }
+            } catch (e: Exception) { }
+        }
+    }
+
+    /** 带声音抓取的渲染工厂,EXO 建播放器时用它(详情小屏+全屏都装)。 */
+    fun renderersFactory(ctx: Context): DefaultRenderersFactory =
+        object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioSink(context: Context,
+                                        enableFloatOutput: Boolean,
+                                        enableAudioTrackPlaybackParams: Boolean,
+                                        enableOffload: Boolean): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    // 关浮点输出,保证抓到的是 16 位 PCM
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(sink)))
+                    .build()
+            }
+        }
+
+    // ---------- 开关 ----------
+    fun start(ctx: Context) {
+        val app = ctx.applicationContext
+        enabled = true
+        queue.clear()
+        if (workerRunning) return
+        workerRunning = true
+        thread(name = "voice-translate") {
+            try { runWorker(app) } catch (e: Exception) {
+                status("语音翻译出错:${e.message ?: "未知"}")
+            } finally { workerRunning = false }
+        }
+    }
+
+    fun stop() {
+        enabled = false
+        queue.clear()
+        main.post { onSubtitle?.invoke("") }
+    }
+
+    private fun status(s: String) { main.post { onStatus?.invoke(s) } }
+    private fun subtitle(s: String) { main.post { onSubtitle?.invoke(s) } }
+
+    private fun runWorker(ctx: Context) {
+        val lang = langOf(ctx)
+        if (curLangCode != lang.code || recognizer == null) {
+            // 换语言/首次:关旧的,下模型,建识别器和翻译器
+            try { recognizer?.close() } catch (e: Exception) { }
+            try { model?.close() } catch (e: Exception) { }
+            try { translator?.close() } catch (e: Exception) { }
+            recognizer = null; model = null; translator = null
+            translatorReady = false
+            val dir = ensureModel(ctx, lang) ?: run {
+                status("语音翻译模型下载失败,检查网络后再开一次")
+                enabled = false; return
+            }
+            status("语音翻译准备中…")
+            model = Model(dir.absolutePath)
+            recognizer = Recognizer(model, 16000f)
+            curLangCode = lang.code
+            val opts = TranslatorOptions.Builder()
+                .setSourceLanguage(lang.translateLang)
+                .setTargetLanguage(TranslateLanguage.CHINESE)
+                .build()
+            translator = Translation.getClient(opts)
+            translator?.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                ?.addOnSuccessListener {
+                    translatorReady = true
+                    status("语音翻译已开(${lang.name}→中文,延迟约2~4秒)")
+                }
+                ?.addOnFailureListener {
+                    status("翻译模型下载失败,先显示原文;开代理后再试")
+                }
+            status("语音翻译已开(${lang.name}→中文,延迟约2~4秒)")
+        }
+        val rec = recognizer ?: return
+        var lastPartial = ""
+        var lastPartialAt = 0L
+        while (enabled) {
+            val chunk = queue.poll(300, TimeUnit.MILLISECONDS) ?: continue
+            val isFinal = try {
+                rec.acceptWaveForm(chunk, chunk.size)
+            } catch (e: Exception) { false }
+            if (isFinal) {
+                val text = parseText(rec.result, "text")
+                lastPartial = ""
+                if (text.isNotBlank()) translateAndShow(text)
+            } else {
+                val now = System.currentTimeMillis()
+                // 半句也翻,节流 900ms,字幕跟得上说话
+                if (now - lastPartialAt > 900) {
+                    val partial = parseText(rec.partialResult, "partial")
+                    if (partial.isNotBlank() && partial != lastPartial) {
+                        lastPartial = partial; lastPartialAt = now
+                        translateAndShow(partial)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseText(json: String?, key: String): String = try {
+        JSONObject(json ?: "{}").optString(key, "").trim()
+    } catch (e: Exception) { "" }
+
+    private fun translateAndShow(text: String) {
+        val tr = translator
+        if (tr == null || !translatorReady) { subtitle(text); return }
+        tr.translate(text)
+            .addOnSuccessListener { zh ->
+                if (enabled && zh.isNotBlank()) subtitle(zh)
+            }
+            .addOnFailureListener { if (enabled) subtitle(text) }
+    }
+
+    // ---------- 模型下载(国内镜像优先,只下一次) ----------
+    private fun modelDir(ctx: Context, lang: Lang) =
+        File(ctx.filesDir, "voice/${lang.zip.removeSuffix(".zip")}")
+
+    fun modelReady(ctx: Context, lang: Lang): Boolean =
+        File(modelDir(ctx, lang), "am/final.mdl").exists()
+
+    private fun ensureModel(ctx: Context, lang: Lang): File? {
+        val dir = modelDir(ctx, lang)
+        if (modelReady(ctx, lang)) return dir
+        val urls = listOf(
+            // 国内镜像优先(hf-mirror),再官方和原站
+            "https://hf-mirror.com/rhasspy/vosk-models/resolve/main/" +
+                "${lang.code}/${lang.zip}",
+            "https://huggingface.co/rhasspy/vosk-models/resolve/main/" +
+                "${lang.code}/${lang.zip}",
+            "https://alphacephei.com/vosk/models/${lang.zip}")
+        val zipFile = File(ctx.cacheDir, lang.zip)
+        var downloaded = false
+        for (u in urls) {
+            if (!enabled) return null
+            try {
+                status("语音翻译模型下载中(约${lang.sizeMb}MB,只下一次)…")
+                download(u, zipFile) { pct ->
+                    status("语音翻译模型下载中 $pct%(约${lang.sizeMb}MB,只下一次)")
+                }
+                downloaded = zipFile.length() > 1_000_000
+                if (downloaded) break
+            } catch (e: Exception) { }
+        }
+        if (!downloaded) return null
+        status("语音翻译模型解压中…")
+        return try {
+            unzipStripTop(zipFile, dir)
+            zipFile.delete()
+            if (modelReady(ctx, lang)) dir else null
+        } catch (e: Exception) { null }
+    }
+
+    private fun download(url: String, out: File, progress: (Int) -> Unit) {
+        var conn = URL(url).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 15000; conn.readTimeout = 30000
+        conn.setRequestProperty("User-Agent",
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile")
+        if (conn.responseCode !in 200..299)
+            throw Exception("HTTP ${conn.responseCode}")
+        val total = conn.contentLengthLong
+        conn.inputStream.use { input ->
+            out.outputStream().use { output ->
+                val buf = ByteArray(64 * 1024)
+                var done = 0L; var lastPct = -1
+                while (true) {
+                    val n = input.read(buf); if (n < 0) break
+                    output.write(buf, 0, n); done += n
+                    if (total > 0) {
+                        val pct = (done * 100 / total).toInt()
+                        if (pct != lastPct && pct % 5 == 0) {
+                            lastPct = pct; progress(pct)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unzipStripTop(zip: File, dest: File) {
+        dest.mkdirs()
+        ZipInputStream(zip.inputStream().buffered()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                // 去掉 zip 里最外层文件夹名
+                val rel = entry.name.substringAfter('/', "")
+                if (rel.isNotEmpty() && !rel.contains("..")) {
+                    val f = File(dest, rel)
+                    if (entry.isDirectory) f.mkdirs() else {
+                        f.parentFile?.mkdirs()
+                        f.outputStream().use { zis.copyTo(it) }
+                    }
+                }
+                zis.closeEntry(); entry = zis.nextEntry
+            }
+        }
+    }
+}
