@@ -834,13 +834,63 @@ class SettingsActivity : Activity() {
         }
         body.addView(cardT)
         val cardP = card()
-        cardP.addView(hintLabel("主页样式(网格是普通海报墙,大图是全屏大海报+三排小海报)"))
-        val styleMap = mapOf("网格" to "grid", "大图" to "big")
-        val curStyle = styleMap.entries.firstOrNull {
-            it.value == prefs().getString("home_style", "grid") }?.key ?: "网格"
-        cardP.addView(choiceRow(styleMap.keys.toList(), curStyle) { pick ->
-            prefs().edit().putString("home_style", styleMap[pick]).apply()
-            Toast.makeText(this, "主页样式:$pick,回主页生效", Toast.LENGTH_SHORT).show()
+        // 折叠区:默认收起,点标题展开,再点收起
+        fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE }
+            val head = TextView(this).apply {
+                text = Ui.t(this@SettingsActivity, title) + "  ›"; textSize = 15f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(16), 0, dp(6))
+                setOnClickListener {
+                    val open = content.visibility != View.VISIBLE
+                    content.visibility = if (open) View.VISIBLE else View.GONE
+                    text = Ui.t(this@SettingsActivity, title) + if (open) "  ⌄" else "  ›"
+                }
+            }
+            build(content)
+            wrap.addView(head); wrap.addView(content)
+            return wrap
+        }
+        // 主页样式折叠板块:网格/大图切换开关,和底栏大图切换共用
+        // home_style 同步,回主页立即生效
+        cardP.addView(fold("主页样式") { box ->
+            box.addView(hintLabel("网格是普通海报墙,大图是全屏大海报+三排小海报"))
+            val styleLabel = TextView(this@SettingsActivity).apply {
+                textSize = 15f; setTextColor(Color.parseColor("#222222"))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            fun paintStyle(big: Boolean) {
+                styleLabel.text = Ui.t(this@SettingsActivity,
+                    if (big) "大图" else "网格") +
+                    if (Ui.lang(this@SettingsActivity) == "en")
+                        " (off=Grid, on=Poster)" else "(关=网格,开=大图)"
+            }
+            val bigNow = prefs().getString("home_style", "grid") == "big"
+            paintStyle(bigNow)
+            box.addView(LinearLayout(this@SettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, 0)
+                addView(styleLabel)
+                addView(Switch(this@SettingsActivity).apply {
+                    isChecked = bigNow
+                    setOnCheckedChangeListener { _, on ->
+                        prefs().edit().putString("home_style",
+                            if (on) "big" else "grid").apply()
+                        paintStyle(on)
+                        Toast.makeText(this@SettingsActivity,
+                            Ui.t(this@SettingsActivity, "主页样式") + ":" +
+                                Ui.t(this@SettingsActivity,
+                                    if (on) "大图" else "网格"),
+                            Toast.LENGTH_SHORT).show()
+                    }
+                })
+            })
         })
         // 下拉刷新开关(从设置主页挪进来,功能/记住选择不变)
         cardP.addView(switchRow("下拉刷新(主页顶部下拉刷新当前分类)", "pull_refresh", true))
@@ -913,28 +963,6 @@ class SettingsActivity : Activity() {
                     .show()
             }
         })
-        // 折叠区:默认收起,点标题展开,再点收起
-        fun fold(title: String, build: (LinearLayout) -> Unit): LinearLayout {
-            val wrap = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL }
-            val content = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                visibility = View.GONE }
-            val head = TextView(this).apply {
-                text = Ui.t(this@SettingsActivity, title) + "  ›"; textSize = 15f
-                setTextColor(Color.parseColor("#222222"))
-                setTypeface(typeface, Typeface.BOLD)
-                setPadding(0, dp(16), 0, dp(6))
-                setOnClickListener {
-                    val open = content.visibility != View.VISIBLE
-                    content.visibility = if (open) View.VISIBLE else View.GONE
-                    text = Ui.t(this@SettingsActivity, title) + if (open) "  ⌄" else "  ›"
-                }
-            }
-            build(content)
-            wrap.addView(head); wrap.addView(content)
-            return wrap
-        }
         // 图片(大小/清晰度)折叠,默认收起
         cardP.addView(fold("🖼 图片") { box ->
             box.addView(hintLabel("图片大小(首页网格列数)").apply {
