@@ -25,6 +25,8 @@ object SpiderManager {
     private val keyLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
     private fun lockFor(key: String): Any = keyLocks.computeIfAbsent(key) { Any() }
     private val proxyExecutor = Executors.newFixedThreadPool(8) // 海报代理并发
+    // 播放分片/播放列表走单独池:主页一屏海报代理排队时不堵视频分片(缓冲慢共因)
+    private val streamProxyExecutor = Executors.newFixedThreadPool(4)
     @Volatile private var started = false
     private val jsKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val jarKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -354,7 +356,9 @@ object SpiderManager {
             return JarSpider.ProxyResp(t.first, t.second, t.third)
         }
         return try {
-            val future = proxyExecutor.submit<JarSpider.ProxyResp> {
+            val isImg = params.optString("type") == "img"
+            val future = (if (isImg) proxyExecutor else streamProxyExecutor)
+                .submit<JarSpider.ProxyResp> {
                 val ret = runner().callAttr("proxy", key, params.toString()).toString()
                 val obj = JSONObject(ret)
                 JarSpider.ProxyResp(obj.optInt("status", 502),
