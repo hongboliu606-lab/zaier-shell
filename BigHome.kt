@@ -64,7 +64,7 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
     private val rowsBox: LinearLayout
     private val rows = mutableListOf<LinearLayout>()
     private val navViews = mutableMapOf<String, TextView>()
-    private var navSelected = "影视"
+    private var navSelected = "大图"
     private var programmaticSelect = false // 点上下排/网格定位时,滚动联动不抢选中
     private val cells = mutableListOf<FrameLayout>()
     private val borders = mutableListOf<View>()
@@ -163,30 +163,19 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         siteTv = TextView(context).apply {
             textSize = 16f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD); maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            // 源名跑马灯横滚显示全名
+            ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+            marqueeRepeatLimit = -1; isSelected = true; isSingleLine = true
             setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnClickListener { cb.onSite() }
         }
-        topBar.addView(TextView(context).apply {
-            text = "▦ 网格"; textSize = 14f; setTextColor(Color.WHITE)
-            setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-            includeFontPadding = false
-            background = GradientDrawable().apply {
-                setColor(0x59FFFFFF); cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), 0x80FFFFFF.toInt())
-            }
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                setMargins(0, 0, dp(10), 0) }
-            setOnClickListener { cb.onHome() }
-        })
         topBar.addView(siteTv)
         fun icon(sym: String, act: () -> Unit) = TextView(context).apply {
             text = sym; textSize = 18f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER; includeFontPadding = false
             setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(40))
             setOnClickListener { act() }
         }
         topBar.addView(icon("🔍") { cb.onSearch() })
@@ -301,15 +290,14 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
             setShadowLayer(4f, 0f, 1f, 0x88000000.toInt())
             layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
             setOnClickListener {
-                // 影视就是当前页,点它停在当前选中海报,不回顶部;直播/设置才跳走,
-                // 跳走也不改选中态,回来还停在原来那张
-                if (label == "影视") { navSelected = label; refreshNav() }
+                // 点影视回网格,点大图停在当前选中海报;直播/设置跳走不改选中态
+                if (label == "大图") { navSelected = label; refreshNav() }
                 cb.onNav(label)
             }
             navViews[label] = this
         }
         listOf(
-            "🎬" to "影视", "📺" to "直播", "⚙" to "设置"
+            "🎬" to "影视", "📺" to "直播", "⚙" to "设置", "🖼" to "大图"
         ).forEach { (sym, label) -> capsule.addView(nav(sym, label)) }
         refreshNav()
         content.addView(capsule)
