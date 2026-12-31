@@ -283,7 +283,7 @@ class SettingsActivity : Activity() {
         // 配置管理:折叠板块,点开依次是点播/直播/本地源导入,功能照旧
         val configBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, 0, 0)
+            // 三行原封不动,只换位置顺序:不缩进、不改样子
             visibility = if (configOpen) View.VISIBLE else View.GONE
         }
         var configArrow: TextView? = null
