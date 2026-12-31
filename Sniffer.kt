@@ -29,7 +29,8 @@ object Sniffer {
         RegexOption.IGNORE_CASE
     )
     private val AD_RE = Regex(
-        """doubleclick|googlesyndication|googleads|/ads?/|advert|analytics|tracking""",
+        """doubleclick|googlesyndication|googleads|/ads?/|advert|analytics|tracking|""" +
+        """pre[-_]?roll|/ad[-_/]|ad[-_]video|promo|trailer|preview|sample[-_]?video""",
         RegexOption.IGNORE_CASE
     )
 
@@ -55,7 +56,7 @@ object Sniffer {
         ctx: Context,
         pageUrl: String,
         headerJson: String,
-        timeoutMs: Long = 25_000L,
+        timeoutMs: Long = 35_000L, // 多等一会,慢站播放器加载+点播放要时间
         cb: (String?, String, String?) -> Unit
     ): () -> Unit {
         // 本身就是直链,不用嗅
@@ -97,7 +98,7 @@ object Sniffer {
             for ((k, v) in reqHeaders) {
                 val lk = k.lowercase()
                 if (lk == "host" || lk == "connection" || lk == "content-length" ||
-                    lk == "accept-encoding") continue
+                    lk == "accept-encoding" || lk == "range") continue
                 // 同名不同大小写先删旧的
                 merged.keys.firstOrNull { it.equals(k, true) }?.let { merged.remove(it) }
                 merged[k] = v
@@ -124,12 +125,21 @@ object Sniffer {
                 finish(url, reqHeaders, null)
                 return
             }
-            // mp4 等整文件:先记下等 2.5 秒,期间来 m3u8 就换 m3u8
-            if (pendingUrl.isEmpty()) {
+            // mp4 等整文件:先记下等 3.5 秒,期间来 m3u8 就换 m3u8;
+            // 多个 mp4 挑更像正片的(地址更长/带清晰度字样),防广告小片抢先
+            fun score(u: String): Int {
+                val l = u.lowercase()
+                var sc = u.length
+                if ("1080" in l || "720" in l || "hd" in l) sc += 200
+                if ("index" in l || "playlist" in l || "master" in l) sc += 100
+                return sc
+            }
+            if (pendingUrl.isEmpty() || score(url) > score(pendingUrl)) {
                 pendingUrl = url; pendingHeaders = reqHeaders
+                pendingRunnable?.let { handler.removeCallbacks(it) }
                 val r = Runnable { finish(pendingUrl, pendingHeaders, null) }
                 pendingRunnable = r
-                handler.postDelayed(r, 2500L)
+                handler.postDelayed(r, 3500L)
             }
         }
 
@@ -170,7 +180,6 @@ object Sniffer {
                         }
                         return null
                     }
-
                     override fun shouldOverrideUrlLoading(
                         view: WebView?, request: WebResourceRequest?
                     ): Boolean {
@@ -181,6 +190,10 @@ object Sniffer {
                             return true
                         }
                         return false
+                    }
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        // 页面加载完立刻轮询一轮点播放,不等下一秒
+                        pollRunnable?.let { handler.removeCallbacks(it); handler.post(it) }
                     }
                 }
                 // 轮询页面:点播放键、video 标签 src、performance 资源记录
@@ -194,12 +207,24 @@ object Sniffer {
                               if(v.src)out.push(v.src);});
                             document.querySelectorAll('source').forEach(function(s){
                               if(s.src)out.push(s.src);});
+                            document.querySelectorAll('iframe').forEach(function(f){
+                              if(f.src)out.push(f.src);});
+                            var og=document.querySelector('meta[property="og:video"],meta[property="og:video:url"]');
+                            if(og&&og.content)out.push(og.content);
                             try{performance.getEntriesByType('resource').forEach(function(r){
                               out.push(r.name);});}catch(e){}
-                            var b=document.querySelector(
-                              '.vjs-big-play-button,.plyr__control--overlaid,' +
-                              '[class*=play-btn],[class*=playBtn],[id*=play]');
-                            if(b){try{b.click()}catch(e){}}
+                            try{var html=document.documentElement.innerHTML;
+                              var re=/https?:\\/\\/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\s"'<>\\]*)?/gi;
+                              var m;var n=0;
+                              while((m=re.exec(html))&&n<20){out.push(m[0].replace(/\\\\\//g,'/'));n++;}
+                            }catch(e){}
+                            var sels=['.vjs-big-play-button','.plyr__control--overlaid',
+                              '.dplayer-play-icon','.art-control-play','.jw-icon-display',
+                              '[class*=play-btn]','[class*=playBtn]','[class*=btn-play]',
+                              '[id*=play]','[class*=play]'];
+                            for(var i=0;i<sels.length;i++){
+                              var b=document.querySelector(sels[i]);
+                              if(b){try{b.click()}catch(e){}break;}}
                             return JSON.stringify(out);}catch(e){return '[]'}})()"""
                         try {
                             wv.evaluateJavascript(js) { value ->
