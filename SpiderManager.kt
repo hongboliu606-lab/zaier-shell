@@ -200,14 +200,11 @@ object SpiderManager {
                 val v = result.opt(k)
                 if (v != null && v != JSONObject.NULL) {
                     val t = v.toString().trim()
-                    if (t.isNotEmpty() && t != "null")
-                        return if (t.length > 200) t.substring(0, 200) else t
+                    if (t.isNotEmpty() && t != "null") return friendlyError(t)
                 }
             }
-            val raw = result.toString()
-            if (raw.length > 2)
-                return "源返回无有效数据: " +
-                    if (raw.length > 200) raw.substring(0, 200) else raw
+            // 原始 JSON 不糊脸上,只说大白话
+            if (result.length() > 0) return fallback
         }
         return fallback
     }
