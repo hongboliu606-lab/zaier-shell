@@ -35,6 +35,7 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -52,17 +53,22 @@ import kotlin.concurrent.thread
 object Downloader {
     private val main = Handler(Looper.getMainLooper())
     private val active = ConcurrentHashMap.newKeySet<String>()
+    // 本地下载单队列:批量加入也逐个下,不一窝蜂抢带宽/写盘
+    private val queue = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "zaier-download-queue").apply { isDaemon = true }
+    }
 
     /** 下载任务登记:设置页「下载」栏实时读这里(正在下载进度%/完成/失败)。 */
     class Task(val title: String, val url: String) {
         @Volatile var pct: Int = -1
         @Volatile var note: String = "准备中…"
-        @Volatile var state: String = "downloading" // downloading/done/failed
+        @Volatile var state: String = "queued" // queued/downloading/done/failed
         @Volatile var at: Long = System.currentTimeMillis()
     }
     private val taskMap = ConcurrentHashMap<String, Task>()
     fun tasks(): List<Task> = taskMap.values.sortedByDescending { it.at }
-    fun downloadingCount(): Int = taskMap.values.count { it.state == "downloading" }
+    fun downloadingCount(): Int =
+        taskMap.values.count { it.state == "downloading" || it.state == "queued" }
 
     // 下载方式:"1dm"=外部 1DM,"local"=壳子内置;记住上次选择,弹窗/设置里可改
     fun mode(ctx: Context): String =
@@ -89,7 +95,7 @@ object Downloader {
      * 没装/本地代理地址/启动失败返回 false,走壳子内置下载兜底。
      */
     fun tryExternal(act: Activity, url: String, headerJson: String,
-                    title: String): Boolean {
+                    title: String, quiet: Boolean = false): Boolean {
         if (url.contains("127.0.0.1") || url.contains("://localhost")) return false
         if (!url.startsWith("http://") && !url.startsWith("https://") &&
             !url.startsWith("magnet:")) return false
@@ -114,7 +120,7 @@ object Downloader {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             act.startActivity(intent)
-            toast(act, "已交给 1DM 下载:$title", true)
+            if (!quiet) toast(act, "已交给 1DM 下载:$title", true)
             true
         } catch (e: Exception) { false }
     }
@@ -152,8 +158,104 @@ object Downloader {
             last == "local" -> "(上次选择)"
             else -> ""
         }
-        // 注意:setMessage 与 setSingleChoiceItems 同时用时安卓只显示消息、藏掉选项,
-        // 故自绘弹窗:标题+片名+两行白字选项(●=上次选择),点哪行用哪种。
+        showChoice(act, "下载方式", title, idmLabel, localLabel, last) { which ->
+            if (which == 0) {
+                when {
+                    isProxy -> {
+                        toast(act, "本地代理地址 1DM 够不着,选本地下载试试", true)
+                        start(act, url, headerJson, title, format)
+                    }
+                    !hasExternal(act) -> {
+                        toast(act, "还没装 1DM,选本地下载吧", true)
+                        start(act, url, headerJson, title, format)
+                    }
+                    tryExternal(act, url, headerJson, title) -> setMode(act, "1dm")
+                    else -> {
+                        toast(act, "1DM 没打开,选本地下载试试", true)
+                        start(act, url, headerJson, title, format)
+                    }
+                }
+            } else {
+                if (url.startsWith("magnet:")) {
+                    toast(act, "本地下载不支持磁力,选 1DM 下载", true)
+                    start(act, url, headerJson, title, format)
+                } else {
+                    setMode(act, "local")
+                    startLocal(act, url, headerJson, title, format)
+                }
+            }
+        }
+    }
+
+    /** 批量下载的一集(详情页逐集解析好直链后交给这里)。 */
+    data class BatchItem(val title: String, val url: String,
+                         val headerJson: String, val format: String)
+
+    /**
+     * 批量下载入口:同样二选一(1DM/本地)不丢。本地逐个进单队列排队下,
+     * 进度在设置→下载栏看;1DM 没有批量接口,逐个发过去(间隔发,别丢)。
+     */
+    fun startBatch(act: Activity, items: List<BatchItem>) {
+        if (items.isEmpty()) { toast(act, "没有可下载的集数"); return }
+        if (act.isFinishing || act.isDestroyed) return
+        val last = mode(act)
+        val proxyN = items.count {
+            it.url.contains("127.0.0.1") || it.url.contains("://localhost") }
+        val magnetN = items.count { it.url.startsWith("magnet:") }
+        val idmLabel = "1DM 下载(逐个发给 1DM)" + when {
+            !hasExternal(act) -> "(未安装)"
+            proxyN > 0 -> "(${proxyN}集本地代理地址用不了)"
+            last == "1dm" -> "(上次选择)"
+            else -> ""
+        }
+        val localLabel = "本地下载(壳子内置,排队逐个下)" + when {
+            magnetN > 0 -> "(${magnetN}集磁力用不了)"
+            proxyN > 0 -> "(${proxyN}集本地代理地址用不了)"
+            last == "local" -> "(上次选择)"
+            else -> ""
+        }
+        showChoice(act, "批量下载 ${items.size} 集", items.first().title,
+            idmLabel, localLabel, last) { which ->
+            if (which == 0) {
+                if (!hasExternal(act)) {
+                    toast(act, "还没装 1DM,选本地下载吧", true)
+                    startBatch(act, items)
+                } else {
+                    setMode(act, "1dm")
+                    toast(act, "正在逐个发给 1DM,先别关这个页面", true)
+                    var ok = 0; var fail = 0
+                    items.forEachIndexed { i, item ->
+                        main.postDelayed({
+                            if (tryExternal(act, item.url, item.headerJson,
+                                    item.title, quiet = true)) ok++ else fail++
+                            if (i == items.size - 1) toast(act,
+                                "已发给 1DM $ok 集" +
+                                    if (fail > 0) ",$fail 集发不了(本地代理/地址不对)" else "",
+                                true)
+                        }, i * 900L)
+                    }
+                }
+            } else {
+                setMode(act, "local")
+                var queued = 0
+                for (item in items)
+                    if (startLocal(act, item.url, item.headerJson, item.title,
+                            item.format, quiet = true)) queued++
+                val skipped = items.size - queued
+                toast(act, "已加入下载队列 $queued 集,排队逐个下," +
+                    "进度在设置→下载栏看" +
+                    if (skipped > 0) ";$skipped 集跳过(正在下载/地址不能下)" else "",
+                    true)
+            }
+        }
+    }
+
+    /** 下载方式二选一弹窗(单集/批量共用,上次选择打勾,每次可改)。
+     *  注意:setMessage 与 setSingleChoiceItems 同时用时安卓只显示消息、藏掉选项,
+     *  故自绘弹窗:标题+片名+两行白字选项(●=上次选择),点哪行用哪种。 */
+    private fun showChoice(act: Activity, heading: String, sub: String,
+                           idmLabel: String, localLabel: String, last: String,
+                           choose: (Int) -> Unit) {
         val d = { v: Int -> Ui.dp(act, v) }
         val box = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -161,51 +263,24 @@ object Downloader {
             setPadding(d(6), d(12), d(6), d(8))
         }
         box.addView(TextView(act).apply {
-            text = "下载方式"; textSize = 19f; setTextColor(Color.WHITE)
+            text = heading; textSize = 19f; setTextColor(Color.WHITE)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(d(14), d(2), d(14), d(4))
         })
-        if (title.isNotEmpty()) box.addView(TextView(act).apply {
-            text = title; textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+        if (sub.isNotEmpty()) box.addView(TextView(act).apply {
+            text = sub; textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(d(14), d(0), d(14), d(8))
         })
         lateinit var dlg: AlertDialog
-        fun choose(which: Int) {
-                dlg.dismiss()
-                if (which == 0) {
-                    when {
-                        isProxy -> {
-                            toast(act, "本地代理地址 1DM 够不着,选本地下载试试", true)
-                            start(act, url, headerJson, title, format)
-                        }
-                        !hasExternal(act) -> {
-                            toast(act, "还没装 1DM,选本地下载吧", true)
-                            start(act, url, headerJson, title, format)
-                        }
-                        tryExternal(act, url, headerJson, title) ->
-                            setMode(act, "1dm")
-                        else -> {
-                            toast(act, "1DM 没打开,选本地下载试试", true)
-                            start(act, url, headerJson, title, format)
-                        }
-                    }
-                } else {
-                    if (url.startsWith("magnet:")) {
-                        toast(act, "本地下载不支持磁力,选 1DM 下载", true)
-                        start(act, url, headerJson, title, format)
-                    } else {
-                        setMode(act, "local")
-                        startLocal(act, url, headerJson, title, format)
-                    }
-                }
-        }
         fun optionRow(label: String, selected: Boolean, which: Int) {
             box.addView(TextView(act).apply {
                 text = (if (selected) "● " else "○ ") + label
                 textSize = 17f; setTextColor(Color.WHITE)
                 setPadding(d(14), d(13), d(14), d(13))
                 isClickable = true
-                setOnClickListener { choose(which) }
+                setOnClickListener { dlg.dismiss(); choose(which) }
             })
         }
         optionRow(idmLabel, last == "1dm", 0)
@@ -217,17 +292,22 @@ object Downloader {
         dlg.show()
     }
 
-    /** 本地下载(壳子内置):带 header、走壳子代理、m3u8 分片合并。 */
+    /** 本地下载(壳子内置):带 header、走壳子代理、m3u8 分片合并。
+     *  进单队列排队逐个下(批量时不并发),返回是否已入队。 */
     private fun startLocal(act: Activity, url: String, headerJson: String,
-                           title: String, format: String) {
+                           title: String, format: String,
+                           quiet: Boolean = false): Boolean {
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            toast(act, "这个地址不能下载"); return
+            if (!quiet) toast(act, "这个地址不能下载"); return false
         }
         if (url.contains("127.0.0.1") || url.contains("://localhost")) {
-            toast(act, "本地代理地址不能直接下载,换个源试试", true); return
+            if (!quiet) toast(act, "本地代理地址不能直接下载,换个源试试", true)
+            return false
         }
-        if (!active.add(url)) { toast(act, "这一集正在下载中"); return }
-        val task = Task(title, url); taskMap[url] = task
+        if (!active.add(url)) {
+            if (!quiet) toast(act, "这一集正在下载中"); return false
+        }
+        val task = Task(title, url); task.note = "排队中…"; taskMap[url] = task
         if (Build.VERSION.SDK_INT >= 33 &&
             act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) {
@@ -237,8 +317,11 @@ object Downloader {
             } catch (e: Exception) { }
         }
         val appCtx = act.applicationContext
-        toast(act, "开始下载:$title(进度看通知栏)")
-        thread(name = "zaier-download") {
+        if (!quiet) toast(act, if (downloadingCount() > 1)
+            "已加入下载队列:$title(进度在设置→下载栏看)"
+            else "开始下载:$title(进度看通知栏)")
+        queue.execute {
+            task.state = "downloading"; task.note = "准备中…"
             var sink: Sink? = null
             var wake: PowerManager.WakeLock? = null
             val notifId = 1000 + (url.hashCode() and 0x3FF)
@@ -326,6 +409,7 @@ object Downloader {
                 try { if (wake?.isHeld == true) wake.release() } catch (e: Exception) { }
             }
         }
+        return true
     }
 
     private fun mb(n: Long): String = "%.1fMB".format(n / 1024f / 1024f)
