@@ -576,6 +576,27 @@ class DetailActivity : Activity() {
      * 播不出来自动切源:同片名去其他源搜,标题完全对上自动切过去并提示;
      * 只有疑似同名时弹列表让爸爸选,防同名不同片。最多切 3 个源防死循环。
      */
+    /**
+     * 定版兜底顺序:一条线路放不出来自动切下一条线路(提示切哪条),
+     * 所有线路都试完才自动切别的源。
+     */
+    private fun tryNextLineOrSource(epName: String = "") {
+        val nextLine = episodes.indices.firstOrNull {
+            it !in triedLines && episodes[it].isNotEmpty() }
+        if (nextLine == null) { tryAutoSwitchSource(); return }
+        triedLines.add(nextLine)
+        val eps = episodes[nextLine]
+        var target = eps.indexOfFirst { it.first == epName }
+        if (target < 0) target = curEp.coerceIn(0, eps.size - 1)
+        val lineName = flags.getOrNull(nextLine) ?: "线路${nextLine + 1}"
+        val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getInt("switch_interval_sec", 10)
+        status.text = "这条线路放不出来,${waitSec}秒后自动切到「$lineName」…"
+        Toast.makeText(this, "自动切线路:$lineName", Toast.LENGTH_SHORT).show()
+        detailHandler.postDelayed({ playEp(nextLine, target, 0, 3) },
+            waitSec * 1000L)
+    }
+
     private fun tryAutoSwitchSource() {
         if (autoSwitching || isFinishing || isDestroyed) return
         val title = titleView.text.toString().trim()
@@ -614,7 +635,9 @@ class DetailActivity : Activity() {
                 .setNegativeButton("不切了", null)
                 .show()
         }
-        detailHandler.postDelayed({ finishSearch() }, 9000)
+        detailHandler.postDelayed({ finishSearch() },
+            maxOf(9000L, getSharedPreferences("zaier", MODE_PRIVATE)
+                .getInt("switch_interval_sec", 10) * 1000L))
         fun launch() {
             while (inFlight < 12 && next < catalog.size &&
                    seq == autoSwitchSeq && autoSwitching) {
@@ -798,7 +821,7 @@ class DetailActivity : Activity() {
                 } else {
                     pendingFullscreen = false
                     status.text = "解析失败: " + SpiderManager.resultError(result, err, "解析返回为空")
-                    tryAutoSwitchSource()
+                    tryNextLineOrSource(ep.first)
                 }
                 return@call
             }
@@ -819,7 +842,7 @@ class DetailActivity : Activity() {
                 if (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://")) {
                     pendingFullscreen = false
                     status.text = "解析失败: 源没给播放地址,换一集或换个站试试"
-                    tryAutoSwitchSource()
+                    tryNextLineOrSource(ep.first)
                     return@call
                 }
                 status.text = "正在嗅探 ${ep.first} …"
@@ -839,7 +862,7 @@ class DetailActivity : Activity() {
                             pendingFullscreen = false
                             loadingView?.visibility = View.GONE
                             status.text = "嗅探失败,换一集或换个站试试"
-                            tryAutoSwitchSource()
+                            tryNextLineOrSource(ep.first)
                         }
                         return@sniff
                     }
@@ -908,29 +931,12 @@ class DetailActivity : Activity() {
                     onBadStream(line, epIdx, 2)
                 }
             }
-            fallback < 3 -> {
-                val nextLine = episodes.indices.firstOrNull {
-                    it !in triedLines && episodes[it].isNotEmpty()
-                }
-                if (nextLine == null) {
-                    badHandling = false
-                    onBadStream(line, epIdx, 3)
-                } else {
-                    val eps = episodes[nextLine]
-                    var target = eps.indexOfFirst { it.first == epName }
-                    if (target < 0) target = epIdx.coerceIn(0, eps.size - 1)
-                    status.text = "这条线路给的不是视频,换线路播放 $epName …"
-                    detailHandler.postDelayed({
-                        badHandling = false; playEp(nextLine, target, 0, 3)
-                    }, 500)
-                }
-            }
             else -> {
                 badHandling = false
                 pendingFullscreen = false
                 loadingView?.visibility = View.GONE
-                status.text = "播放失败:这个站给的不是视频,换一集或换个站试试"
-                tryAutoSwitchSource()
+                status.text = "这条线路放不出来…"
+                tryNextLineOrSource(epName)
             }
         }
     }
@@ -1014,7 +1020,8 @@ class DetailActivity : Activity() {
                 } else {
                     loadingView?.visibility = View.GONE
                     status.text = Ui.plainPlayError(error)
-                    tryAutoSwitchSource()
+                    tryNextLineOrSource(
+                        episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: "")
                 }
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -1188,6 +1195,13 @@ class DetailActivity : Activity() {
         val pos = data.getLongExtra("pos", 0L)
         val playing = data.getBooleanExtra("playing", true)
         wasPlaying = playing
+        if (data.getBooleanExtra("autoSwitch", false)) {
+            // 全屏所有线路都放不出来:回详情自动切别的源
+            triedLines.addAll(episodes.indices)
+            status.text = "所有线路都放不出来,自动切别的源…"
+            tryAutoSwitchSource()
+            return
+        }
         val sibIdx = data.getIntExtra("siblingIndex", siblingIndex)
         if (sibIdx != siblingIndex && sibIdx in siblings.indices) {
             // 全屏里换了主播:详情页同步到新主播,接回同一播放器继续播
