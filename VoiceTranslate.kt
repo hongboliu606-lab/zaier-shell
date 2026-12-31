@@ -57,6 +57,16 @@ object VoiceTranslate {
         ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getBoolean("voice_translate_on", false)
 
+    /** 字幕翻译开关(字幕轨+烧死OCR),和语音分开;没设过跟语音开关走。 */
+    fun isSubOn(ctx: Context): Boolean =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getBoolean("sub_translate_on", isOn(ctx))
+
+    fun setSubOn(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE).edit()
+            .putBoolean("sub_translate_on", on).apply()
+    }
+
     @Volatile var enabled = false
         private set
     /** 字幕回调(主线程):中文译文。 */
