@@ -210,6 +210,7 @@ class PlayerActivity : Activity() {
     private var curHeader = "{}"
     private var curFormat = ""
     private var resolving = false
+    private var batchResolving = false // 批量下载逐集解析中,防重复点
     // 拿到图片/坏清单的兜底链:0正常 1重新解析 2嗅探 3换线路,防死循环
     private var curFallback = 0
     private var badHandling = false
@@ -2019,8 +2020,7 @@ class PlayerActivity : Activity() {
                         Toast.LENGTH_SHORT).show()
                     return false
                 }
-                Downloader.start(this@PlayerActivity, curUrl, curHeader,
-                    titleView.text.toString(), curFormat)
+                doDownload()
                 return true
             }
             override fun ratioLabel(): String = ratio
@@ -2059,12 +2059,195 @@ class PlayerActivity : Activity() {
         })
     }
 
-    /** 顶栏下载图标:下载当前集,复用 ⋮ 菜单的 Downloader。 */
+    /** 点下载(顶栏图标/⋮菜单共用):先选方式(1DM/本地),再弹集数勾选页
+     *  (竖排一集一行、集名前小方格打勾,默认勾当前集,全选/反选);
+     *  单集剧不弹勾选页,直接下。 */
     private fun doDownload() {
         if (curUrl.isEmpty()) {
             Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
         }
-        Downloader.start(this, curUrl, curHeader, titleView.text.toString(), curFormat)
+        if (episodes.size <= 1) {
+            Downloader.start(this, curUrl, curHeader, titleView.text.toString(), curFormat)
+        } else {
+            Downloader.chooseMode(this, titleView.text.toString()) { mode ->
+                showEpisodePick(mode)
+            }
+        }
+    }
+
+    /** 集数勾选页:从上到下一集一集排列,小方格打勾选哪集下哪集。 */
+    private fun showEpisodePick(mode: String) {
+        if (batchResolving) {
+            Toast.makeText(this, "正在逐集解析,稍等一下", Toast.LENGTH_SHORT).show(); return
+        }
+        val eps = episodes
+        val d = { v: Int -> Ui.dp(this, v) }
+        val selected = BooleanArray(eps.size) { it == epIndex }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xF21A1A1A.toInt())
+            setPadding(d(6), d(12), d(6), d(8))
+        }
+        box.addView(TextView(this).apply {
+            text = "选择集数"; textSize = 19f; setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(d(14), d(2), d(14), d(4))
+        })
+        val countView = TextView(this).apply {
+            textSize = 14f; setTextColor(0xCCFFFFFF.toInt())
+            setPadding(d(14), 0, d(14), d(8))
+        }
+        box.addView(countView)
+        fun refreshCount() {
+            countView.text = "$vodName · 共${eps.size}集," +
+                "已选${selected.count { it }}集"
+        }
+        val checks = ArrayList<CheckBox>()
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        eps.forEachIndexed { idx, ep ->
+            val cb = CheckBox(this).apply {
+                text = ep.first; textSize = 16f; setTextColor(Color.WHITE)
+                isChecked = selected[idx]
+                setPadding(d(10), d(8), d(10), d(8))
+                setOnCheckedChangeListener { _, on ->
+                    selected[idx] = on; refreshCount()
+                }
+            }
+            checks.add(cb); listBox.addView(cb)
+        }
+        val toolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(d(14), 0, d(14), d(6))
+        }
+        fun toolBtn(label: String, click: () -> Unit) {
+            toolRow.addView(TextView(this).apply {
+                text = label; textSize = 15f; setTextColor(Ui.ACCENT)
+                setPadding(d(10), d(8), d(18), d(8))
+                isClickable = true; setOnClickListener { click() }
+            })
+        }
+        toolBtn("全选") { checks.forEach { it.isChecked = true } }
+        toolBtn("反选") { checks.forEach { it.isChecked = !it.isChecked } }
+        toolBtn("全不选") { checks.forEach { it.isChecked = false } }
+        box.addView(toolRow)
+        box.addView(ScrollView(this).apply {
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(-1,
+                minOf(d(52) * eps.size, d(420)))
+        })
+        refreshCount()
+        lateinit var dlg: android.app.AlertDialog
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(d(14), d(10), d(14), d(4))
+        }
+        btnRow.addView(TextView(this).apply {
+            text = "取消"; textSize = 16f; setTextColor(Color.WHITE)
+            setPadding(d(14), d(10), d(14), d(10))
+            isClickable = true; setOnClickListener { dlg.dismiss() }
+        })
+        btnRow.addView(TextView(this).apply {
+            text = "开始下载"; textSize = 16f; setTextColor(Ui.ACCENT)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(d(14), d(10), d(14), d(10))
+            isClickable = true
+            setOnClickListener {
+                val picked = eps.indices.filter { selected[it] }
+                if (picked.isEmpty()) {
+                    Toast.makeText(this@PlayerActivity, "先选几集再下载",
+                        Toast.LENGTH_SHORT).show()
+                } else {
+                    dlg.dismiss()
+                    resolveBatchDownload(picked, mode)
+                }
+            }
+        })
+        box.addView(btnRow)
+        dlg = android.app.AlertDialog.Builder(this).setView(box).create()
+        dlg.show()
+    }
+
+    /** 勾选的集逐集解析直链(当前集用现地址,parse=1 逐集嗅探),
+     *  解析完按已选方式批量下载;失败的集跳过并报数。 */
+    private fun resolveBatchDownload(picked: List<Int>, mode: String) {
+        val eps = episodes
+        val items = ArrayList<Downloader.BatchItem>()
+        var failed = 0
+        batchResolving = true
+        fun next(pos: Int) {
+            if (isFinishing || isDestroyed) { batchResolving = false; return }
+            if (pos >= picked.size) {
+                batchResolving = false
+                hideHint()
+                if (failed > 0) Toast.makeText(this,
+                    "$failed 集解析不出来,已跳过", Toast.LENGTH_LONG).show()
+                if (items.isEmpty()) {
+                    Toast.makeText(this, "选的集都解析不出来,换条线路试试",
+                        Toast.LENGTH_LONG).show()
+                } else {
+                    Downloader.startBatchWithMode(this, items, mode)
+                }
+                return
+            }
+            val epIdx = picked[pos]
+            val ep = eps.getOrNull(epIdx)
+            if (ep == null) { failed++; next(pos + 1); return }
+            showHint("批量解析 ${pos + 1}/${picked.size}:${ep.first} …")
+            val epTitle = if (ep.first.isNotEmpty()) "$vodName ${ep.first}" else vodName
+            if (epIdx == epIndex && curUrl.isNotEmpty() && !Ui.isImageUrl(curUrl)) {
+                items.add(Downloader.BatchItem(epTitle, curUrl, curHeader, curFormat))
+                next(pos + 1); return
+            }
+            if (key.isEmpty()) { // 直播类:集 id 本身就是地址
+                if (ep.second.startsWith("http://") || ep.second.startsWith("https://"))
+                    items.add(Downloader.BatchItem(epTitle, ep.second, "{}", "hls"))
+                else failed++
+                next(pos + 1); return
+            }
+            val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
+            SpiderManager.call(key, "playerContent", args) { result, _ ->
+                if (isFinishing || isDestroyed) { batchResolving = false; return@call }
+                val url = result?.optString("url") ?: ""
+                val headerJson = result?.optJSONObject("header")?.toString() ?: "{}"
+                val act = result?.optString("action") ?: ""
+                val qr = result?.optString("qrcode")?.ifEmpty {
+                    result.optString("qr") } ?: ""
+                when {
+                    result == null || act.isNotEmpty() || qr.isNotEmpty() -> {
+                        failed++; next(pos + 1)
+                    }
+                    result.optInt("parse", 0) == 1 || url.isEmpty() -> {
+                        val pageUrl = url.ifEmpty { ep.second }
+                        if (!pageUrl.startsWith("http://") &&
+                            !pageUrl.startsWith("https://")) {
+                            failed++; next(pos + 1)
+                        } else {
+                            showHint("批量嗅探 ${pos + 1}/${picked.size}:${ep.first} …")
+                            Sniffer.sniff(this, pageUrl, headerJson) {
+                                    sniffed, headers, _ ->
+                                if (isFinishing || isDestroyed) {
+                                    batchResolving = false; return@sniff
+                                }
+                                if (sniffed.isNullOrEmpty() || Ui.isImageUrl(sniffed))
+                                    failed++
+                                else items.add(Downloader.BatchItem(epTitle, sniffed,
+                                    headers,
+                                    if (sniffed.contains(".m3u8", true)) "hls" else ""))
+                                next(pos + 1)
+                            }
+                        }
+                    }
+                    Ui.isImageUrl(url) -> { failed++; next(pos + 1) }
+                    else -> {
+                        items.add(Downloader.BatchItem(epTitle, url, headerJson,
+                            result.optString("format")))
+                        next(pos + 1)
+                    }
+                }
+            }
+        }
+        next(0)
     }
 
     private fun doCast() {
