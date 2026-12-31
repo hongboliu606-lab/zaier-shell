@@ -859,16 +859,16 @@ class SettingsActivity : Activity() {
         // 主页样式折叠板块:网格/大图切换开关,和底栏大图切换共用
         // home_style 同步,回主页立即生效
         cardP.addView(fold("主页样式") { box ->
-            box.addView(hintLabel("网格是普通海报墙,大图是全屏大海报+三排小海报"))
+            box.addView(hintLabel("网格是普通海报墙,影院是全屏大海报+三排小海报"))
             val styleLabel = TextView(this@SettingsActivity).apply {
                 textSize = 15f; setTextColor(Color.parseColor("#222222"))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             }
             fun paintStyle(big: Boolean) {
                 styleLabel.text = Ui.t(this@SettingsActivity,
-                    if (big) "大图" else "网格") +
+                    if (big) "影院" else "网格") +
                     if (Ui.lang(this@SettingsActivity) == "en")
-                        " (off=Grid, on=Poster)" else "(关=网格,开=大图)"
+                        " (off=Grid, on=Cinema)" else "(关=网格,开=影院)"
             }
             val bigNow = prefs().getString("home_style", "grid") == "big"
             paintStyle(bigNow)
@@ -886,7 +886,7 @@ class SettingsActivity : Activity() {
                         Toast.makeText(this@SettingsActivity,
                             Ui.t(this@SettingsActivity, "主页样式") + ":" +
                                 Ui.t(this@SettingsActivity,
-                                    if (on) "大图" else "网格"),
+                                    if (on) "影院" else "网格"),
                             Toast.LENGTH_SHORT).show()
                     }
                 })
