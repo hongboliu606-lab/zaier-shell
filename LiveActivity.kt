@@ -63,6 +63,8 @@ class LiveActivity : Activity() {
     private val triedUrls = mutableSetOf<String>()
     private var curChannel: Channel? = null
     private var curFormat = ""
+    private var liveStarted = false // 已出画面(缓存/首批频道),后台补齐不打断
+    private val preloadedUrls = mutableSetOf<String>()
 
     companion object { private val GROUP_TITLE_RE = Regex("group-title=\"([^\"]*)\"") }
 
@@ -290,6 +292,18 @@ class LiveActivity : Activity() {
     private fun loadLives() {
         val manual = prefs().getString("live_url", "")?.trim() ?: ""
         val configUrl = prefs().getString("config_url", "") ?: ""
+        // 缓存先出画面:上次频道列表秒显示秒播,订阅后台刷新补齐
+        val cached = readLiveCache(manual, configUrl)
+        if (cached.isNotEmpty()) {
+            channels.clear(); channels.addAll(cached)
+            renderGroups(); renderList("")
+            val last = prefs().getString("live_last", "") ?: ""
+            val idx = channels.indexOfFirst { it.url == last }
+            liveStarted = true
+            playChannel(if (idx >= 0) idx else 0)
+            status.text = "正在刷新直播源…"
+            status.visibility = View.VISIBLE
+        }
         thread {
             // (名称, 地址, ua);type3/csp 直播单独走 jar spider liveContent
             val subs = mutableListOf<Triple<String, String, String>>()
@@ -330,41 +344,114 @@ class LiveActivity : Activity() {
                 } catch (e: Exception) { }
             }
             if (subs.isEmpty() && cspLives.isEmpty()) {
-                runOnUiThread {
+                if (!liveStarted) runOnUiThread {
                     status.text = "还没有直播源:去设置里填直播订阅地址,或换带 lives 的接口"
                 }
                 return@thread
             }
-            // 订阅并行拉(原来串行,5 组一家慢全家等,直播打开半天没画面)
+            // 订阅并行拉,哪组先回来哪组先上列表先出画面,不等最慢那组;
+            // 已有缓存画面时只补齐列表,不打断正在播的台。
             val jobs = subs.map { (name, url, ua) -> Triple(name, url, ua) to false } +
                 cspLives.map { it to true }
-            val results = arrayOfNulls<List<Channel>>(jobs.size)
-            val errors = arrayOfNulls<String>(jobs.size)
-            val threads = jobs.mapIndexed { idx, (job, isCsp) ->
+            val remaining = java.util.concurrent.atomic.AtomicInteger(jobs.size)
+            val fresh = java.util.Collections.synchronizedList(mutableListOf<Channel>())
+            for ((job, isCsp) in jobs) {
                 thread {
+                    var got: List<Channel> = emptyList()
+                    var err = ""
                     try {
-                        results[idx] = if (isCsp) loadCspLive(job.first, job.second, job.third)
+                        got = if (isCsp) loadCspLive(job.first, job.second, job.third)
                         else parseSubscription(String(
                             SpiderManager.httpGetBytes(job.second, 12000, job.third),
                             Charsets.UTF_8), job.first, job.third)
-                    } catch (e: Exception) { errors[idx] = e.message ?: "" }
+                    } catch (e: Exception) { err = e.message ?: "" }
+                    if (got.isNotEmpty()) fresh.addAll(got)
+                    val lastOne = remaining.decrementAndGet() == 0
+                    runOnUiThread {
+                        if (got.isNotEmpty()) {
+                            val curUrl = curChannel?.url
+                            val seen = channels.map { it.name + "|" + it.url }.toHashSet()
+                            channels.addAll(got.filter {
+                                (it.name + "|" + it.url) !in seen })
+                            renderGroups(); renderList("")
+                            if (curUrl != null)
+                                curIndex = channels.indexOfFirst { it.url == curUrl }
+                            if (!liveStarted && channels.isNotEmpty()) {
+                                liveStarted = true
+                                val last = prefs().getString("live_last", "") ?: ""
+                                val idx = channels.indexOfFirst { it.url == last }
+                                playChannel(if (idx >= 0) idx else 0)
+                            }
+                        }
+                        if (lastOne) {
+                            if (fresh.isNotEmpty()) {
+                                // 全量刷新完以新列表为准(保住正在播的台位置)
+                                val curUrl = curChannel?.url
+                                channels.clear(); channels.addAll(fresh)
+                                renderGroups(); renderList("")
+                                if (curUrl != null)
+                                    curIndex = channels.indexOfFirst { it.url == curUrl }
+                                writeLiveCache(manual, configUrl, fresh)
+                                if (!liveStarted && channels.isNotEmpty()) {
+                                    liveStarted = true
+                                    playChannel(0)
+                                }
+                            } else if (!liveStarted) {
+                                status.text = "直播源加载失败" +
+                                    if (err.isNotEmpty()) ": $err" else ""
+                                status.visibility = View.VISIBLE
+                            }
+                        }
+                    }
                 }
             }
-            threads.forEach { it.join(30000) }
-            val all = mutableListOf<Channel>()
-            results.forEach { it?.let { r -> all.addAll(r) } }
-            var lastErr = errors.firstOrNull { !it.isNullOrEmpty() } ?: "" 
-            runOnUiThread {
-                if (all.isEmpty()) {
-                    status.text = "直播源加载失败${if (lastErr.isNotEmpty()) ": $lastErr" else ""}"
-                    return@runOnUiThread
-                }
-                channels.clear(); channels.addAll(all)
-                renderGroups(); renderList("")
-                // 自动播放:上次频道,没有就第一个
-                val last = prefs().getString("live_last", "") ?: ""
-                val idx = channels.indexOfFirst { it.url == last }
-                playChannel(if (idx >= 0) idx else 0)
+        }
+    }
+
+    private fun liveCacheFile(manual: String, configUrl: String) =
+        java.io.File(filesDir, "live_cache_" +
+            (manual + "|" + configUrl).hashCode() + ".json")
+
+    private fun readLiveCache(manual: String, configUrl: String): List<Channel> {
+        return try {
+            val f = liveCacheFile(manual, configUrl)
+            if (!f.exists()) return emptyList()
+            val arr = org.json.JSONArray(f.readText())
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val h = mutableMapOf<String, String>()
+                o.optJSONObject("headers")?.let { ho ->
+                    ho.keys().forEach { k -> h[k] = ho.optString(k) } }
+                Channel(o.optString("name"), o.optString("url"),
+                    o.optString("group"), o.optString("ua"), h)
+            }.filter { it.url.startsWith("http") }
+        } catch (e: Exception) { emptyList() }
+    }
+
+    private fun writeLiveCache(manual: String, configUrl: String,
+                               list: List<Channel>) {
+        try {
+            val arr = org.json.JSONArray()
+            for (ch in list) arr.put(org.json.JSONObject()
+                .put("name", ch.name).put("url", ch.url)
+                .put("group", ch.group).put("ua", ch.ua)
+                .put("headers", org.json.JSONObject(ch.headers)))
+            liveCacheFile(manual, configUrl).writeText(arr.toString())
+        } catch (e: Exception) { }
+    }
+
+    /** 换台预加载:当前台出画面后,后台先拉上一台/下一台的清单,
+     *  暖好 DNS/连接,真换台时首帧快一截。只拉清单不拉分片,不抢带宽。 */
+    private fun preloadAdjacent() {
+        if (channels.size < 2 || curIndex < 0) return
+        val targets = listOf(
+            channels[(curIndex + 1) % channels.size],
+            channels[(curIndex - 1 + channels.size) % channels.size])
+        for (ch in targets) {
+            if (!preloadedUrls.add(ch.url)) continue
+            thread {
+                try { SpiderManager.httpGetBytes(ch.url, 5000, ch.ua) }
+                catch (e: Exception) { }
             }
         }
     }
@@ -559,7 +646,7 @@ class LiveActivity : Activity() {
         player?.let { return it }
         val exo = ExoPlayer.Builder(this)
             .setAudioAttributes(Ui.audioAttributes(), true)
-            .setLoadControl(Ui.loadControl())
+            .setLoadControl(Ui.liveLoadControl())
             .build()
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -614,6 +701,7 @@ class LiveActivity : Activity() {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
                     failStreak = 0
+                    preloadAdjacent()
                     status.visibility = View.GONE
                     hint.visibility = if (panelShown) View.GONE else View.VISIBLE
                     handler.postDelayed({ hint.visibility = View.GONE }, 3000)
