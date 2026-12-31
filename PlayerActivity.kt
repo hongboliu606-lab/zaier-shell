@@ -550,7 +550,7 @@ class PlayerActivity : Activity() {
                 requestedOrientation = if (landscape)
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                text = if (landscape) "竖屏" else "横屏"
+                text = Ui.t(this@PlayerActivity, if (landscape) "竖屏" else "横屏")
                 poke()
             }
         }
@@ -626,7 +626,7 @@ class PlayerActivity : Activity() {
             setPadding(d(6), d(1), d(6), d(3))
         }
         fun menu(label: String, w: Float = 1f, click: () -> Unit): TextView =
-            menuText(label, 12f).apply {
+            menuText(Ui.t(this@PlayerActivity, label), 12f).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setPadding(d(2), d(5), d(2), d(6))
@@ -638,7 +638,7 @@ class PlayerActivity : Activity() {
             showQuality = !showQuality
             getSharedPreferences("zaier", MODE_PRIVATE).edit()
                 .putBoolean("show_quality", showQuality).apply()
-            qualityBtn.text = if (showQuality) "画质开" else "画质关"
+            qualityBtn.text = Ui.t(this, if (showQuality) "画质开" else "画质关")
             updateQuality(0, 0)
             Toast.makeText(this,
                 if (showQuality) "画质显示已打开" else "画质显示已关闭",
@@ -1106,7 +1106,7 @@ class PlayerActivity : Activity() {
                 addChip(speedLabel(s), s == speed) {
                     speed = s
                     ctl()?.setPlaybackSpeed(s)
-                    speedMenuBtn.text = "倍速${speedLabel(s)}"
+                    speedMenuBtn.text = Ui.t(this, "倍速${speedLabel(s)}")
                     panel.visibility = View.GONE; panelKind = ""
                 }
             }
@@ -1115,7 +1115,7 @@ class PlayerActivity : Activity() {
                     ratio = r
                     getSharedPreferences("zaier", MODE_PRIVATE).edit()
                         .putString("player_ratio", r).apply()
-                    ratioMenuBtn.text = "画幅$r"
+                    ratioMenuBtn.text = Ui.t(this, "画幅$r")
                     applyRatio()
                     panel.visibility = View.GONE; panelKind = ""
                 }
@@ -1258,7 +1258,7 @@ class PlayerActivity : Activity() {
         decodeMode = m
         getSharedPreferences("zaier", MODE_PRIVATE).edit()
             .putString("decode_mode", m).apply()
-        decodeMenuBtn.text = "解码$m"
+        decodeMenuBtn.text = Ui.t(this, "解码$m")
         Toast.makeText(this, "已切换到$m", Toast.LENGTH_SHORT).show()
         if (curUrl.isNotEmpty()) startPlay(curUrl, curHeader, ctl()?.currentPosition ?: 0L)
     }
@@ -1279,7 +1279,7 @@ class PlayerActivity : Activity() {
         kernel = k
         getSharedPreferences("zaier", MODE_PRIVATE).edit()
             .putString("default_player", k).apply()
-        kernelMenuBtn.text = "内核${k.uppercase()}"
+        kernelMenuBtn.text = Ui.t(this, "内核${k.uppercase()}")
         Toast.makeText(this, "已切换到 ${k.uppercase()} 内核", Toast.LENGTH_SHORT).show()
         if (curUrl.isNotEmpty()) startPlay(curUrl, curHeader, pos)
     }
@@ -1642,7 +1642,7 @@ class PlayerActivity : Activity() {
                 requestedOrientation = if (landscape)
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                rotateBtn.text = if (landscape) "竖屏" else "横屏"
+                rotateBtn.text = Ui.t(this, if (landscape) "竖屏" else "横屏")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 refreshPlayBtn()
@@ -1964,7 +1964,7 @@ class PlayerActivity : Activity() {
                     requestedOrientation = if (landscape)
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                    rotateBtn.text = if (landscape) "竖屏" else "横屏"
+                    rotateBtn.text = Ui.t(this, if (landscape) "竖屏" else "横屏")
                 }
             }
             p.setOnErrorListener { _, _, _ ->
@@ -2007,7 +2007,7 @@ class PlayerActivity : Activity() {
             kernel = "exo"
             getSharedPreferences("zaier", MODE_PRIVATE).edit()
                 .putString("default_player", "exo").apply()
-            kernelMenuBtn.text = "内核EXO"
+            kernelMenuBtn.text = Ui.t(this, "内核EXO")
             startPlay(url, headerJson, pos)
             return
         }
@@ -2083,7 +2083,7 @@ class PlayerActivity : Activity() {
                     requestedOrientation = if (landscape)
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                    rotateBtn.text = if (landscape) "竖屏" else "横屏"
+                    rotateBtn.text = Ui.t(this, if (landscape) "竖屏" else "横屏")
                 }
                 refreshPlayBtn(); poke()
             }, 1200)
@@ -2188,7 +2188,7 @@ class PlayerActivity : Activity() {
             override fun onSpeed(s: Float) {
                 speed = s
                 ctl()?.setPlaybackSpeed(s)
-                speedMenuBtn.text = "倍速${speedLabel(s)}"
+                speedMenuBtn.text = Ui.t(this, "倍速${speedLabel(s)}")
                 poke()
             }
         })
