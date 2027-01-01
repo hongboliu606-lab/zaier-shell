@@ -76,6 +76,8 @@ class MainActivity : Activity() {
     private val catFilters = mutableMapOf<String, JSONArray>() // categoryContent 返回的 filters
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
 
+    private var gridScrolling = false // 网格滑动中:跑马灯先停,停稳再滚
+    private var lastPrefetchAt = -1
     private var builtLang = "zh" // 建页时的语言,切换后回主页重建
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun posterColumns() = when (prefs().getString("poster_size", "medium")) {
@@ -271,6 +273,9 @@ class MainActivity : Activity() {
             setVelocityScale(1.5f)
             isSmoothScrollbarEnabled = false
             isScrollingCacheEnabled = false // 圆角裁剪下绘制缓存反而拖帧
+            cacheColorHint = android.graphics.Color.TRANSPARENT
+            selector = android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT) // 按压高亮层每帧合成,去掉
             overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
@@ -303,14 +308,40 @@ class MainActivity : Activity() {
         // 上滑到底部自动加载下一页(提前一屏触发,按钮保留作兜底)
         grid.setOnScrollListener(object : AbsListView.OnScrollListener {
             override fun onScrollStateChanged(v: AbsListView?, s: Int) {
-                // 惯性飞滑时新海报先不下载解码,停下重绑可见格补图,滑动不掉帧
+                // 惯性飞滑时新海报先不下载解码,停下补图,滑动不掉帧
                 val fling = s == AbsListView.OnScrollListener.SCROLL_STATE_FLING
                 ImageLoader.deferLoads = fling
-                if (s == AbsListView.OnScrollListener.SCROLL_STATE_IDLE)
-                    adapter.notifyDataSetChanged()
+                gridScrolling = s != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                if (gridScrolling) {
+                    // 已在滚的跑马灯也先停下,滑动中不每帧重绘十几格标题
+                    for (i in 0 until grid.childCount)
+                        (grid.getChildAt(i) as? LinearLayout)
+                            ?.getChildAt(1)?.isSelected = false
+                }
+                if (!gridScrolling) {
+                    // 停稳只重绑屏幕上这几格补图+恢复跑马灯,不整表重绑
+                    // (整表还会连带同步影院页,停一下卡一下)
+                    val first = grid.firstVisiblePosition
+                    for (i in 0 until grid.childCount) {
+                        val pos = first + i
+                        if (pos in items.indices)
+                            adapter.getView(pos, grid.getChildAt(i), grid)
+                    }
+                }
             }
             override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) {
                 if (total > 0 && first + visible >= total - 6) loadMore()
+                // 提前把下面两排海报拉进缓存,滑到时直接上图不现解码
+                val ahead = first + visible
+                if (ahead > lastPrefetchAt + visible && ahead < total) {
+                    lastPrefetchAt = ahead
+                    val cols = adapter.colsCached()
+                    val cellW = (resources.displayMetrics.widthPixels -
+                        dp(24) - dp(12) * (cols - 1)) / cols
+                    val pics = (ahead until minOf(total, ahead + visible * 2))
+                        .map { items[it].optString("vod_pic") }
+                    ImageLoader.prefetch(pics, ImageLoader.cellTargetW(cellW))
+                }
             }
         })
 
@@ -1922,17 +1953,34 @@ class MainActivity : Activity() {
         for (i in 0 until list.length()) list.optJSONObject(i)?.let {
             items.add(it); pics.add(it.optString("vod_pic")) }
         adapter.notifyDataSetChanged()
-        if (!append) grid.post { grid.setSelection(0) } // 切小分类/新列表回到顶部
-        ImageLoader.prefetch(pics) // 前几屏海报提前拉进缓存
+        if (!append) { lastPrefetchAt = -1; grid.post { grid.setSelection(0) } } // 切小分类/新列表回到顶部
+        // 前几屏海报提前拉进缓存,档位和格子一致免得滑到还要重解
+        val cols = adapter.colsCached()
+        val cellW = (resources.displayMetrics.widthPixels -
+            dp(24) - dp(12) * (cols - 1)) / cols
+        ImageLoader.prefetch(pics, ImageLoader.cellTargetW(cellW))
     }
 
     inner class VodAdapter : BaseAdapter() {
+        // 列数/格宽只在列表变化时算一次:以前每格绑定都读设置+重算,滑动时白费主线程
+        private var cachedCols = 0
+        private var cachedColW = 0
+        fun colsCached(): Int {
+            if (cachedCols == 0) refreshDims()
+            return cachedCols
+        }
+        private fun refreshDims() {
+            cachedCols = posterColumns()
+            cachedColW = (resources.displayMetrics.widthPixels -
+                dp(24) - dp(12) * (cachedCols - 1)) / cachedCols
+        }
         private val palette = intArrayOf(
             Color.parseColor("#66BB6A"), Color.parseColor("#FFEE58"),
             Color.parseColor("#5C6BC0"), Color.parseColor("#8D6E63"),
             Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
             Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
         override fun notifyDataSetChanged() {
+            refreshDims()
             super.notifyDataSetChanged()
             syncBigHome() // 列表一变大图主页跟着变(换分类/追加/搜索恢复)
         }
@@ -1942,9 +1990,9 @@ class MainActivity : Activity() {
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
             // 卡片照爸爸截图:海报在上,剧名在海报下面单独一行(不再压图),
             // 长剧名横滚跑马灯看全名,短名居中;备注小字条压海报底保留。
-            val cols = posterColumns()
-            val screenW = resources.displayMetrics.widthPixels
-            val colW = (screenW - dp(24) - dp(12) * (cols - 1)) / cols
+            if (cachedCols == 0) refreshDims()
+            val cols = cachedCols
+            val colW = cachedColW
             val posterH = colW * 4 / 3
             val nameH = dp(27)
             val cell: LinearLayout
@@ -2023,7 +2071,7 @@ class MainActivity : Activity() {
             val siteTag = vod.optString("_siteName")
             // 同一格内容没变(停稳整表重绑/回收到同一条):文字跑马灯备注全不重设,
             // 只补海报(飞滑延后的那张),免得整屏重绘闪一下、跑马灯从头滚。
-            val bindKey = "$cols|$siteTag|$name|$remarks|$pic"
+            val bindKey = "$cols|$gridScrolling|$siteTag|$name|$remarks|$pic"
             if (cell.tag != bindKey) {
                 cell.tag = bindKey
                 val first = name.trim().take(1).ifEmpty { "影" }
@@ -2034,9 +2082,11 @@ class MainActivity : Activity() {
                 val rv = if (remarks.isEmpty()) View.GONE else View.VISIBLE
                 if (remarksBar.visibility != rv) remarksBar.visibility = rv
                 nameBar.textSize = when (cols) { 2 -> 15f; 4 -> 12f; else -> 13.5f }
-                // 跑马灯一直滚:同名 setNameMarquee 内部不重启,别随飞滑开关 isSelected
+                // 跑马灯:停稳才滚。十几格同时跑马灯每帧重绘是滑动发卡大头,
+                // 滑动中先静止显示,停稳重绑自动恢复滚动,长名照样看全。
                 Ui.setNameMarquee(nameBar,
-                    (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name, colW)
+                    (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name, colW,
+                    animate = !gridScrolling)
             }
             val shown = ImageLoader.load(iv, pic) { ok ->
                 initial.visibility = if (ok) View.INVISIBLE else View.VISIBLE
