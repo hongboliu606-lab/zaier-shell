@@ -87,8 +87,10 @@ class PlayerActivity : Activity() {
     private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
     private lateinit var favMenuBtn: TextView  // ☆/★收藏当前剧
     private lateinit var resLabel: TextView // 左上角真分辨率(画质显示)
-    private lateinit var qualityBtn: TextView  // 底栏选集后面的画质开关
+    private lateinit var qualityBtn: TextView  // 底栏选集后面的画质键(点开面板)
     private var showQuality = true
+    private lateinit var clockLabel: TextView // 右上角当前时间
+    private var showClock = true
     private var qualityW = 0
     private var qualityH = 0
     private var qPrevRx = -1L
@@ -134,6 +136,16 @@ class PlayerActivity : Activity() {
                 if (line2.isNotEmpty()) "\n$line2" else ""
             resLabel.visibility = View.VISIBLE
         } else resLabel.visibility = View.GONE
+    }
+
+    /** 右上角当前时间 HH:mm,开关记住,和画质一起让位显隐。 */
+    private fun updateClock() {
+        if (!::clockLabel.isInitialized) return
+        if (showClock) {
+            clockLabel.text = java.text.SimpleDateFormat("HH:mm",
+                java.util.Locale.getDefault()).format(java.util.Date())
+            clockLabel.visibility = View.VISIBLE
+        } else clockLabel.visibility = View.GONE
     }
     private lateinit var loopMenuBtn: TextView // 播放模式三合一图标,点一下换一个
     // order顺序(下一集,末集停)/loop_all循环(末集回第1集)/loop_one重播(单集循环)
@@ -460,6 +472,8 @@ class PlayerActivity : Activity() {
             .getBoolean("danmaku_on", false)
         showQuality = getSharedPreferences("zaier", MODE_PRIVATE)
             .getBoolean("show_quality", true)
+        showClock = getSharedPreferences("zaier", MODE_PRIVATE)
+            .getBoolean("show_clock", true)
         playMode = getSharedPreferences("zaier", MODE_PRIVATE)
             .getString("play_mode", null)
             ?: if (getSharedPreferences("zaier", MODE_PRIVATE)
@@ -609,11 +623,26 @@ class PlayerActivity : Activity() {
         // 控制层在时画质往下拉避开顶栏,藏起来回左上角(顺滑移动不跳)
         resLabel.translationY = Ui.dp(this, 42).toFloat()
         updateQuality(intent.getIntExtra("vw", 0), intent.getIntExtra("vh", 0))
-        // 画质下面帧数/缓存/网速每秒刷新(onDestroy 清 handler 自动停)
+        // 右上角当前时间:和画质同款样子/让位,开关在画质键面板里
+        clockLabel = TextView(this).apply {
+            textSize = 12f; setTextColor(Color.WHITE)
+            setBackgroundColor(0x66000000)
+            setPadding(d(8), d(3), d(8), d(3))
+            visibility = View.GONE
+            isClickable = false
+        }
+        root.addView(clockLabel, FrameLayout.LayoutParams(-2, -2,
+            Gravity.TOP or Gravity.END).apply {
+            rightMargin = d(10); topMargin = d(10)
+        })
+        clockLabel.translationY = Ui.dp(this, 42).toFloat()
+        updateClock()
+        // 画质下面帧数/缓存/网速+右上角时间每秒刷新(onDestroy 清 handler 自动停)
         handler.postDelayed(object : Runnable {
             override fun run() {
                 if (isFinishing || isDestroyed) return
                 if (showQuality) updateQuality(0, 0)
+                updateClock()
                 handler.postDelayed(this, 1000)
             }
         }, 1000)
@@ -678,16 +707,8 @@ class PlayerActivity : Activity() {
                 setOnClickListener { click(); poke() }
             }
         menuRow.addView(menu("选集") { togglePanel("ep") })
-        qualityBtn = menu(if (showQuality) "画质开" else "画质关", 1.05f) {
-            showQuality = !showQuality
-            getSharedPreferences("zaier", MODE_PRIVATE).edit()
-                .putBoolean("show_quality", showQuality).apply()
-            qualityBtn.text = Ui.t(this, if (showQuality) "画质开" else "画质关")
-            updateQuality(0, 0)
-            Toast.makeText(this,
-                if (showQuality) "画质显示已打开" else "画质显示已关闭",
-                Toast.LENGTH_SHORT).show()
-        }
+        // 画质键点开面板:里面画质显示/时间显示开关+线路/画质轨
+        qualityBtn = menu("画质", 1.05f) { togglePanel("quality") }
         menuRow.addView(qualityBtn)
         kernelMenuBtn = menu("内核${kernel.uppercase()}", 1.25f) { togglePanel("kernel") }
         menuRow.addView(kernelMenuBtn)
@@ -759,6 +780,12 @@ class PlayerActivity : Activity() {
                     leftMargin = d(10) + left; topMargin = d(10) + top
                 }
                 resLabel.requestLayout()
+            }
+            if (::clockLabel.isInitialized) {
+                (clockLabel.layoutParams as FrameLayout.LayoutParams).apply {
+                    rightMargin = d(10) + right; topMargin = d(10) + top
+                }
+                clockLabel.requestLayout()
             }
             bottomBox.setPadding(left, 0, right, bottom)
             (panel.layoutParams as FrameLayout.LayoutParams).apply {
@@ -1046,6 +1073,13 @@ class PlayerActivity : Activity() {
         }
         if (::resLabel.isInitialized) {
             resLabel.animate()
+                .translationY(if (show) Ui.dp(this, 42).toFloat() else 0f)
+                .setDuration(250)
+                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .start()
+        }
+        if (::clockLabel.isInitialized) {
+            clockLabel.animate()
                 .translationY(if (show) Ui.dp(this, 42).toFloat() else 0f)
                 .setDuration(250)
                 .setInterpolator(android.view.animation.DecelerateInterpolator())
@@ -2873,6 +2907,30 @@ class PlayerActivity : Activity() {
             btn.setOnClickListener { click(); poke() }
             row.addView(btn)
         }
+        // 显示开关:画质(左上分辨率+帧数缓存)/时间(右上角时钟)
+        box.addView(head("显示"))
+        val (dispScroll, dispRow) = chipRow()
+        addChip(dispRow, "画质" + if (showQuality) "开" else "关", showQuality) {
+            showQuality = !showQuality
+            getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                .putBoolean("show_quality", showQuality).apply()
+            updateQuality(0, 0)
+            Toast.makeText(this,
+                if (showQuality) "画质显示已打开" else "画质显示已关闭",
+                Toast.LENGTH_SHORT).show()
+            panelKind = ""; togglePanel("quality")
+        }
+        addChip(dispRow, "时间" + if (showClock) "开" else "关", showClock) {
+            showClock = !showClock
+            getSharedPreferences("zaier", MODE_PRIVATE).edit()
+                .putBoolean("show_clock", showClock).apply()
+            updateClock()
+            Toast.makeText(this,
+                if (showClock) "时间显示已打开" else "时间显示已关闭",
+                Toast.LENGTH_SHORT).show()
+            panelKind = ""; togglePanel("quality")
+        }
+        box.addView(dispScroll)
         // 线路
         box.addView(head("线路"))
         if (lines.size <= 1) {
