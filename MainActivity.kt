@@ -205,12 +205,13 @@ class MainActivity : Activity() {
         }
         topBar.addView(iconBtn("🔍", 16f) { openSearchPage() }) // 独立搜索页面
         topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
+        // 爸爸定版:历史时钟和☰换位置,时钟在前、☰在后,盒子等宽均匀
+        topBar.addView(iconBtn("🕐", 16f) { Store.showList(this, "最近观看", "recents") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
         topBar.addView(iconBtn("☰", 18f) { showCategoryPanel() }.apply {
             contentDescription = "小分类"
             setOnLongClickListener { showSitePicker(); true }
         })
-        topBar.addView(iconBtn("🕐", 16f) { Store.showList(this, "最近观看", "recents") })
         // ⋮ 已移除(爸爸:没用),设置走底栏
         root.addView(topBar)
 
