@@ -13,9 +13,11 @@ import android.widget.Toast
 
 /**
  * ⋮ 功能菜单面板:首页顶栏和全屏播放顶栏共用同一套。
- * 清晰度/弹幕/下载/画幅/投屏/小窗 + 设置入口。
+ * 清晰度/下载/画幅/投屏/小窗 + 设置入口。
  * 首页没在播放时,播放相关项置灰,点了提示进播放后可用;
- * 弹幕开关、画幅作用于默认设置(SharedPreferences),首页改了播放时生效。
+ * 画幅作用于默认设置(SharedPreferences),首页改了播放时生效。
+ * 弹幕暂无数据来源,菜单行已摘掉(假开关);Host 的 danmaku 回调保留兼容
+ * 现有调用方,以后真接弹幕源时把行加回即可。
  */
 object PlayerMenu {
 
@@ -168,13 +170,7 @@ object PlayerMenu {
             { host.qualityLabel() }, host.playing) {
             if (needPlay() && host.onQuality()) dialog.dismiss()
         }
-        lateinit var danmakuRow: LinearLayout
-        danmakuRow = row("💬", "弹幕", "当前源无弹幕数据时不显示",
-            { if (host.danmakuOn()) "开" else "关" }) {
-            val on = !host.danmakuOn()
-            host.onDanmaku(on)
-            (danmakuRow.tag as TextView).text = if (on) "开" else "关"
-        }
+        // 弹幕行已摘:没有弹幕数据来源,开关是假的;Host 回调保留兼容调用方
         lateinit var voiceRow: LinearLayout
         voiceRow = row("🎙", "语音/字幕翻译", "说话+外语字幕翻中文,底部出字幕(语音延迟约2~4秒)",
             { if (host.voiceOn()) "开" else "关" }, host.playing) {
