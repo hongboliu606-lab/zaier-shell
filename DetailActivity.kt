@@ -1351,8 +1351,11 @@ class DetailActivity : Activity() {
     // ---------- 右上角 ⋮ 功能菜单(作用于当前播放集) ----------
 
     private fun curEpTitle(): String {
-        val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
-        return if (ep.isNotEmpty()) "$title $ep" else title.toString()
+        val eps = episodes.getOrNull(curLine) ?: emptyList()
+        val ep = eps.getOrNull(curEp)?.first ?: ""
+        val vod = if (::titleView.isInitialized) titleView.text.toString()
+            else title.toString()
+        return Downloader.epTitle(vod, ep, curEp, eps.size)
     }
 
     private fun setDetailTop(show: Boolean) {
@@ -1529,7 +1532,7 @@ class DetailActivity : Activity() {
             val ep = eps.getOrNull(epIdx)
             if (ep == null) { failed++; next(pos + 1); return }
             status.text = "批量解析 ${pos + 1}/${picked.size}:${ep.first} …"
-            val epTitle = if (ep.first.isNotEmpty()) "$vodName ${ep.first}" else vodName
+            val epTitle = Downloader.epTitle(vodName, ep.first, epIdx, eps.size)
             if (line == curLine && epIdx == curEp && curUrl.isNotEmpty() &&
                 !Ui.isImageUrl(curUrl)) {
                 items.add(Downloader.BatchItem(epTitle, curUrl, curHeader, curFormat))
