@@ -131,10 +131,20 @@ object Store {
         prefs(ctx).edit().putString("progress", out.toString()).apply()
     }
 
-    fun recentCount(ctx: Context): Int = read(ctx, "recents").length()
+    fun recentCount(ctx: Context): Int =
+        if (incognito(ctx)) 0 else read(ctx, "recents").length()
 
     fun clearRecent(ctx: Context) {
         prefs(ctx).edit().remove("recents").apply()
+    }
+
+    /** 关历史=无痕:旧观看/进度/上次集数/搜索一并清掉,不留痕迹。收藏不动。 */
+    fun clearTraces(ctx: Context) {
+        val e = prefs(ctx).edit().remove("recents").remove("progress")
+        for (k in prefs(ctx).all.keys) if (k.startsWith("lastep_")) e.remove(k)
+        e.apply()
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .edit().remove("search_history").apply()
     }
     fun isFav(ctx: Context, key: String, vodId: String): Boolean {
         val arr = read(ctx, "favs")
@@ -147,6 +157,9 @@ object Store {
 
     /** 弹列表,点一项先加载对应源再进详情;收藏长按一条可删除。 */
     fun showList(act: Activity, title: String, name: String) {
+        if (name == "recents" && incognito(act)) {
+            Toast.makeText(act, "无痕模式,不记观看历史", Toast.LENGTH_SHORT).show(); return
+        }
         val items = ArrayList<JSONObject>()
         val arr = read(act, name)
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { items.add(it) }
