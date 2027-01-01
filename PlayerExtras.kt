@@ -48,7 +48,9 @@ import kotlin.concurrent.thread
  * .ts(带 EXT-X-MAP 的 fMP4 拼 .mp4),AES-128 分片自动解密。
  * 落点:系统「下载/崽儿壳子」目录(MediaStore,安卓10+免权限);
  * 更低版本落 App 外部目录 Download/崽儿壳子。进度走通知栏。
- * 限制:下载在普通线程里,杀掉 App 会中断;直播流(无 ENDLIST)不下。
+ * 下载中由 DownloadService 前台服务保活+常驻通知(计数变化时 sync),
+ * 退后台/息屏不轻易被系统杀;手动划掉 App 仍可能中断。
+ * 限制:直播流(无 ENDLIST)不下。
  */
 object Downloader {
     private val main = Handler(Looper.getMainLooper())
@@ -441,6 +443,8 @@ object Downloader {
             if (!quiet) toast(act, "这一集正在下载中"); return false
         }
         val task = Task(title, url); task.note = "排队中…"; taskMap[taskKey] = task
+        // 计数变了:拉起/刷新前台保活服务(失败自动降级,不影响入队)
+        DownloadService.sync(act.applicationContext)
         if (Build.VERSION.SDK_INT >= 33 &&
             act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) {
@@ -455,6 +459,7 @@ object Downloader {
             else "开始下载:$title(进度看通知栏)")
         queue.execute {
             task.state = "downloading"; task.note = "准备中…"
+            DownloadService.sync(appCtx)
             var sink: Sink? = null
             var wake: PowerManager.WakeLock? = null
             val notifId = 1000 + (taskKey.hashCode() and 0x3FF)
@@ -476,6 +481,8 @@ object Downloader {
                     if (pct != lastPct) {
                         lastPct = pct
                         notify(appCtx, notifId, title, note, pct)
+                        // 常驻通知的百分比跟着走(已在前台时只刷通知)
+                        DownloadService.sync(appCtx)
                     }
                 }
                 val doneName: String
@@ -540,6 +547,9 @@ object Downloader {
             } finally {
                 active.remove(taskKey)
                 try { if (wake?.isHeld == true) wake.release() } catch (e: Exception) { }
+                // 本集已 done/failed 不再计数:还有排队的就刷新常驻通知,
+                // 全部结束计数归零则停前台服务撤通知
+                DownloadService.sync(appCtx)
             }
         }
         return true
