@@ -70,8 +70,12 @@ class MainActivity : Activity() {
     private var bigManualGrid = false // 兼容旧逻辑:手动回网格后不再被旧回调拉回大图
     private var bigExiting = false // 大图淡出动画中,sync别抢着隐藏
     private var bigAnimSeq = 0 // 快速来回切时旧动画的收尾别藏掉新页面
-    private lateinit var filterBtn: FrameLayout // 右下漏斗悬浮钮
+    private lateinit var filterBtn: FrameLayout // 右下悬浮钮:静止链接/滑动漏斗
     private lateinit var filterBadge: TextView
+    private lateinit var linkIcon: TextView
+    private lateinit var funnelIcon: View
+    private var fabLinkMode = true // true=链接入口,false=筛选漏斗
+    private val fabRevert = Runnable { setFabLinkMode(true) }
     private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
     private val catFilters = mutableMapOf<String, JSONArray>() // categoryContent 返回的 filters
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
@@ -314,12 +318,22 @@ class MainActivity : Activity() {
                 ImageLoader.deferLoads = fling
                 gridScrolling = s != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
                 if (gridScrolling) {
+                    // 轻轻滑一下:悬浮钮变回筛选漏斗(有筛选时);停稳一会变回链接
+                    if (::filterBtn.isInitialized) {
+                        filterBtn.removeCallbacks(fabRevert)
+                        if (curTid != null && filterGroupsFor(curTid).isNotEmpty())
+                            setFabLinkMode(false)
+                    }
                     // 已在滚的跑马灯也先停下,滑动中不每帧重绘十几格标题
                     for (i in 0 until grid.childCount)
                         (grid.getChildAt(i) as? LinearLayout)
                             ?.getChildAt(1)?.isSelected = false
                 }
                 if (!gridScrolling) {
+                    if (::filterBtn.isInitialized && !fabLinkMode) {
+                        filterBtn.removeCallbacks(fabRevert)
+                        filterBtn.postDelayed(fabRevert, 2500) // 不动了变回链接
+                    }
                     // 停稳只重绑屏幕上这几格补图+恢复跑马灯,不整表重绑
                     // (整表还会连带同步影院页,停一下卡一下)
                     val first = grid.firstVisiblePosition
@@ -564,7 +578,7 @@ class MainActivity : Activity() {
                                 .putFloat("filter_btn_x", v.translationX)
                                 .putFloat("filter_btn_y", v.translationY).apply()
                         } else if (e.actionMasked == MotionEvent.ACTION_UP) {
-                            showFilterPanel()
+                            if (fabLinkMode) showLinkDialog() else showFilterPanel()
                         }
                         true
                     }
@@ -572,9 +586,17 @@ class MainActivity : Activity() {
                 }
             }
         }
-        filterBtn.addView(FunnelView(this).apply {
+        funnelIcon = FunnelView(this).apply {
+            visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-        })
+        }
+        filterBtn.addView(funnelIcon)
+        linkIcon = TextView(this).apply {
+            text = "🔗"; textSize = 20f; gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        filterBtn.addView(linkIcon)
+        filterBtn.contentDescription = "链接" 
         filterBadge = TextView(this).apply {
             textSize = 11f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); visibility = View.GONE
@@ -1829,14 +1851,129 @@ class MainActivity : Activity() {
         return out
     }
 
+    private fun setFabLinkMode(link: Boolean) {
+        fabLinkMode = link
+        if (!::linkIcon.isInitialized) return
+        linkIcon.visibility = if (link) View.VISIBLE else View.GONE
+        funnelIcon.visibility = if (link) View.GONE else View.VISIBLE
+        filterBtn.contentDescription = if (link) "链接" else "筛选"
+        updateFilterBtn()
+    }
+
     private fun updateFilterBtn() {
         if (!::filterBtn.isInitialized) return
-        val show = !searching && curTid != null && filterGroupsFor(curTid).isNotEmpty() &&
+        // 悬浮钮常驻主页:静止是链接入口,滑动变漏斗(无筛选时一直是链接)
+        val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
+        if (!hasFilter && !fabLinkMode) fabLinkMode = true
+        val show = !searching &&
             !(::bigHome.isInitialized && bigHome.visibility == View.VISIBLE)
         filterBtn.visibility = if (show) View.VISIBLE else View.GONE
+        if (::linkIcon.isInitialized) {
+            linkIcon.visibility = if (fabLinkMode) View.VISIBLE else View.GONE
+            funnelIcon.visibility = if (fabLinkMode) View.GONE else View.VISIBLE
+        }
         val n = curTid?.let { selectedFilters[it]?.values?.count { v -> v.isNotEmpty() } } ?: 0
         filterBadge.text = n.toString()
-        filterBadge.visibility = if (show && n > 0) View.VISIBLE else View.GONE
+        filterBadge.visibility = if (show && !fabLinkMode && n > 0) View.VISIBLE else View.GONE
+    }
+
+    /** 单个链接入口:粘贴后自动分辨 视频直链播放/网页嗅探/接口加载。 */
+    private fun showLinkDialog() {
+        val clip = (getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+            ?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+        val edit = EditText(this).apply {
+            hint = "粘贴单个链接(视频/网页/接口都行)"; textSize = 14f
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
+            background = Ui.round(Color.parseColor("#F2F2F2"), 12, this@MainActivity)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minHeight = 0; minimumHeight = 0
+            if (clip.contains("http")) setText(clip.trim())
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(0, dp(12), 0, 0) }
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(Color.WHITE, 22, this@MainActivity)
+            setPadding(dp(20), dp(18), dp(20), dp(14))
+            addView(TextView(this@MainActivity).apply {
+                text = "🔗 打开链接"; textSize = 18f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+            })
+            addView(edit)
+        }
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
+            setPadding(0, dp(14), 0, 0)
+            addView(Ui.chip(this@MainActivity, "取消").apply {
+                setOnClickListener { dlg.dismiss() } })
+            addView(Ui.chip(this@MainActivity, "打开", true).apply {
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                    setMargins(dp(10), 0, 0, 0) }
+                setOnClickListener {
+                    val raw = edit.text.toString().trim()
+                    val url = Regex("https?://[^\\s\"'<>]+").find(raw)?.value
+                        ?.trimEnd(')', ']', '}', ',', '。', '，') ?: ""
+                    if (url.isEmpty()) {
+                        Toast.makeText(this@MainActivity, "没找到链接,粘贴后再点打开",
+                            Toast.LENGTH_SHORT).show(); return@setOnClickListener
+                    }
+                    dlg.dismiss(); openSingleLink(url)
+                } })
+        }
+        box.addView(btnRow)
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    private fun playLink(url: String, header: String = "{}") {
+        startActivity(Intent(this, PlayerActivity::class.java).apply {
+            putExtra("url", url); putExtra("header", header)
+            putExtra("title", "链接播放"); putExtra("siteName", "链接")
+        })
+    }
+
+    private fun openSingleLink(url: String) {
+        if (Sniffer.isMedia(url)) { playLink(url); return } // 视频直链直接播
+        val low = url.lowercase().substringBefore("?").substringBefore("#")
+        val looksConfig = low.endsWith(".json") || low.endsWith(".hawk") ||
+            low.contains("tvbox") || low.contains("/config")
+        if (looksConfig) { loadLinkAsConfig(url); return }
+        // 不确定:先探一下是不是接口(JSON/加密配置),不是就当网页嗅探
+        Toast.makeText(this, "正在打开链接…", Toast.LENGTH_SHORT).show()
+        thread {
+            var isConfig = false
+            try {
+                val bytes = SpiderManager.httpGetBytes(url, 8000)
+                if (bytes.size < 8 * 1024 * 1024) {
+                    val cfg = SpiderManager.parseConfig(bytes)
+                    isConfig = (cfg.optJSONArray("sites")?.length() ?: 0) > 0 ||
+                        (cfg.optJSONArray("lives")?.length() ?: 0) > 0
+                }
+            } catch (e: Exception) { }
+            runOnUiThread {
+                if (isConfig) loadLinkAsConfig(url)
+                else {
+                    Toast.makeText(this, "网页链接,正在嗅探视频…", Toast.LENGTH_SHORT).show()
+                    Sniffer.sniff(this, url, "{}") { u, header, err ->
+                        if (!u.isNullOrEmpty()) playLink(u, header)
+                        else Toast.makeText(this,
+                            "这个链接没嗅到视频" + (err?.let { ":$it" } ?: ""),
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadLinkAsConfig(url: String) {
+        configUrl = url
+        prefs().edit().putString("config_url", url).apply()
+        addHistory(url); hideSetup(); loadConfig()
+        Toast.makeText(this, "接口链接,正在加载", Toast.LENGTH_SHORT).show()
     }
 
     /** 细分类筛选面板:各组横排选项,确定后带 filter 参数刷新当前分类。 */
