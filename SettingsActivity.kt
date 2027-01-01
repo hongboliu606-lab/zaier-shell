@@ -841,8 +841,6 @@ class SettingsActivity : Activity() {
         }
         switchSection("下拉刷新", "pull_refresh", true,
             "主页顶部下拉刷新当前分类")
-        // 去广告:和播放设置同一个开关(adblock),两处同步
-        switchSection("🚫 去广告", "adblock", true, "和播放设置同一个开关")
         // 语言:中文/英文切换
         val curLang = if (prefs().getString("ui_lang", "zh") == "en")
             "English" else "中文"
