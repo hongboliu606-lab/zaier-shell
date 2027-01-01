@@ -319,6 +319,7 @@ class LiveActivity : Activity() {
         }
         root.addView(hint)
         setContentView(root)
+        hideSystemBars() // 爸爸定版:直播全屏不显示手机状态栏/导航键图标
 
         // 手势:点屏切换选台面板;左1/3上下滑亮度,右1/3上下滑音量,
         // 中间1/3上滑下一台/下滑上一台
@@ -415,6 +416,7 @@ class LiveActivity : Activity() {
     }
 
     private fun setControl(show: Boolean) {
+        hideSystemBars()
         controlShown = show
         if (::ctrlLayer.isInitialized)
             ctrlLayer.visibility = if (show) View.VISIBLE else View.GONE
@@ -454,6 +456,7 @@ class LiveActivity : Activity() {
     }
 
     private fun setPanel(show: Boolean) {
+        hideSystemBars()
         panelShown = show
         if (show && controlShown) setControl(false)
         panel.visibility = if (show) View.VISIBLE else View.GONE
@@ -939,6 +942,32 @@ class LiveActivity : Activity() {
         playChannel((base + delta + channels.size) % channels.size)
     }
 
+    /** 沉浸式:直播全屏始终隐藏手机状态栏+导航键,控制层/选台面板出现也不显示。 */
+    private fun hideSystemBars() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val controller = window.insetsController ?: return
+                controller.systemBarsBehavior =
+                    android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(android.view.WindowInsets.Type.systemBars())
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+        } catch (e: Exception) { }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
     override fun onBackPressed() {
         when {
             locked -> setLocked(false)
@@ -950,6 +979,7 @@ class LiveActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        hideSystemBars()
         if (curIndex >= 0 && !isFinishing) player?.play()
     }
 
