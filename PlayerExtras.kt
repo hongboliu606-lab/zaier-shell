@@ -528,7 +528,7 @@ object Downloader {
                         doneName = sk.displayName
                     }
                 }
-                sink?.finish()
+                sink?.finish(title)
                 task.state = "done"; task.pct = 100; task.note = "下载完成:$doneName"
                 notify(appCtx, notifId, title, "下载完成", 100, done = true)
                 toast(appCtx, "下载完成:下载/崽儿壳子/$doneName", true)
@@ -832,8 +832,16 @@ object Downloader {
 
         fun bytesWritten(): Long = written
 
-        fun finish() {
+        fun finish(metaTitle: String = "") {
             try { out.flush(); out.close() } catch (e: Exception) { }
+            // 剧名+集数写进 MP4 标题元数据(©nam),不重编码;
+            // 发出去改了文件名,播放器/相册详情里还能看清哪集。ts 写不了。
+            if (metaTitle.isNotBlank() &&
+                displayName.lowercase().let {
+                    it.endsWith(".mp4") || it.endsWith(".m4v") || it.endsWith(".mov")
+                }) {
+                try { writeMp4Title(metaTitle) } catch (e: Exception) { }
+            }
             uri?.let {
                 try {
                     val values = ContentValues().apply {
@@ -848,6 +856,137 @@ object Downloader {
             try { out.close() } catch (e: Exception) { }
             uri?.let { try { appCtx.contentResolver.delete(it, null, null) } catch (e: Exception) { } }
             file?.let { try { it.delete() } catch (e: Exception) { } }
+        }
+
+        /** 往 MP4 的 moov 里塞 udta/meta/ilst/©nam 标题,不重编码不搬视频数据。
+         *  moov 在 mdat 前面时插入会挪动 mdat,同步修正 stco/co64 分块偏移。 */
+        private fun writeMp4Title(metaTitle: String) {
+            val pfd = uri?.let {
+                appCtx.contentResolver.openFileDescriptor(it, "rw")
+            }
+            val raf = when {
+                file != null -> java.io.RandomAccessFile(file, "rw")
+                pfd != null -> java.io.RandomAccessFile(
+                    "/proc/self/fd/${pfd.fd}", "rw")
+                else -> null
+            }
+            val ch = raf?.channel ?: return
+            try {
+                val total = ch.size()
+                if (total < 16) return
+                fun readAt(pos: Long, len: Int): ByteArray {
+                    val buf = java.nio.ByteBuffer.allocate(len)
+                    var p = pos
+                    while (buf.hasRemaining()) {
+                        val n = ch.read(buf, p); if (n < 0) break; p += n
+                    }
+                    return buf.array()
+                }
+                fun u32(b: ByteArray, off: Int): Long =
+                    ((b[off].toLong() and 0xFF) shl 24) or
+                        ((b[off + 1].toLong() and 0xFF) shl 16) or
+                        ((b[off + 2].toLong() and 0xFF) shl 8) or
+                        (b[off + 3].toLong() and 0xFF)
+                fun atomSize(pos: Long): Long {
+                    val h = readAt(pos, 16)
+                    val s = u32(h, 0)
+                    return when {
+                        s == 1L -> (u32(h, 8) shl 32) or u32(h, 12)
+                        s == 0L -> total - pos
+                        else -> s
+                    }
+                }
+                var moovPos = -1L; var moovSize = 0L; var mdatPos = -1L
+                var pos = 0L
+                while (pos + 8 <= total) {
+                    val size = atomSize(pos)
+                    if (size < 8) break
+                    val type = String(readAt(pos + 4, 4), Charsets.ISO_8859_1)
+                    if (type == "moov") { moovPos = pos; moovSize = size }
+                    if (type == "mdat" && mdatPos < 0) mdatPos = pos
+                    pos += size
+                }
+                if (moovPos < 0 || moovSize > 64L * 1024 * 1024) return
+                val moov = readAt(moovPos, moovSize.toInt())
+                // 构造 ©nam 标题盒
+                val titleBytes = metaTitle.toByteArray(Charsets.UTF_8)
+                fun box(type: ByteArray, payload: ByteArray): ByteArray {
+                    val b = java.nio.ByteBuffer.allocate(8 + payload.size)
+                    b.putInt(8 + payload.size); b.put(type); b.put(payload)
+                    return b.array()
+                }
+                val dataBox = box("data".toByteArray(Charsets.ISO_8859_1),
+                    java.nio.ByteBuffer.allocate(8 + titleBytes.size)
+                        .putInt(1).putInt(0).put(titleBytes).array())
+                val namBox = box(byteArrayOf(0xA9.toByte()) +
+                    "nam".toByteArray(Charsets.ISO_8859_1), dataBox)
+                val ilst = box("ilst".toByteArray(Charsets.ISO_8859_1), namBox)
+                val hdlr = box("hdlr".toByteArray(Charsets.ISO_8859_1),
+                    java.nio.ByteBuffer.allocate(24)
+                        .putInt(0).putInt(0)
+                        .put("mdir".toByteArray(Charsets.ISO_8859_1))
+                        .putInt(0).putInt(0).putInt(0).array())
+                val meta = box("meta".toByteArray(Charsets.ISO_8859_1),
+                    ByteArray(4) + hdlr + ilst)
+                val udta = box("udta".toByteArray(Charsets.ISO_8859_1), meta)
+                val delta = udta.size
+                // moov 在 mdat 前:修正分块偏移,否则播放器找错位置
+                if (mdatPos > moovPos) {
+                    var i = 8
+                    while (i + 8 <= moov.size) {
+                        val t = String(moov, i + 4, 4, Charsets.ISO_8859_1)
+                        if (t == "stco" || t == "co64") {
+                            val count = u32(moov, i + 12).toInt()
+                            val entrySize = if (t == "stco") 4 else 8
+                            var e = i + 16
+                            for (k in 0 until count) {
+                                if (e + entrySize > moov.size) break
+                                if (entrySize == 4) {
+                                    val v = u32(moov, e) + delta
+                                    moov[e] = (v shr 24).toByte()
+                                    moov[e + 1] = (v shr 16).toByte()
+                                    moov[e + 2] = (v shr 8).toByte()
+                                    moov[e + 3] = v.toByte()
+                                } else {
+                                    var v = 0L
+                                    for (j in 0 until 8)
+                                        v = (v shl 8) or (moov[e + j].toLong() and 0xFF)
+                                    v += delta
+                                    for (j in 7 downTo 0) {
+                                        moov[e + j] = v.toByte(); v = v shr 8
+                                    }
+                                }
+                                e += entrySize
+                            }
+                            i = e
+                        } else i++
+                    }
+                }
+                // 新 moov 头(改大小)+旧内容+udta,写回;后面内容整体后挪
+                val newMoov = java.nio.ByteBuffer.allocate(moov.size + delta)
+                newMoov.put(moov); newMoov.put(udta)
+                val arr = newMoov.array()
+                val ns = arr.size.toLong()
+                arr[0] = (ns shr 24).toByte(); arr[1] = (ns shr 16).toByte()
+                arr[2] = (ns shr 8).toByte(); arr[3] = ns.toByte()
+                // 把 moov 之后的内容后挪 delta(从尾往前搬,分块)
+                val tailStart = moovPos + moovSize
+                var remain = total - tailStart
+                val chunk = 256 * 1024
+                while (remain > 0) {
+                    val n = minOf(chunk.toLong(), remain).toInt()
+                    val src = tailStart + remain - n
+                    val data = readAt(src, n)
+                    ch.write(java.nio.ByteBuffer.wrap(data), src + delta)
+                    remain -= n
+                }
+                ch.write(java.nio.ByteBuffer.wrap(arr), moovPos)
+                ch.force(true)
+            } finally {
+                try { ch.close() } catch (e: Exception) { }
+                try { pfd?.close() } catch (e: Exception) { }
+                try { raf?.close() } catch (e: Exception) { }
+            }
         }
     }
 
