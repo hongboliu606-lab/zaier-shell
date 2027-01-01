@@ -2331,10 +2331,12 @@ class PlayerActivity : Activity() {
         if (curUrl.isEmpty()) {
             Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show(); return
         }
+        val dlTitle = Downloader.epTitle(vodName,
+            episodes.getOrNull(epIndex)?.first ?: "", epIndex, episodes.size)
         if (episodes.size <= 1) {
-            Downloader.start(this, curUrl, curHeader, titleView.text.toString(), curFormat)
+            Downloader.start(this, curUrl, curHeader, dlTitle, curFormat)
         } else {
-            Downloader.chooseMode(this, titleView.text.toString()) { mode ->
+            Downloader.chooseMode(this, dlTitle) { mode ->
                 showEpisodePick(mode)
             }
         }
@@ -2459,7 +2461,7 @@ class PlayerActivity : Activity() {
             val ep = eps.getOrNull(epIdx)
             if (ep == null) { failed++; next(pos + 1); return }
             showHint("批量解析 ${pos + 1}/${picked.size}:${ep.first} …")
-            val epTitle = if (ep.first.isNotEmpty()) "$vodName ${ep.first}" else vodName
+            val epTitle = Downloader.epTitle(vodName, ep.first, epIdx, eps.size)
             if (epIdx == epIndex && curUrl.isNotEmpty() && !Ui.isImageUrl(curUrl)) {
                 items.add(Downloader.BatchItem(epTitle, curUrl, curHeader, curFormat))
                 next(pos + 1); return
