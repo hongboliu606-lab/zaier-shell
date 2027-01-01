@@ -26,6 +26,22 @@ import kotlin.concurrent.thread
 class SettingsActivity : Activity() {
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
     private fun dp(v: Int) = Ui.dp(this, v)
+    // 本页所有延时回调统一走这个 Handler:onDestroy 一把清掉
+    // (批量检测超时、下载进度每秒刷新都挂这里,不留引用拖住已销毁的页面)。
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val detectToken = Any() // 批量检测单站超时的清理标记
+    /** 按 sp 算像素:AbsoluteSizeSpan 只有 dp/px 两种,dp 不跟系统字号缩放,
+     *  换算成 px 时带上系统缩放,底栏字跟着系统大字走。 */
+    private fun spPx(sp: Float): Int =
+        android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, sp,
+            resources.displayMetrics).toInt().coerceAtLeast(1)
+
+    override fun onDestroy() {
+        detectSeq++ // 作废未完成的批量检测回调
+        uiHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
 
     private lateinit var body: LinearLayout
     private lateinit var scrollView: ScrollView
@@ -160,15 +176,25 @@ class SettingsActivity : Activity() {
 
     private fun navBtn(sym: String, label: String, selected: Boolean,
                        act: () -> Unit) = TextView(this).apply {
+        // 字号按 sp 换算(原来 dp 写死,系统调大字号底栏不跟着大)
         text = android.text.SpannableString("$sym\n${Ui.t(this@SettingsActivity, label)}").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(16, true), 0, sym.length, 0)
-                    setSpan(android.text.style.AbsoluteSizeSpan(11, true), sym.length + 1, length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(
+                        spPx(16f), false), 0, sym.length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(
+                        spPx(11f), false), sym.length + 1, length, 0)
                 }
+        contentDescription = Ui.t(this@SettingsActivity, label) +
+            if (selected) ",当前页" else ""
                 gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
         setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
         if (selected) background = Ui.round(Color.WHITE, 16, this@SettingsActivity)
         setPadding(0, dp(3), 0, dp(3))
-        layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(22), 0, dp(22), 0) }
+        // 底栏高跟着系统字号涨一点,大字不裁(正常字号还是44dp)
+        layoutParams = LinearLayout.LayoutParams(0,
+            (dp(44) * (resources.displayMetrics.scaledDensity /
+                resources.displayMetrics.density)).toInt()
+                .coerceIn(dp(44), dp(66)), 1f)
+            .apply { setMargins(dp(22), 0, dp(22), 0) }
         setOnClickListener { act() }
     }
 
@@ -184,7 +210,9 @@ class SettingsActivity : Activity() {
      */
     private fun menuRow(label: String, value: String, side: String? = null,
                         sideAct: (() -> Unit)? = null,
-                        parent: LinearLayout = body, act: () -> Unit): TextView {
+                        parent: LinearLayout = body,
+                        sideDesc: String? = null,
+                        act: () -> Unit): TextView {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -197,11 +225,16 @@ class SettingsActivity : Activity() {
             background = rowBg()
             setPadding(dp(20), dp(17), dp(16), dp(17))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            // 整行一个读屏说明:标题+当前值,里面两个字不再逐个念
+            contentDescription = Ui.t(this@SettingsActivity, label) +
+                if (value.isNotEmpty())
+                    "," + Ui.t(this@SettingsActivity, value) else ""
             setOnClickListener { act() }
         }
         main.addView(TextView(this).apply {
             text = Ui.t(this@SettingsActivity, label); textSize = 18f
             setTextColor(Color.WHITE)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         val valTv = TextView(this).apply {
             text = Ui.t(this@SettingsActivity, value); textSize = 15f
@@ -210,6 +243,7 @@ class SettingsActivity : Activity() {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
             setPadding(dp(14), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         main.addView(valTv)
         wrap.addView(main)
@@ -221,6 +255,9 @@ class SettingsActivity : Activity() {
                 setPadding(dp(16), dp(15), dp(16), dp(15))
                 layoutParams = LinearLayout.LayoutParams(-2, -1).apply {
                     setMargins(dp(10), 0, 0, 0) }
+                contentDescription = sideDesc ?: when (side) {
+                    "⟳" -> "刷新"; "🕐" -> "历史"; else -> label
+                }
                 setOnClickListener { sideAct?.invoke() }
             })
         }
@@ -277,6 +314,7 @@ class SettingsActivity : Activity() {
         inPanel = false
         panelName = ""; fromConfig = false
         titleTv.text = Ui.t(this, "设置")
+        titleTv.contentDescription = Ui.t(this, "设置")
         body.removeAllViews()
         // 配置管理:像壁纸一样点开进单独页,不在设置页展开
         menuRow("配置管理", "") { showConfigPage() }
@@ -286,7 +324,7 @@ class SettingsActivity : Activity() {
                 Ui.applyBackground(this, body.rootView)
                 Toast.makeText(this, "壁纸已刷新", Toast.LENGTH_SHORT).show()
                 showMain()
-            }) {
+            }, sideDesc = "刷新壁纸") {
             startActivity(Intent(this, WallpaperActivity::class.java))
         }
         menuRow("播放设置", "") { showPanel("播放设置") { panelPlay(it) } }
@@ -311,7 +349,7 @@ class SettingsActivity : Activity() {
         menuRow("版本", versionName()) { showPanel("版本") { panelVersion(it) } }
         menuRow("关于", "mobile-arm64_v8a") { showPanel("关于") { panelAbout(it) } }
         if (::scrollView.isInitialized && keepY > 0)
-            scrollView.post { scrollView.scrollTo(0, keepY) }
+            scrollView.post { if (!isDestroyed) scrollView.scrollTo(0, keepY) }
     }
 
     /** 配置管理单独页:里面点播/直播/本地源导入原样三行,顺序照旧;
@@ -321,13 +359,13 @@ class SettingsActivity : Activity() {
             val cfg = prefs().getString("config_url", "") ?: ""
             menuRow("点播", if (cfg.isEmpty()) "未设置接口" else cfg, "🕐",
                 { showPanel("接口历史") { panelHist(it) } },
-                parent = box) {
+                parent = box, sideDesc = "接口历史") {
                 showVodDialog()
             }
             val live = prefs().getString("live_url", "") ?: ""
             menuRow("直播", if (live.isEmpty()) "用接口 lives" else live, "🕐",
                 { showPanel("直播") { panelLive(it) } }, // 时钟保留:进原直播页
-                parent = box) {
+                parent = box, sideDesc = "直播订阅") {
                 showLiveDialog() // 点行和点播一样弹输入框弹窗
             }
             menuRow("本地源导入", "", parent = box) {
@@ -343,9 +381,10 @@ class SettingsActivity : Activity() {
         inPanel = true
         panelName = name
         titleTv.text = "‹ " + Ui.t(this, name)
+        titleTv.contentDescription = Ui.t(this, name) + ",点标题返回"
         body.removeAllViews()
         build(body)
-        if (::scrollView.isInitialized) scrollView.post { scrollView.scrollTo(0, 0) }
+        if (::scrollView.isInitialized) scrollView.post { if (!isDestroyed) scrollView.scrollTo(0, 0) }
     }
 
     // ---------- 点播:点行弹窗输入配置(定版样式) ----------
@@ -535,6 +574,7 @@ class SettingsActivity : Activity() {
         }
         cardLocal.addView(TextView(this).apply {
             text = "▸ 本地源导入(自己加源)"; textSize = 15f
+            contentDescription = "本地源导入,已折叠,点开展开"
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(4), 0, dp(4))
@@ -542,6 +582,8 @@ class SettingsActivity : Activity() {
                 val open = localContent.visibility != View.VISIBLE
                 localContent.visibility = if (open) View.VISIBLE else View.GONE
                 text = (if (open) "▾ " else "▸ ") + "本地源导入(自己加源)"
+                contentDescription = "本地源导入," +
+                    if (open) "已展开,点收起" else "已折叠,点开展开"
             }
         })
         localContent.addView(hintLabel(
@@ -600,6 +642,7 @@ class SettingsActivity : Activity() {
                 setMargins(dp(10), 0, 0, 0) }
             setOnClickListener {
                 detectSeq++
+                uiHandler.removeCallbacksAndMessages(detectToken)
                 dtv.text = "已停止检测"
             }
         })
@@ -661,6 +704,7 @@ class SettingsActivity : Activity() {
             })
             row.addView(TextView(this).apply {
                 text = "🗑"; textSize = 17f
+                contentDescription = "删除这个本地源"
                 setPadding(dp(10), dp(2), dp(10), dp(2))
                 setOnClickListener {
                     LocalSources.remove(this@SettingsActivity, key)
@@ -731,7 +775,7 @@ class SettingsActivity : Activity() {
         }
         var done = 0; var ok = 0; var empty = 0; var fail = 0; var skip = 0
         var inFlight = 0; var next = 0
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        uiHandler.removeCallbacksAndMessages(detectToken) // 上一轮超时先清掉
         fun progress() {
             tv.text = "检测中 $done/${sites.size} · ✓能用 $ok · △空 $empty · " +
                 "✕失败 $fail" + if (skip > 0) " · 跳过 $skip" else ""
@@ -764,7 +808,10 @@ class SettingsActivity : Activity() {
                     rows[idx].setTextColor(Color.parseColor(color))
                     progress(); launch()
                 }
-                handler.postDelayed({ finish("✕", "超时(15秒)", "#C62828") }, 15000)
+                // 单站超时;带标记,停止/重开/销毁时整批清掉
+                uiHandler.postDelayed(Runnable {
+                    finish("✕", "超时(15秒)", "#C62828")
+                }, detectToken, 15000)
                 SpiderManager.loadSpider(this, key,
                     SpiderManager.apiUrlOf(site, configUrl, spiderJar),
                     SpiderManager.extOf(site)) { err ->
@@ -859,8 +906,14 @@ class SettingsActivity : Activity() {
             }
             head.setPadding(0, dp(2), 0, dp(2))
             head.setOnClickListener { toggleFold(box, arrow) }
-            build(box) { v -> titleTv.text = Ui.t(this@SettingsActivity,
-                if (v.isEmpty()) title else "$title · $v") }
+            build(box) { v ->
+                val t = Ui.t(this@SettingsActivity,
+                    if (v.isEmpty()) title else "$title · $v")
+                titleTv.text = t
+                head.contentDescription = t +
+                    if (box.visibility == View.VISIBLE)
+                        ",已展开,点收起" else ",已折叠,点开展开"
+            }
             c.addView(head); c.addView(box)
             body.addView(c)
         }
@@ -877,6 +930,7 @@ class SettingsActivity : Activity() {
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     })
                     addView(Switch(this@SettingsActivity).apply {
+                        contentDescription = title + "开关"
                         isChecked = prefs().getBoolean(key, def)
                         setOnCheckedChangeListener { _, on ->
                             prefs().edit().putBoolean(key, on).apply()
@@ -1020,6 +1074,7 @@ class SettingsActivity : Activity() {
     private fun panelPlay(body: LinearLayout) {
         // 每项单独一个折叠板块:默认收起只露标题+当前选择,点开才选
         fun section(title: String, cur: String,
+                    parent: LinearLayout = body,
                     build: (LinearLayout, (String) -> Unit) -> Unit) {
             val c = card()
             val (head, arrow) = foldHead(Ui.t(this@SettingsActivity, "$title · $cur"))
@@ -1031,9 +1086,15 @@ class SettingsActivity : Activity() {
             }
             head.setPadding(0, dp(2), 0, dp(2))
             head.setOnClickListener { toggleFold(box, arrow) }
-            build(box) { v -> titleTv.text = Ui.t(this@SettingsActivity, "$title · $v") }
+            build(box) { v ->
+                val t = Ui.t(this@SettingsActivity, "$title · $v")
+                titleTv.text = t
+                head.contentDescription = t +
+                    if (box.visibility == View.VISIBLE)
+                        ",已展开,点收起" else ",已折叠,点开展开"
+            }
             c.addView(head); c.addView(box)
-            body.addView(c)
+            parent.addView(c)
         }
         fun speedText(v: Float) =
             if (v == v.toInt().toFloat()) "${v.toInt()}x" else "${v}x"
@@ -1048,6 +1109,7 @@ class SettingsActivity : Activity() {
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     })
                     addView(Switch(this@SettingsActivity).apply {
+                        contentDescription = title + "开关"
                         isChecked = prefs().getBoolean(key, def)
                         setOnCheckedChangeListener { _, on ->
                             prefs().edit().putBoolean(key, on).apply()
@@ -1098,6 +1160,7 @@ class SettingsActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(histLabel)
                 addView(Switch(this@SettingsActivity).apply {
+                    contentDescription = "历史记录开关"
                     isChecked = histOn
                     setOnCheckedChangeListener { _, on ->
                         prefs().edit().putBoolean("history_enabled", on).apply()
@@ -1138,10 +1201,23 @@ class SettingsActivity : Activity() {
                 setCur(v)
             })
         }
-        // 语音翻译:开关+语言(全屏⋮菜单也能开;模型首次开启下载一次)
+        // 语音/字幕翻译:爸爸说先放着,默认整行折叠藏起,点开才见开关+语言,
+        // 功能原样保留(全屏⋮菜单也能开;模型首次开启下载一次)。
         val voiceLang = VoiceTranslate.langOf(this)
+        val voiceCard = card()
+        val (voiceHead, voiceArrow) = foldHead("🎙 语音/字幕翻译(先放着)")
+        voiceHead.setPadding(0, dp(2), 0, dp(2))
+        val voiceBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        voiceHead.setOnClickListener { toggleFold(voiceBox, voiceArrow) }
+        voiceCard.addView(voiceHead); voiceCard.addView(voiceBox)
+        body.addView(voiceCard)
         section("🎙 语音/字幕翻译",
-            "${if (VoiceTranslate.isOn(this)) "开" else "关"} · ${voiceLang.name}→中文") { box, setCur ->
+            "${if (VoiceTranslate.isOn(this)) "开" else "关"} · ${voiceLang.name}→中文",
+            parent = voiceBox) { box, setCur ->
             box.addView(hintLabel("外语说话、外语字幕轨、烧死在画面里的字幕(OCR认底部)都翻成中文," +
                 "全屏底部出字幕,语音延迟约2~4秒。语音只对 EXO 内核有效;" +
                 "每种语言首次开启下载一次识别模型(日语约48MB/英语约40MB/韩语约82MB,国内镜像)。"))
@@ -1154,6 +1230,7 @@ class SettingsActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 })
                 addView(Switch(this@SettingsActivity).apply {
+                    contentDescription = "语音/字幕翻译开关"
                     isChecked = VoiceTranslate.isOn(this@SettingsActivity) ||
                         VoiceTranslate.isSubOn(this@SettingsActivity)
                     setOnCheckedChangeListener { _, on ->
@@ -1210,7 +1287,17 @@ class SettingsActivity : Activity() {
             "ZXing core 3.5.3(纯 Java,约 0.5MB,本地生成不联网)。\n" +
             "夸父/优汐/嘟嘟等网盘线路需要扫码登录时,壳子生成真二维码弹窗," +
             "扫好点重试播放;以前是空白图根本扫不了。")
-        pluginRow(cardP, "🎙 语音/字幕翻译插件",
+        // 语音/字幕翻译插件行:爸爸说先放着,默认折叠藏起,点开才见这一行,
+        // 功能原样保留(再点行展开详情)。
+        val voicePluginBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val (vpHead, vpArrow) = foldHead("🎙 语音/字幕翻译插件(先放着)")
+        vpHead.setPadding(dp(4), dp(13), dp(4), dp(13))
+        vpHead.setOnClickListener { toggleFold(voicePluginBox, vpArrow) }
+        cardP.addView(vpHead); cardP.addView(voicePluginBox)
+        pluginRow(voicePluginBox, "🎙 语音/字幕翻译插件",
             "✅ 已接入 · 说话+外语字幕翻中文出字幕(全屏调节菜单开)",
             "Vosk 离线识别 + ML Kit 离线翻译,声音不出手机。\n" +
             "全屏播放点 ⋮ → 语音翻译打开,底部出中文字幕,延迟约2~4秒。\n" +
@@ -1584,6 +1671,7 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         val sw = Switch(this).apply {
+            contentDescription = "启用代理开关"
             isChecked = prefs().getBoolean("proxy_enabled", false)
         }
         swRow.addView(sw)
@@ -1671,7 +1759,6 @@ class SettingsActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         cardD.addView(box)
         body.addView(cardD)
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
         lateinit var refresh: Runnable
         refresh = Runnable {
             if (!box.isAttachedToWindow || isFinishing || isDestroyed) return@Runnable
@@ -1704,7 +1791,7 @@ class SettingsActivity : Activity() {
                         Downloader.setMode(this@SettingsActivity, m)
                         Toast.makeText(this@SettingsActivity,
                             "下载方式已改:$label", Toast.LENGTH_SHORT).show()
-                        handler.removeCallbacks(refresh); handler.post(refresh)
+                        uiHandler.removeCallbacks(refresh); uiHandler.post(refresh)
                     }
                 })
             }
@@ -1790,17 +1877,17 @@ class SettingsActivity : Activity() {
                                 Toast.makeText(this@SettingsActivity,
                                     if (ok) "已删除" else "删除失败",
                                     Toast.LENGTH_SHORT).show()
-                                handler.removeCallbacks(refresh)
-                                handler.post(refresh)
+                                uiHandler.removeCallbacks(refresh)
+                                uiHandler.post(refresh)
                             }
                             .show()
                     }
                 })
                 box.addView(row)
             }
-            handler.postDelayed(refresh, 1000)
+            uiHandler.postDelayed(refresh, 1000)
         }
-        handler.post(refresh)
+        uiHandler.post(refresh)
     }
 
     /** 已下载列表:MediaStore 下载/崽儿壳子 + App 外部目录兜底。 */
@@ -1903,6 +1990,7 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         row.addView(Switch(this).apply {
+            contentDescription = "启动时自动检查更新开关"
             isChecked = prefs().getBoolean("auto_update", true)
             setOnCheckedChangeListener { _, on ->
                 prefs().edit().putBoolean("auto_update", on).apply()
@@ -1951,16 +2039,20 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(16), 0, dp(4))
         }
+        head.contentDescription =
+            Ui.t(this@SettingsActivity, title) + ",已折叠,点开展开"
         head.addView(TextView(this).apply {
             text = Ui.t(this@SettingsActivity, title); textSize = 15f
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         val arrow = TextView(this).apply {
             text = "›"; textSize = 20f
             setTextColor(Color.parseColor("#666666"))
             setPadding(dp(10), 0, dp(2), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         head.addView(arrow)
         return head to arrow
@@ -1973,14 +2065,17 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(10))
         }
+        head.contentDescription = title + ",已折叠,点开展开"
         head.addView(TextView(this).apply {
             text = title; textSize = 17f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         val arrow = TextView(this).apply {
             text = "›"; textSize = 22f; setTextColor(Color.WHITE)
             setPadding(dp(10), 0, dp(2), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         head.addView(arrow)
         return head to arrow
@@ -1990,6 +2085,14 @@ class SettingsActivity : Activity() {
         val show = box.visibility != View.VISIBLE
         box.visibility = if (show) View.VISIBLE else View.GONE
         arrow.text = if (show) "⌄" else "›"
+        // 读屏说明跟着折叠状态走:标题不变,只换后缀
+        (arrow.parent as? View)?.let { head ->
+            val base = (head.contentDescription?.toString() ?: "")
+                .removeSuffix(",已折叠,点开展开")
+                .removeSuffix(",已展开,点收起")
+            if (base.isNotEmpty()) head.contentDescription = base +
+                if (show) ",已展开,点收起" else ",已折叠,点开展开"
+        }
     }
 
     private fun switchRow(label: String, prefKey: String, def: Boolean = true): LinearLayout {
@@ -2004,6 +2107,7 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         })
         row.addView(Switch(this).apply {
+            contentDescription = label + "开关"
             isChecked = prefs().getBoolean(prefKey, def)
             setOnCheckedChangeListener { _, on ->
                 prefs().edit().putBoolean(prefKey, on).apply()
@@ -2140,6 +2244,7 @@ class SettingsActivity : Activity() {
             })
             row.addView(nameBox)
             row.addView(Switch(this).apply {
+                contentDescription = "使用这个接口开关"
                 isChecked = isCur
                 setOnCheckedChangeListener { _, on ->
                     if (on && !isCur) switchToConfig(url)
@@ -2155,6 +2260,7 @@ class SettingsActivity : Activity() {
             })
             row.addView(TextView(this).apply {
                 text = "🗑"; textSize = 17f
+                contentDescription = "删除这个接口"
                 setPadding(dp(8), dp(2), dp(8), dp(2))
                 setOnClickListener {
                     val nh = JSONArray()
@@ -2199,15 +2305,19 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(13), dp(4), dp(13))
         }
+        head.contentDescription = name +
+            (if (installed) ",已接入" else ",未接入") + ",已折叠,点开展开"
         head.addView(TextView(this).apply {
             text = icon; textSize = 21f
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(dp(40), -2)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         head.addView(TextView(this).apply {
             text = name; textSize = 16f
             setTextColor(Color.parseColor("#222222"))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         head.addView(TextView(this).apply {
             text = if (installed) "✓" else "✕"
@@ -2215,11 +2325,13 @@ class SettingsActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor(if (installed) "#2E8B74" else "#BBBBBB"))
             setPadding(dp(8), 0, dp(2), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         val arrow = TextView(this).apply {
             text = "›"; textSize = 20f
             setTextColor(Color.parseColor("#999999"))
             setPadding(dp(6), 0, dp(2), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         head.addView(arrow)
         card.addView(head)
