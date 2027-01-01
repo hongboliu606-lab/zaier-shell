@@ -149,14 +149,14 @@ class LiveActivity : Activity() {
         })
         root.addView(topBar)
 
-        // 选台面板:左侧半透明,搜索+分组(全部在最前)+频道列表全在左边;
-        // 顶部留出顶栏高度,选台标题不和上一台/下一台重叠;左边多留边不切边
+        // 选台面板(爸爸定版):点屏放大显示,占屏宽六成多;
+        // 左列分类上下竖排一类一列,点分类右列上下竖排该类频道,两列都能滚动。
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xB3000000.toInt())
             setPadding(dp(20), dp(64), dp(14), dp(16))
             layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.40f).toInt(), -1,
+                (resources.displayMetrics.widthPixels * 0.62f).toInt(), -1,
                 Gravity.START)
             visibility = View.GONE
             isClickable = true
@@ -179,19 +179,27 @@ class LiveActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        val groupScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(8), 0, dp(8))
+        // 两列:左分类竖排滚动,右频道竖排滚动
+        val columns = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                setMargins(0, dp(8), 0, 0) }
         }
-        groupRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val groupScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, -1, 0.36f)
+        }
+        groupRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         groupScroll.addView(groupRow)
-        panel.addView(groupScroll)
+        columns.addView(groupScroll)
         listView = ListView(this).apply {
             divider = null; clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, -1, 0.64f).apply {
+                setMargins(dp(12), 0, 0, 0) }
         }
         adapter = ChannelAdapter(); listView.adapter = adapter
-        panel.addView(listView)
+        columns.addView(listView)
+        panel.addView(columns)
         root.addView(panel)
 
         // 底部小提示
@@ -588,14 +596,16 @@ class LiveActivity : Activity() {
         groupRow.removeAllViews()
         val groups = listOf("全部") + channels.map { it.group }.distinct()
         for (g in groups) {
+            val count = if (g == "全部") channels.size
+                else channels.count { it.group == g }
             val btn = TextView(this).apply {
-                text = g; textSize = 14f; gravity = Gravity.CENTER
+                text = "$g\n$count 台"; textSize = 14f; gravity = Gravity.CENTER
                 setTextColor(if (g == curGroup) Color.BLACK else Color.WHITE)
                 background = Ui.round(if (g == curGroup) Color.WHITE else 0x55FFFFFF,
-                    20, this@LiveActivity)
-                setPadding(dp(18), dp(7), dp(18), dp(7))
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
-                    setMargins(0, 0, dp(10), 0) }
+                    16, this@LiveActivity)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    setMargins(0, 0, dp(4), dp(10)) }
                 setOnClickListener {
                     curGroup = g; renderGroups(); renderList(""); scheduleHide()
                 }
