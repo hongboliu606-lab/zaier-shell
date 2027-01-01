@@ -91,13 +91,47 @@ class PlayerActivity : Activity() {
     private var showQuality = true
     private var qualityW = 0
     private var qualityH = 0
+    private var qPrevRx = -1L
+    private var qPrevAt = 0L
 
-    /** 画质显示:真分辨率,拿不到就不显示不造假;开关记住。 */
+    /** 画质显示:真分辨率,下面一行帧数+已缓存秒数+网速(每秒刷);
+     *  拿不到就不显示不造假;开关记住,和画质一起显隐让位。 */
     private fun updateQuality(w: Int, h: Int) {
         if (w > 0 && h > 0) { qualityW = w; qualityH = h }
         if (!::resLabel.isInitialized) return
         if (showQuality && qualityW > 0 && qualityH > 0) {
-            resLabel.text = "${qualityW}×${qualityH}"
+            val fps = when (kernel) {
+                "ijk" -> try { ijk?.videoOutputFramesPerSecond ?: 0f }
+                    catch (e: Exception) { 0f }
+                "mpv" -> try {
+                    (MPVLib.getPropertyString("estimated-vf-fps")
+                        ?: MPVLib.getPropertyString("container-fps")
+                        ?: "").toFloatOrNull() ?: 0f
+                } catch (e: Exception) { 0f }
+                else -> player?.videoFormat?.frameRate ?: 0f
+            }
+            val c = ctl()
+            val pos = c?.currentPosition ?: 0L
+            val buf = c?.bufferedPosition ?: -1L
+            val bufSec = if (buf > pos) (buf - pos) / 1000 else -1L
+            val now = System.currentTimeMillis()
+            val rx = android.net.TrafficStats.getUidRxBytes(
+                android.os.Process.myUid())
+            val bps = if (rx >= 0 && qPrevRx >= 0 && now > qPrevAt)
+                (rx - qPrevRx) * 1000 / (now - qPrevAt) else -1L
+            qPrevRx = rx; qPrevAt = now
+            val rate = when {
+                bps < 0 -> ""
+                bps >= 1048576 -> "%.1fMB/s".format(bps / 1048576f)
+                bps >= 1024 -> "%.0fKB/s".format(bps / 1024f)
+                else -> "${bps}B/s"
+            }
+            val line2 = listOf(
+                if (fps > 0) "%.0ffps".format(fps) else "",
+                if (bufSec >= 0) "缓存${bufSec}秒" else "",
+                rate).filter { it.isNotEmpty() }.joinToString(" · ")
+            resLabel.text = "${qualityW}×${qualityH}" +
+                if (line2.isNotEmpty()) "\n$line2" else ""
             resLabel.visibility = View.VISIBLE
         } else resLabel.visibility = View.GONE
     }
@@ -574,6 +608,14 @@ class PlayerActivity : Activity() {
         // 控制层在时画质往下拉避开顶栏,藏起来回左上角(顺滑移动不跳)
         resLabel.translationY = Ui.dp(this, 42).toFloat()
         updateQuality(intent.getIntExtra("vw", 0), intent.getIntExtra("vh", 0))
+        // 画质下面帧数/缓存/网速每秒刷新(onDestroy 清 handler 自动停)
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                if (showQuality) updateQuality(0, 0)
+                handler.postDelayed(this, 1000)
+            }
+        }, 1000)
 
         // 中间:上一集 / 播放暂停 / 下一集 大圆按钮
         centerRow = LinearLayout(this).apply {
