@@ -13,11 +13,15 @@ import java.util.concurrent.Executors
 
 /** 海报加载:内存缓存 + 线程池,支持直链/本地代理 URL/data:base64,失败留占位底色。 */
 object ImageLoader {
-    private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
+    // 内存缓存按堆大小给:720档海报一张约3MB,原48MB只装十几张,
+    // 滑两屏就把刚看的挤掉、回滑重解码,是发卡大头。给到堆的1/6,封顶128MB。
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 6).coerceIn(
+            48L * 1024 * 1024, 128L * 1024 * 1024).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val pool = Executors.newFixedThreadPool(8) // 可见海报优先
-    private val prefetchPool = Executors.newFixedThreadPool(2) // 预取低优先级,不抢可见图
+    private val prefetchPool = Executors.newFixedThreadPool(4) // 预取低优先级,不抢可见图
     /** 快速滑动(惯性)中:新海报先不下载,停下再补,滑动跟手不掉帧。 */
     @Volatile var deferLoads: Boolean = false
     /** 显示清晰度(个性设置):saver省流 / standard标准(默认,偏清晰) / hd高清。 */
@@ -71,12 +75,12 @@ object ImageLoader {
             CacheTrim.trimDir(diskDir, CacheTrim.POSTER_CAP)
     }
     /** 预取一批海报进缓存(列表出来先把前几屏图拉好,低优先级不抢可见图)。 */
-    fun prefetch(urls: List<String>) {
+    fun prefetch(urls: List<String>, targetW: Int = prefetchTargetW()) {
         for (raw in urls.take(36)) { // 预取前几屏,低优先级线程不抢可见海报;滑过去时已在缓存不闪
             var u = raw.trim(); if (u.startsWith("//")) u = "https:$u"
             if (u.isEmpty() || u.startsWith("data:") ||
-                cache.get(cacheKey(u, prefetchTargetW())) != null) continue
-            requestBitmap(u, prefetchPool, prefetchTargetW()) { }
+                cache.get(cacheKey(u, targetW)) != null) continue
+            requestBitmap(u, prefetchPool, targetW) { }
         }
     }
 
@@ -154,7 +158,16 @@ object ImageLoader {
                 if (bmp != null) break
                 try { Thread.sleep(150) } catch (e: Exception) { }
             }
-            val b = bmp
+            // 转硬件位图:绘制直接走GPU不占CPU拷贝,滑动每帧画十几张大图顺很多。
+            // 转换在后台线程做;转不了(老机器/特殊格式)就用原图,不降清晰度。
+            var b = bmp
+            if (b != null && android.os.Build.VERSION.SDK_INT >= 26 &&
+                b.config != Bitmap.Config.HARDWARE) {
+                try {
+                    val hw = b.copy(Bitmap.Config.HARDWARE, false)
+                    if (hw != null) { if (hw !== b) b.recycle(); b = hw }
+                } catch (e: Exception) { }
+            }
             if (b != null) cache.put(key, b)
             val cbs = synchronized(waiters) { ArrayList(waiters) }
             inFlight.remove(key)
