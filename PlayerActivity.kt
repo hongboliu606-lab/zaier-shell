@@ -303,8 +303,10 @@ class PlayerActivity : Activity() {
     }
     private fun curProgressId(): String {
         val ep = episodes.getOrNull(epIndex) ?: return ""
-        if (key.isEmpty() || vodId.isEmpty()) return ""
-        return Store.progressId(key, vodId, ep.first)
+        if (key.isEmpty()) return ""
+        val vid = vodId.ifEmpty { vodName }
+        if (vid.isEmpty()) return ""
+        return Store.progressId(key, vid, ep.first)
     }
     private fun saveProgress() {
         val c = ctl() ?: return
@@ -1547,8 +1549,10 @@ class PlayerActivity : Activity() {
         curFallback = fallback
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(curLine)
-        val pos = if (posIn > 0 || idx == epIndex || key.isEmpty() || vodId.isEmpty()) posIn
-            else Store.loadProgress(this, Store.progressId(key, vodId, ep.first))
+        val pos = if (posIn > 0 || idx == epIndex || key.isEmpty()) posIn
+            else Store.loadProgress(this,
+                Store.progressId(key, vodId.ifEmpty { vodName }, ep.first))
+        Store.saveLastEp(this, key, vodId.ifEmpty { vodName }, idx, ep.first)
         resolving = true
         if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
         // 直播换台:集 id 本身就是播放地址,无需源解析
@@ -1993,8 +1997,7 @@ class PlayerActivity : Activity() {
         if (existing != null && lastHeaderJson == headerJson) {
             playerView.player = existing
             existing.setPlaybackSpeed(speed)
-            existing.setMediaItem(Ui.mediaItem(url, curFormat))
-            if (pos > 0) existing.seekTo(pos)
+            existing.setMediaItem(Ui.mediaItem(url, curFormat), pos.coerceAtLeast(0))
             existing.prepare(); existing.play()
             applyRatio(); refreshPlayBtn()
             return
@@ -2028,8 +2031,7 @@ class PlayerActivity : Activity() {
                 })
                 // 监听只挂 attachExoListeners 一份,防报错重复处理
                 exo.setPlaybackSpeed(speed)
-                exo.setMediaItem(Ui.mediaItem(url, curFormat))
-                if (pos > 0) exo.seekTo(pos)
+                exo.setMediaItem(Ui.mediaItem(url, curFormat), pos.coerceAtLeast(0))
                 exo.prepare()
                 exo.play()
             }
