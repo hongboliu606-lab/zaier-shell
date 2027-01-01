@@ -60,6 +60,7 @@ chaquopy {
 dependencies {
     testImplementation 'junit:junit:4.13.2'
     implementation 'androidx.core:core:1.16.0'
+    implementation 'androidx.recyclerview:recyclerview:1.4.0' // 主页新列表控件治本
     // jar 源(嗷呜/饭太硬 guard)依赖 okhttp3 3.x API(Headers.of(Map) 等),4.x 已移除
     implementation 'com.squareup.okhttp3:okhttp:3.12.13'
     // jar 源解密载荷常用库(壳子提供):bean 序列化 gson、HTML 解析 jsoup、StringUtils lang3
