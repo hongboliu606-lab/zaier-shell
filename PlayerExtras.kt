@@ -80,6 +80,26 @@ object Downloader {
             .putString("download_mode", m).apply()
     }
 
+    /** 下载文件名统一拼剧名+集数:集名是纯数字补「第N集」,
+     *  多集剧集名没带集数信息时补序号,单集不硬凑。 */
+    fun epTitle(vod: String, epName: String, index: Int, total: Int): String {
+        val v = vod.trim()
+        val ep = epName.trim()
+        val epLabel = when {
+            ep.isEmpty() -> if (total > 1) "第${index + 1}集" else ""
+            ep.all { it.isDigit() } -> "第${ep}集"
+            total > 1 && !ep.contains("集") && !ep.contains(v) ->
+                "$ep 第${index + 1}集"
+            else -> ep
+        }
+        return when {
+            epLabel.isEmpty() -> v
+            epLabel.contains(v) && v.isNotEmpty() -> epLabel
+            v.isEmpty() -> epLabel
+            else -> "$v $epLabel"
+        }
+    }
+
     fun hasExternal(act: Activity): Boolean =
         listOf("idm.internet.download.manager.plus",
             "idm.internet.download.manager",
@@ -107,12 +127,24 @@ object Downloader {
             headers.forEach { (k, v) -> bundle.putString(k, v) }
             val arr = ArrayList<String>()
             headers.forEach { (k, v) -> arr.add(k); arr.add(v) }
+            // 文件名带剧名+集数:只给 title 时 1DM 用地址里的文件名,集数就没了;
+            // 官方多文件接口的 filename 数组单集也带上,逼它用咱的名字
+            val base = title.replace(Regex("[\\\\/:*?\"<>|]+"), "_").trim()
+            val ext = extOf(url, "")
+            val fileName = if (url.startsWith("magnet:") ||
+                base.lowercase().endsWith(".$ext")) base else "$base.$ext"
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 setClassName(pkg, "idm.internet.download.manager.Downloader")
                 putExtra("android.media.intent.extra.HTTP_HEADERS", bundle)
                 putExtra("headers", arr.toTypedArray())
                 putExtra(Intent.EXTRA_TITLE, title)
                 putExtra("title", title)
+                putExtra("filename", fileName)
+                putExtra("file_name", fileName)
+                putExtra("url_list", arrayListOf(url))
+                putExtra("url_list.filename", arrayListOf(fileName))
+                putExtra("video_list", arrayListOf(url))
+                putExtra("video_list.filename", arrayListOf(fileName))
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             act.startActivity(intent)
@@ -516,8 +548,11 @@ object Downloader {
     private fun mb(n: Long): String = "%.1fMB".format(n / 1024f / 1024f)
 
     private fun sanitize(name: String): String {
-        val s = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_', '.')
-        return s.ifEmpty { "video" }.take(60)
+        val s = name.replace(Regex("[\\\\/:*?\"<>|]+"), " ")
+            .replace(Regex("\\s+"), " ").trim(' ', '.')
+        val v = s.ifEmpty { "video" }
+        // 太长截中间保尾巴:集数在名字最后,不能截没了
+        return if (v.length <= 80) v else v.take(50) + "…" + v.takeLast(28)
     }
 
     private fun extOf(url: String, ctype: String): String {
