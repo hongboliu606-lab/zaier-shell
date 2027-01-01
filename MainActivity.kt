@@ -200,7 +200,7 @@ class MainActivity : Activity() {
             text = sym; textSize = size; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER; includeFontPadding = false
             setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(dp(32), dp(36))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
             setOnClickListener { act() }
         }
         topBar.addView(iconBtn("🔍", 16f) { openSearchPage() }) // 独立搜索页面
@@ -211,7 +211,7 @@ class MainActivity : Activity() {
             setOnLongClickListener { showSitePicker(); true }
         })
         topBar.addView(iconBtn("🕐", 16f) { Store.showList(this, "最近观看", "recents") })
-        topBar.addView(iconBtn("⋮", 19f) { showTopMenu() }) // ⋮ 开功能菜单,设置入口在菜单里
+        // ⋮ 已移除(爸爸:没用),设置走底栏
         root.addView(topBar)
 
         // 搜索行(默认隐藏)
