@@ -1096,10 +1096,10 @@ class PlayerActivity : Activity() {
         refreshNextSibLabel()
         if (!show) { panel.visibility = View.GONE; panelKind = "" }
         if (show) refreshPlayBtn()
-        setSystemBars(show) // 系统栏与壳子控制层一起显隐(沉浸式)
+        setSystemBars(false) // 爸爸定版:点播全屏也不显示手机图标,控制层出现同样隐藏
     }
 
-    /** 沉浸式:隐藏手机状态栏+导航按键;点屏幕出控制层时一起显示。 */
+    /** 沉浸式:隐藏手机状态栏+导航按键;控制层出现也不显示手机图标。 */
     private fun setSystemBars(show: Boolean) {
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -1131,7 +1131,7 @@ class PlayerActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // 弹窗/切后台回来后,若控制层是隐藏的,系统栏保持隐藏
-        if (hasFocus && !controlsShown) setSystemBars(false)
+        if (hasFocus) setSystemBars(false)
     }
 
     /** 有操作就重置自动隐藏计时(4秒)。 */
