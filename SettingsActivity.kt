@@ -306,7 +306,6 @@ class SettingsActivity : Activity() {
             startActivity(Intent(this, WallpaperActivity::class.java))
         }
         menuRow("播放设置", "") { showPanel("播放设置") { panelPlay(it) } }
-        menuRow("插件", "") { showPanel("插件") { panelPlugins(it) } }
         menuRow("个性设置", "${Ui.theme.emoji} ${Ui.theme.name}") {
             showPanel("个性设置") { panelTheme(it) } }
         menuRow("备份恢复", "") { showPanel("备份恢复") { panelBackup(it) } }
@@ -317,6 +316,8 @@ class SettingsActivity : Activity() {
                 " · 代理 " + ShellProxy.summary(this)) {
             showPanel("直连优先") { panelDirect(it) } }
         // 下拉刷新开关已挪进个性设置,设置主页不再单独占一栏
+        // 插件行在下载正上方(爸爸定的位置)
+        menuRow("插件", "") { showPanel("插件") { panelPlugins(it) } }
         val dlN = Downloader.downloadingCount()
         menuRow("下载", if (dlN > 0) "$dlN 个下载中" else "") {
             showPanel("下载") { panelDownload(it) } }
