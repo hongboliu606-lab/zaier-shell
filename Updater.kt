@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 /** 在线更新:查 GitHub Release(latest),下载 APK 并拉起安装。
@@ -75,13 +76,14 @@ object Updater {
             val name = rel.optString("name") // 崽儿壳子 build 123
             val build = Regex("build\\s*(\\d+)").find(name)
                 ?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            var apkUrl = ""; var size = 0L
+            var apkUrl = ""; var size = 0L; var digest = "" 
             val assets = rel.optJSONArray("assets")
             if (assets != null) for (i in 0 until assets.length()) {
                 val a = assets.optJSONObject(i) ?: continue
                 if (a.optString("name").endsWith(".apk")) {
                     apkUrl = a.optString("browser_download_url")
                     size = a.optLong("size")
+                    digest = a.optString("digest") // sha256:... GitHub 给的资产哈希
                 }
             }
             if (apkUrl.isEmpty()) apkUrl =
@@ -96,7 +98,7 @@ object Updater {
                         .setMessage("当前 build $cur,最新 build $build" +
                             (if (size > 0) "(${"%.1f".format(size / 1048576.0)}MB)" else "") +
                             "\n现在下载更新吗?")
-                        .setPositiveButton("下载更新") { _, _ -> download(act, apkUrl, size) }
+                        .setPositiveButton("下载更新") { _, _ -> download(act, apkUrl, size, digest) }
                         .setNegativeButton("以后再说", null)
                         .show()
                 } else if (!silent) {
@@ -107,7 +109,7 @@ object Updater {
         }
     }
 
-    private fun download(act: Activity, url: String, expectSize: Long = 0) {
+    private fun download(act: Activity, url: String, expectSize: Long = 0, expectDigest: String = "") {
         @Suppress("DEPRECATION")
         val dlg = ProgressDialog(act).apply {
             setTitle("下载更新"); setMessage("准备中…")
@@ -160,6 +162,7 @@ object Updater {
                     if (done < 1024 * 1024) throw Exception("下载不完整")
                     if (expectSize > 0 && done != expectSize)
                         throw Exception("大小对不上($done/$expectSize)")
+                    verifyApk(act, out, expectDigest) // 哈希+签名都对才装
                     ok = true; break
                 } catch (e: Exception) { lastErr = e }
             }
@@ -170,6 +173,40 @@ object Updater {
                     Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /** 更新包验真:GitHub 哈希对得上,且签名证书和当前装的一模一样,
+     *  镜像被换包/中间人换包都装不上。 */
+    private fun verifyApk(act: Activity, apk: File, expectDigest: String) {
+        val want = expectDigest.removePrefix("sha256:").trim().lowercase()
+        if (want.length == 64) {
+            val md = MessageDigest.getInstance("SHA-256")
+            apk.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024); var n: Int
+                while (input.read(buf).also { n = it } > 0) md.update(buf, 0, n)
+            }
+            val got = md.digest().joinToString("") { "%02x".format(it) }
+            if (got != want) throw Exception("更新包哈希对不上,已拦下")
+        }
+        val pm = act.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28)
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        else @Suppress("DEPRECATION")
+            android.content.pm.PackageManager.GET_SIGNATURES
+        val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
+            ?: throw Exception("更新包读不出来,已拦下")
+        if (archive.packageName != act.packageName)
+            throw Exception("更新包包名不对,已拦下")
+        fun certs(pi: android.content.pm.PackageInfo): Set<String> =
+            if (Build.VERSION.SDK_INT >= 28)
+                pi.signingInfo?.apkContentsSigners
+                    ?.map { it.toCharsString() }?.toSet() ?: emptySet()
+            else @Suppress("DEPRECATION")
+                pi.signatures?.map { it.toCharsString() }?.toSet() ?: emptySet()
+        val cur = certs(pm.getPackageInfo(act.packageName, flags))
+        val neu = certs(archive)
+        if (cur.isEmpty() || neu.isEmpty() || cur != neu)
+            throw Exception("更新包签名对不上,已拦下")
     }
 
     private fun install(act: Activity, apk: File) {
