@@ -535,6 +535,7 @@ class PlayerActivity : Activity() {
             Toast.makeText(this, s, Toast.LENGTH_LONG).show()
         }
         if (VoiceTranslate.isOn(this)) VoiceTranslate.start(this)
+        if (VoiceTranslate.isSubOn(this)) VoiceTranslate.prepareModels(this)
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyRatio()
         }
@@ -3103,6 +3104,7 @@ class PlayerActivity : Activity() {
     /** 字幕翻译开关:外语字幕轨+烧死字幕OCR翻中文。 */
     private fun setSub(on: Boolean) {
         VoiceTranslate.setSubOn(this, on)
+        if (on) VoiceTranslate.prepareModels(this)
         lastCueText = ""; lastOcrText = ""
         if (!on && !VoiceTranslate.isOn(this)) showTransSub("")
         Toast.makeText(this,
