@@ -161,7 +161,7 @@ class LiveActivity : Activity() {
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xB3000000.toInt())
-            setPadding(dp(20), dp(64), dp(14), dp(16))
+            setPadding(dp(20), dp(10), dp(14), dp(8)) // 爸爸定版:选台/搜索往上拉,列表多露频道
             layoutParams = FrameLayout.LayoutParams(
                 (resources.displayMetrics.widthPixels * 0.62f).toInt(), -1,
                 Gravity.START)
@@ -176,7 +176,7 @@ class LiveActivity : Activity() {
             minHeight = 0; minimumHeight = 0
             setPadding(dp(16), dp(7), dp(16), dp(7))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, dp(8), 0, dp(2)) }
+                setMargins(0, dp(4), 0, dp(2)) }
         }
         panel.addView(searchEdit)
         searchEdit.addTextChangedListener(object : TextWatcher {
@@ -190,7 +190,7 @@ class LiveActivity : Activity() {
         val columns = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                setMargins(0, dp(8), 0, 0) }
+                setMargins(0, dp(4), 0, 0) }
         }
         val groupScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -460,7 +460,7 @@ class LiveActivity : Activity() {
         panelShown = show
         if (show && controlShown) setControl(false)
         panel.visibility = if (show) View.VISIBLE else View.GONE
-        topBar.visibility = if (show) View.VISIBLE else View.GONE
+        topBar.visibility = View.GONE // 面板上移后顶栏不压选台/搜索框
         if (show) {
             hint.visibility = View.GONE
             // 列表滚到当前台
