@@ -2403,7 +2403,7 @@ class PlayerActivity : Activity() {
         val screenDp = resources.displayMetrics.heightPixels /
             resources.displayMetrics.density
         val listH = minOf(d(52) * eps.size,
-            d((screenDp - 215).toInt().coerceIn(150, 420)))
+            d((screenDp - 245).toInt().coerceIn(110, 420)))
         box.addView(ScrollView(this).apply {
             addView(listBox)
             isScrollbarFadingEnabled = false
