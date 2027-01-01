@@ -49,6 +49,13 @@ class LiveActivity : Activity() {
     private var curGroup = "全部"
     private var curIndex = -1
     private var panelShown = false
+    private var controlShown = false // 右侧点出的全屏控制层(照点播全屏样子)
+    private var locked = false
+    private lateinit var ctrlLayer: FrameLayout
+    private lateinit var ctrlTitle: TextView
+    private lateinit var ctrlInfo: TextView
+    private lateinit var ctrlPlay: TextView
+    private lateinit var lockBtn: TextView
     private lateinit var adapter: ChannelAdapter
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { setPanel(false) }
@@ -202,6 +209,104 @@ class LiveActivity : Activity() {
         panel.addView(columns)
         root.addView(panel)
 
+
+        // 全屏控制层(爸爸定版):点屏幕右边出这一页,照咱们点播全屏的样子——
+        // 顶栏返回+频道名、右上分辨率/时间,中央上一台/暂停/下一台,底栏锁定/选台/刷新。
+        // 点左侧出两列选台面板;点空白收起;不自动消失。
+        ctrlLayer = FrameLayout(this).apply {
+            setBackgroundColor(0x33000000)
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+            visibility = View.GONE
+        }
+        val ctrlTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0x66000000)
+            setPadding(dp(14), dp(8), dp(64), dp(8))
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.TOP)
+            isClickable = true
+        }
+        ctrlTop.addView(TextView(this).apply {
+            text = "‹ 返回"; textSize = 17f; setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { finish() }
+        })
+        ctrlTitle = TextView(this).apply {
+            text = "📺 直播"; textSize = 17f; setTextColor(Color.WHITE)
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+                setMargins(dp(10), 0, dp(10), 0) }
+        }
+        ctrlTop.addView(ctrlTitle)
+        ctrlInfo = TextView(this).apply {
+            text = ""; textSize = 14f; setTextColor(Color.WHITE)
+            gravity = Gravity.END
+        }
+        ctrlTop.addView(ctrlInfo)
+        ctrlLayer.addView(ctrlTop)
+        // 中央三键:图标无背景,和点播全屏一致
+        fun centerBtn(icon: String, act: () -> Unit) = TextView(this).apply {
+            text = icon; textSize = 34f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply {
+                setMargins(dp(26), 0, dp(26), 0) }
+            setOnClickListener { act() }
+        }
+        val ctrlCenter = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
+        }
+        ctrlCenter.addView(centerBtn("⏮") { step(-1); refreshCtrl() })
+        ctrlPlay = centerBtn("⏸") {
+            val pl = player
+            if (pl != null) {
+                if (pl.isPlaying) pl.pause() else pl.play()
+                refreshCtrl()
+            }
+        }
+        ctrlCenter.addView(ctrlPlay)
+        ctrlCenter.addView(centerBtn("⏭") { step(1); refreshCtrl() })
+        ctrlLayer.addView(ctrlCenter)
+        // 底栏:锁定/选台/刷新,比例匀
+        val ctrlBottom = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0x66000000)
+            setPadding(dp(20), dp(8), dp(84), dp(10))
+            layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+            isClickable = true
+        }
+        fun bottomBtn(label: String, act: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 16f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setOnClickListener { act() }
+        }
+        ctrlBottom.addView(bottomBtn("🔓 锁定") { setLocked(true) })
+        ctrlBottom.addView(bottomBtn("☰ 选台") { setControl(false); setPanel(true) })
+        ctrlBottom.addView(bottomBtn("⏮ 上一台") { step(-1); refreshCtrl() })
+        ctrlBottom.addView(bottomBtn("下一台 ⏭") { step(1); refreshCtrl() })
+        ctrlBottom.addView(bottomBtn("⟳ 刷新") {
+            if (curIndex >= 0) playChannel(curIndex); refreshCtrl()
+        })
+        ctrlLayer.addView(ctrlBottom)
+        root.addView(ctrlLayer)
+        // 锁定后只剩右下小锁,点它解锁,其余点按滑动都不理
+        lockBtn = TextView(this).apply {
+            text = "🔒"; textSize = 22f; gravity = Gravity.CENTER
+            background = Ui.round(0x66000000, 22, this@LiveActivity)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(84), dp(18)) }
+            visibility = View.GONE
+            setOnClickListener { setLocked(false) }
+        }
+        root.addView(lockBtn)
+
         // 底部小提示
         hint = TextView(this).apply {
             text = "点一下屏幕选台"; textSize = 13f; setTextColor(0xCCFFFFFF.toInt())
@@ -232,11 +337,21 @@ class LiveActivity : Activity() {
                 return true
             }
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                setPanel(!panelShown); return true
+                if (locked) return true // 锁定时只认右下小锁
+                when {
+                    panelShown || controlShown -> {
+                        // 点空白收起(面板/控制层本身可点,不会走到这)
+                        setPanel(false); setControl(false)
+                    }
+                    e.rawX < resources.displayMetrics.widthPixels / 2f ->
+                        setPanel(true) // 点左侧:两列选台面板
+                    else -> setControl(true) // 点右边:全屏控制层
+                }
+                return true
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent,
                                   distanceX: Float, distanceY: Float): Boolean {
-                if (e1 == null || panelShown) return false
+                if (e1 == null || panelShown || locked) return false
                 val dx = e2.x - e1.x; val dy = e2.y - e1.y
                 if (gestureMode.isEmpty()) {
                     if (abs(dy) < abs(dx) * 1.5f) return false
@@ -299,8 +414,48 @@ class LiveActivity : Activity() {
         loadLives()
     }
 
+    private fun setControl(show: Boolean) {
+        controlShown = show
+        if (::ctrlLayer.isInitialized)
+            ctrlLayer.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            if (panelShown) setPanel(false)
+            hint.visibility = View.GONE
+            refreshCtrl()
+        }
+    }
+
+    private fun refreshCtrl() {
+        if (!::ctrlTitle.isInitialized) return
+        val ch = channels.getOrNull(curIndex)
+        ctrlTitle.text = if (ch == null) "📺 直播"
+            else "▶ ${ch.name}(${ch.group})"
+        val vs = player?.videoSize
+        val res = if (vs != null && vs.width > 0) "${vs.width}×${vs.height}" else ""
+        val time = java.text.SimpleDateFormat("HH:mm",
+            java.util.Locale.getDefault()).format(java.util.Date())
+        ctrlInfo.text = listOf(res, time).filter { it.isNotEmpty() }
+            .joinToString("  ")
+        ctrlPlay.text = if (player?.isPlaying == true) "⏸" else "▶"
+    }
+
+    private fun setLocked(on: Boolean) {
+        locked = on
+        if (on) {
+            setPanel(false); setControl(false)
+            lockBtn.visibility = View.VISIBLE
+            hint.text = "🔒 已锁定,点右下小锁解锁"
+            hint.visibility = View.VISIBLE
+            handler.postDelayed({ hint.visibility = View.GONE }, 2000)
+        } else {
+            lockBtn.visibility = View.GONE
+            setControl(true)
+        }
+    }
+
     private fun setPanel(show: Boolean) {
         panelShown = show
+        if (show && controlShown) setControl(false)
         panel.visibility = if (show) View.VISIBLE else View.GONE
         topBar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
@@ -666,6 +821,7 @@ class LiveActivity : Activity() {
         if (!keepTried) triedUrls.clear()
         triedUrls.add(ch.url)
         nowTv.text = "▶ ${ch.name}(${ch.group})"
+        if (controlShown) refreshCtrl()
         status.text = "正在加载: ${ch.name}"
         status.visibility = View.VISIBLE
         prefs().edit().putString("live_last", ch.url).apply()
@@ -683,6 +839,12 @@ class LiveActivity : Activity() {
             .setLoadControl(Ui.liveLoadControl())
             .build()
         exo.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (controlShown) refreshCtrl() // 分辨率出来了更新控制层右上
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (controlShown) refreshCtrl()
+            }
             override fun onPlayerError(error: PlaybackException) {
                 if (isFinishing || isDestroyed) return
                 val ch = curChannel ?: return
@@ -778,7 +940,12 @@ class LiveActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (panelShown) setPanel(false) else super.onBackPressed()
+        when {
+            locked -> setLocked(false)
+            panelShown -> setPanel(false)
+            controlShown -> setControl(false)
+            else -> super.onBackPressed()
+        }
     }
 
     override fun onResume() {
