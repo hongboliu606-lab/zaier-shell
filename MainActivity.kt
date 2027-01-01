@@ -82,7 +82,38 @@ class MainActivity : Activity() {
     private var gridScrolling = false // 网格滑动中:跑马灯先停,停稳再滚
     private var lastPrefetchAt = -1
     private var builtLang = "zh" // 建页时的语言,切换后回主页重建
+    // 本页所有延时回调统一走这个 Handler:onDestroy 一把清掉,
+    // 不留引用拖住已销毁的页面(全局搜索超时/节流刷新都挂这里)。
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val searchTimeoutToken = Any() // 全局搜索单站超时/节流的清理标记
+    private var pullRebound: Runnable? = null // 下拉刷新收回动画的延时任务
+    // 分页追加时若正在滑动:先记账不通知网格,停稳再一次性补上,
+    // 免得飞滑中途整表重排打断惯性、已显示的格子跟着重绑。
+    private var pendingAppendOld = -1
+    private var pendingAppendAdded = 0
     private fun prefs() = getSharedPreferences("zaier", MODE_PRIVATE)
+    /** 按 sp 算像素:AbsoluteSizeSpan 只有 dp/px 两种,dp 不跟系统字号缩放,
+     *  换算成 px 时带上系统缩放,底栏字跟着系统大字走。 */
+    private fun spPx(sp: Float): Int =
+        android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, sp,
+            resources.displayMetrics).toInt().coerceAtLeast(1)
+
+    override fun onDestroy() {
+        // 先作废未完成的搜索/加载回调,再清掉所有延时任务和动画,
+        // 免得页面销毁后回调还摸已死的控件、引用拖住整页不回收。
+        searchSeq++; loadSeq++
+        uiHandler.removeCallbacksAndMessages(null)
+        if (::grid.isInitialized) {
+            grid.animate().cancel()
+            pullRebound?.let { grid.removeCallbacks(it) }
+            pullRebound = null
+        }
+        if (::refreshHint.isInitialized) refreshHint.animate().cancel()
+        if (::bigHome.isInitialized) bigHome.animate().cancel()
+        ImageLoader.deferLoads = false // 飞滑延后标记别带到下一页
+        super.onDestroy()
+    }
     private fun posterColumns() = when (prefs().getString("poster_size", "medium")) {
         "small" -> 4; "large" -> 2; else -> 3 }
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -185,6 +216,7 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(6), dp(6), dp(2)) // 右侧收一点,源名区域拉大
         }
         topBar.addView(Ui.logo(this, 28).apply {
+            contentDescription = "历史接口,点开切换"
             setOnClickListener { showHistoryPicker() } // 点图标弹历史接口切换
         })
         siteNameTv = TextView(this).apply {
@@ -195,24 +227,26 @@ class MainActivity : Activity() {
             marqueeRepeatLimit = -1; isSelected = true; isSingleLine = true
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(dp(10), 0, dp(4), 0) }
+            contentDescription = "当前源,点开选源"
             setOnClickListener { showSitePicker() }
         }
         topBar.addView(siteNameTv)
         // 右侧图标统一盒子(等宽等高、等间距),字号按字形光学微调,看着大小一致
-        fun iconBtn(sym: String, size: Float = 18f, act: () -> Unit) = TextView(this).apply {
+        fun iconBtn(sym: String, size: Float = 18f, desc: String,
+                    act: () -> Unit) = TextView(this).apply {
             text = sym; textSize = size; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER; includeFontPadding = false
             setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            contentDescription = desc // 纯图标钮:读屏靠这个念,不然只念符号
             setOnClickListener { act() }
         }
-        topBar.addView(iconBtn("🔍", 16f) { openSearchPage() }) // 独立搜索页面
-        topBar.addView(iconBtn("☆", 19f) { Store.showList(this, "收藏", "favs") })
+        topBar.addView(iconBtn("🔍", 16f, "搜索") { openSearchPage() }) // 独立搜索页面
+        topBar.addView(iconBtn("☆", 19f, "收藏") { Store.showList(this, "收藏", "favs") })
         // 爸爸定版:历史时钟和☰换位置,时钟在前、☰在后,盒子等宽均匀
-        topBar.addView(iconBtn("🕐", 16f) { Store.showList(this, "最近观看", "recents") })
+        topBar.addView(iconBtn("🕐", 16f, "最近观看") { Store.showList(this, "最近观看", "recents") })
         // ☰ 点开小分类面板(底部升起);长按仍开源列表,点源名也可开
-        topBar.addView(iconBtn("☰", 18f) { showCategoryPanel() }.apply {
-            contentDescription = "小分类"
+        topBar.addView(iconBtn("☰", 18f, "小分类,长按开源列表") { showCategoryPanel() }.apply {
             setOnLongClickListener { showSitePicker(); true }
         })
         // ⋮ 已移除(爸爸:没用),设置走底栏
@@ -324,6 +358,7 @@ class MainActivity : Activity() {
                 }
                 if (!gridScrolling) {
                     syncFabWithScroll() // 停稳再按位置定一次:顶部链接/离顶筛选
+                    flushPendingAppend() // 滑动中攒下的新页停稳再补进网格
                     // 停稳只重绑屏幕上这几格补图+恢复跑马灯,不整表重绑
                     // (整表还会连带同步影院页,停一下卡一下)
                     val first = grid.firstVisiblePosition
@@ -434,14 +469,19 @@ class MainActivity : Activity() {
                             .start()
                         reboundTo(dp(62).toFloat(), 300) {
                             refreshCurrent()
-                            grid.postDelayed({
+                            // 记下这个延时任务,onDestroy 时能撤掉
+                            pullRebound?.let { grid.removeCallbacks(it) }
+                            val r = Runnable {
+                                pullRebound = null
                                 reboundTo(0f, 380)
                                 refreshHint.animate().alpha(0f).translationY(0f)
                                     .setDuration(300).withEndAction {
                                         refreshHint.visibility = View.GONE
                                         refreshHint.alpha = 1f
                                     }.start()
-                            }, 420)
+                            }
+                            pullRebound = r
+                            grid.postDelayed(r, 420)
                         }
                     } else if (grid.translationY > 0f) {
                         // 没拉够:带一点过冲回弹收回,不再瞬间跳回
@@ -470,15 +510,25 @@ class MainActivity : Activity() {
         }
         fun navBtn(sym: String, label: String, selected: Boolean, act: () -> Unit): TextView =
             TextView(this).apply {
+                // 字号按 sp 换算(原来 dp 写死,系统调大字号底栏不跟着大)
                 text = android.text.SpannableString("$sym\n${Ui.t(this@MainActivity, label)}").apply {
-                    setSpan(android.text.style.AbsoluteSizeSpan(if (sym == "⚙") 17 else 15, true), 0, sym.length, 0) // 齿轮字形偏小,放大到与影视/直播一致
-                    setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
+                    setSpan(android.text.style.AbsoluteSizeSpan(
+                        spPx(if (sym == "⚙") 17f else 15f), false), 0, sym.length, 0) // 齿轮字形偏小,放大到与影视/直播一致
+                    setSpan(android.text.style.AbsoluteSizeSpan(
+                        spPx(10f), false), sym.length + 1, length, 0)
                 }
+                contentDescription = Ui.t(this@MainActivity, label) +
+                    if (selected) ",当前页" else ""
                 gravity = Gravity.CENTER; includeFontPadding = false; setLineSpacing(0f, 1.05f)
                 setTextColor(if (selected) Ui.BG_DARK else Color.WHITE)
                 if (selected) background = Ui.round(Color.WHITE, 16, this@MainActivity)
                 setPadding(0, dp(2), 0, dp(2))
-                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(8), 0, dp(8), 0) }
+                // 底栏高跟着系统字号涨一点,大字不裁(正常字号还是44dp)
+                layoutParams = LinearLayout.LayoutParams(0,
+                    (dp(44) * (resources.displayMetrics.scaledDensity /
+                        resources.displayMetrics.density)).toInt()
+                        .coerceIn(dp(44), dp(66)), 1f)
+                    .apply { setMargins(dp(8), 0, dp(8), 0) }
                 setOnClickListener { act() }
             }
         // 影视/影院折叠成一个模式键(显示当前模式):单击回主页,双击切换模式;底栏三键
@@ -487,7 +537,7 @@ class MainActivity : Activity() {
             val now = System.currentTimeMillis()
             if (now - modeTapAt < 350) { modeTapAt = 0L; setHomeStyle(big = true) }
             else modeTapAt = now // 单击:已在影视主页,不重置列表和滚动位置
-        })
+        }.apply { contentDescription = "影视,当前页,双击切影院" })
         bottom.addView(navBtn("📺", "直播", false) { startActivity(Intent(this, LiveActivity::class.java)) })
         bottom.addView(navBtn("⚙", "设置", false) { startActivity(Intent(this, SettingsActivity::class.java)) })
         root.addView(bottom)
@@ -580,14 +630,17 @@ class MainActivity : Activity() {
         funnelIcon = FunnelView(this).apply {
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         filterBtn.addView(funnelIcon)
         linkIcon = TextView(this).apply {
             text = "🔗"; textSize = 20f; gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         filterBtn.addView(linkIcon)
-        filterBtn.contentDescription = "链接" 
+        // 说明挂在整个悬浮钮上,里面的图标/角标不再重复念
+        filterBtn.contentDescription = "打开链接"
         filterBadge = TextView(this).apply {
             textSize = 11f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); visibility = View.GONE
@@ -621,7 +674,11 @@ class MainActivity : Activity() {
                 globalSearch = global
                 if (global && sites.length() > 0) doGlobalSearch(kw) else doLocalSearch(kw)
             }
-            override fun onStop() { searchSeq++; searching = false; searchPage.stopped() }
+            override fun onStop() {
+                searchSeq++; searching = false
+                uiHandler.removeCallbacksAndMessages(searchTimeoutToken)
+                searchPage.stopped()
+            }
             override fun onOpen(vod: JSONObject) = openVodItem(vod)
         }).apply {
             visibility = View.GONE
@@ -754,6 +811,7 @@ class MainActivity : Activity() {
         if (themeKey != Ui.theme.key) { recreate(); return } // 设置页换了主题,重建生效
         if (Ui.lang(this) != builtLang) { recreate(); return } // 语言切换回主页立即生效
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
+        flushPendingAppend() // 滑动中攒下的新页,回主页别丢账
         if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 图片大小设置
         // 图片清晰度换档:同步到加载器并重绑网格,回主页立即看得出变化
         val imgQ = prefs().getString("image_quality", "standard") ?: "standard"
@@ -986,6 +1044,8 @@ class MainActivity : Activity() {
         curSite = site
         curKey = site.optString("key", "site")
         siteNameTv.text = site.optString("name", "站点")
+        siteNameTv.contentDescription =
+            "当前源 ${site.optString("name", "站点")},点开选源"
         prefs().edit().putString("lastSiteKey", curKey)
             .putString("lastSiteKey_" + configUrl.hashCode(), curKey).apply()
         items.clear(); adapter.notifyDataSetChanged()
@@ -1324,6 +1384,7 @@ class MainActivity : Activity() {
                     })
                     row.addView(TextView(this).apply {
                         text = "🗑"; textSize = 17f
+                        contentDescription = "删除这个接口"
                         setPadding(dp(10), dp(2), dp(10), dp(2))
                         setOnClickListener {
                             val nh = JSONArray()
@@ -1416,6 +1477,7 @@ class MainActivity : Activity() {
                 })
                 row.addView(TextView(this).apply {
                     text = "🗑"; textSize = 17f
+                    contentDescription = "删除这个接口"
                     setPadding(dp(10), dp(2), dp(10), dp(2))
                     setOnClickListener {
                         val nh = JSONArray()
@@ -1480,7 +1542,7 @@ class MainActivity : Activity() {
         updateMoreBtn(); updateFilterBtn()
         searchRow.visibility = View.GONE
         hideKeyboard()
-        grid.post { grid.setSelectionFromTop(snap.scrollPos, snap.scrollOffset) }
+        grid.post { if (!isDestroyed) grid.setSelectionFromTop(snap.scrollPos, snap.scrollOffset) }
         syncBigHome() // 搜索前在大图就无缝回大图,在网格就停网格
         return true
     }
@@ -1560,6 +1622,7 @@ class MainActivity : Activity() {
     /** 关搜索页面回主页:停掉未完搜索,主页大图/网格原样恢复。 */
     private fun closeSearchPage() {
         searchSeq++ // 作废未完成的搜索回调
+        uiHandler.removeCallbacksAndMessages(searchTimeoutToken)
         searching = false
         searchPage.close()
         if (!bigManualGrid) bigSuppressed = false
@@ -1613,6 +1676,8 @@ class MainActivity : Activity() {
         if (targets.isEmpty()) { doLocalSearch(kw); return }
         searching = true
         val seq = ++searchSeq
+        // 上一轮搜索的超时/节流任务先清掉,不让它们拖着旧结果和页面
+        uiHandler.removeCallbacksAndMessages(searchTimeoutToken)
         searchPage.beginSearch(kw) // 独立搜索页:清旧结果,边搜边出
         val total = targets.size
         var done = 0; var failed = 0; var inFlight = 0; var next = 0
@@ -1623,15 +1688,15 @@ class MainActivity : Activity() {
                 lastNotify = now; searchPage.notifyResults()
             } else if (!notifyPending) {
                 notifyPending = true
-                android.os.Handler(android.os.Looper.getMainLooper())
-                    .postDelayed({ notifyPending = false
-                        if (seq == searchSeq) {
-                            lastNotify = System.currentTimeMillis()
-                            searchPage.notifyResults()
-                        } }, 420)
+                uiHandler.postDelayed(Runnable {
+                    notifyPending = false
+                    if (seq == searchSeq) {
+                        lastNotify = System.currentTimeMillis()
+                        searchPage.notifyResults()
+                    }
+                }, searchTimeoutToken, 420)
             }
         }
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
         fun progress() {
             if (seq != searchSeq) return
             if (done >= total) searching = false
@@ -1665,7 +1730,9 @@ class MainActivity : Activity() {
                     }
                     progress(); launch()
                 }
-                handler.postDelayed({ finish(null) }, 12000) // 单站超时跳过
+                // 单站超时跳过;带标记,停搜/关页/销毁时整批清掉
+                uiHandler.postDelayed(Runnable { finish(null) },
+                    searchTimeoutToken, 12000)
                 SpiderManager.loadSpider(this, key, apiUrl, ext) { err ->
                     if (finished) return@loadSpider
                     if (err != null) { finish(null); return@loadSpider }
@@ -1859,7 +1926,7 @@ class MainActivity : Activity() {
         if (!::linkIcon.isInitialized) return
         linkIcon.visibility = if (link) View.VISIBLE else View.GONE
         funnelIcon.visibility = if (link) View.GONE else View.VISIBLE
-        filterBtn.contentDescription = if (link) "链接" else "筛选"
+        filterBtn.contentDescription = if (link) "打开链接" else "筛选"
         updateFilterBtn()
     }
 
@@ -1876,8 +1943,16 @@ class MainActivity : Activity() {
             funnelIcon.visibility = if (fabLinkMode) View.GONE else View.VISIBLE
         }
         val n = curTid?.let { selectedFilters[it]?.values?.count { v -> v.isNotEmpty() } } ?: 0
-        filterBadge.text = n.toString()
+        if (filterBadge.text.toString() != n.toString())
+            filterBadge.text = n.toString() // 同值不重设,滚动中少一次重绘
         filterBadge.visibility = if (show && !fabLinkMode && n > 0) View.VISIBLE else View.GONE
+        filterBadge.importantForAccessibility =
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        filterBtn.contentDescription = when {
+            fabLinkMode -> "打开链接"
+            n > 0 -> "筛选,已选 $n 项"
+            else -> "筛选"
+        }
     }
 
     /** 单个链接入口:粘贴后自动分辨 视频直链播放/网页嗅探/接口加载。 */
@@ -2088,14 +2163,40 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 滑动中攒下的分页追加,停稳/回主页时补通知网格(只补新页,不动已显示的)。 */
+    private fun flushPendingAppend() {
+        if (pendingAppendAdded <= 0 || !::adapter.isInitialized) return
+        val old = pendingAppendOld.coerceAtLeast(0)
+        val added = pendingAppendAdded
+        pendingAppendOld = -1; pendingAppendAdded = 0
+        adapter.notifyAppended(old, added)
+    }
+
     private fun showList(list: JSONArray, append: Boolean) {
-        if (!append) items.clear()
+        val oldSize = items.size
+        if (!append) {
+            items.clear()
+            pendingAppendOld = -1; pendingAppendAdded = 0 // 新列表盖掉旧账
+        }
         val pics = mutableListOf<String>()
+        var added = 0
         for (i in 0 until list.length()) list.optJSONObject(i)?.let {
-            items.add(it); pics.add(it.optString("vod_pic")) }
-        adapter.notifyDataSetChanged()
-        if (!append) { lastPrefetchAt = -1; grid.post { grid.setSelection(0); syncFabWithScroll() } } // 切小分类/新列表回到顶部,悬浮钮变回链接
+            items.add(it); pics.add(it.optString("vod_pic")); added++ }
+        when {
+            append && added == 0 -> Unit // 空页:什么都不用动,位置原样
+            append && gridScrolling -> {
+                // 飞滑/拖动中不整表重排打断惯性:先记账,停稳 flushPendingAppend 补上。
+                // 数据已进 items,影院页照常增量追加,不等网格。
+                if (pendingAppendOld < 0) pendingAppendOld = oldSize
+                pendingAppendAdded += added
+                syncBigHome()
+            }
+            append -> adapter.notifyAppended(oldSize, added)
+            else -> adapter.notifyDataSetChanged()
+        }
+        if (!append) { lastPrefetchAt = -1; grid.post { if (!isDestroyed) { grid.setSelection(0); syncFabWithScroll() } } } // 切小分类/新列表回到顶部,悬浮钮变回链接
         // 前几屏海报提前拉进缓存,档位和格子一致免得滑到还要重解
+        // (预取走低优先级池;飞滑时可见格的下载/解码由 ImageLoader.deferLoads 拦着)
         val cols = adapter.colsCached()
         val cellW = (resources.displayMetrics.widthPixels -
             dp(24) - dp(12) * (cols - 1)) / cols
@@ -2121,9 +2222,40 @@ class MainActivity : Activity() {
             Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
             Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
         override fun notifyDataSetChanged() {
+            // 整表刷新只留给换源/换分类/搜索恢复/清清晰度这类真换列表的场合
+            pendingAppendOld = -1; pendingAppendAdded = 0
             refreshDims()
             super.notifyDataSetChanged()
-            syncBigHome() // 列表一变大图主页跟着变(换分类/追加/搜索恢复)
+            syncBigHome() // 列表一变大图主页跟着变(换分类/搜索恢复)
+        }
+
+        /**
+         * 分页追加专用:只多了尾巴上 [added] 条,前面一条没动。
+         * GridView/BaseAdapter 没有局部插入通知,只能用 notifyDataSetChanged
+         * 告诉它总数变了;但先记下首个可见位+偏移,排版后若位置漂了就恢复,
+         * 已显示的格子靠 getView 的 bindKey 不重设文字、同图不重解,
+         * 效果等同只追加新格,不丢位置、不整屏闪。真局部通知要换 RecyclerView。
+         */
+        fun notifyAppended(oldSize: Int, added: Int) {
+            if (added <= 0) return
+            refreshDims()
+            val first = if (::grid.isInitialized) grid.firstVisiblePosition else 0
+            val offset = if (::grid.isInitialized)
+                (grid.getChildAt(0)?.top ?: grid.paddingTop) - grid.paddingTop
+            else 0
+            super.notifyDataSetChanged()
+            if (oldSize > 0 && ::grid.isInitialized) {
+                grid.post {
+                    // 排版后位置漂了才拉回;还在滑动就不抢手势
+                    if (gridScrolling || first !in items.indices) return@post
+                    val nowOffset = (grid.getChildAt(0)?.top
+                        ?: grid.paddingTop) - grid.paddingTop
+                    if (grid.firstVisiblePosition != first ||
+                        kotlin.math.abs(nowOffset - offset) > 2)
+                        grid.setSelectionFromTop(first, offset)
+                }
+            }
+            syncBigHome() // 影院页增量追加新格,停在滑到的那张
         }
         override fun getCount() = items.size
         override fun getItem(pos: Int) = items[pos]
@@ -2135,7 +2267,11 @@ class MainActivity : Activity() {
             val cols = cachedCols
             val colW = cachedColW
             val posterH = colW * 4 / 3
-            val nameH = dp(27)
+            // 剧名字号是 sp,条高跟着系统字号涨,大字不被裁(正常字号还是27dp)
+            val fontRatio = resources.displayMetrics.scaledDensity /
+                resources.displayMetrics.density
+            val nameH = (dp(27) * fontRatio).toInt()
+                .coerceIn(dp(27), dp(42))
             val cell: LinearLayout
             val poster: FrameLayout
             val iv: ImageView
@@ -2160,7 +2296,11 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                poster = FrameLayout(this@MainActivity)
+                poster = FrameLayout(this@MainActivity).apply {
+                    // 读屏说明挂在整格上,海报/占位字/备注不再逐个念
+                    importantForAccessibility =
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
                 initial = TextView(this@MainActivity).apply {
                     gravity = Gravity.CENTER; textSize = 44f
                     setTextColor(Color.WHITE)
@@ -2190,6 +2330,8 @@ class MainActivity : Activity() {
                     setTextColor(Color.WHITE)
                     setPadding(dp(8), 0, dp(8), 0)
                     includeFontPadding = false
+                    importantForAccessibility =
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
                 cell.addView(poster); cell.addView(nameBar)
             }
@@ -2204,17 +2346,23 @@ class MainActivity : Activity() {
             val nlp = nameBar.layoutParams as? LinearLayout.LayoutParams
             if (nlp == null || nlp.height != nameH)
                 nameBar.layoutParams = LinearLayout.LayoutParams(-1, nameH)
-            remarksBar.maxWidth = (colW * 0.88f).toInt()
+            val remarksMaxW = (colW * 0.88f).toInt()
+            if (remarksBar.maxWidth != remarksMaxW)
+                remarksBar.maxWidth = remarksMaxW // 同值不重设,免得白触发重排
             val vod = items[pos]
             val name = vod.optString("vod_name")
             val remarks = vod.optString("vod_remarks")
             val pic = vod.optString("vod_pic")
             val siteTag = vod.optString("_siteName")
-            // 同一格内容没变(停稳整表重绑/回收到同一条):文字跑马灯备注全不重设,
-            // 只补海报(飞滑延后的那张),免得整屏重绘闪一下、跑马灯从头滚。
-            val bindKey = "$cols|$gridScrolling|$siteTag|$name|$remarks|$pic"
+            // 同一格内容没变(停稳重绑/分页追加后重绑/回收到同一条):
+            // 文字备注全不重设,只切跑马灯开关+补海报(飞滑延后的那张),
+            // 免得整屏重绘闪一下、跑马灯从头滚。滑动状态不进 bindKey,
+            // 不然一滑一停每格都当新内容重设一遍。
+            val bindKey = "$cols|$siteTag|$name|$remarks|$pic"
             if (cell.tag != bindKey) {
                 cell.tag = bindKey
+                cell.contentDescription = listOf(siteTag, name, remarks)
+                    .filter { it.isNotEmpty() }.joinToString(",")
                 val first = name.trim().take(1).ifEmpty { "影" }
                 if (initial.text.toString() != first) initial.text = first
                 initial.textSize = when (cols) { 2 -> 56f; 4 -> 34f; else -> 44f }
@@ -2228,7 +2376,15 @@ class MainActivity : Activity() {
                 Ui.setNameMarquee(nameBar,
                     (if (siteTag.isNotEmpty()) "【$siteTag】" else "") + name, colW,
                     animate = !gridScrolling)
+            } else {
+                // 内容没变:只按滑动状态切跑马灯,不重设文字/字号/底色
+                val wantMarquee = !gridScrolling &&
+                    nameBar.ellipsize == android.text.TextUtils.TruncateAt.MARQUEE
+                if (nameBar.isSelected != wantMarquee)
+                    nameBar.isSelected = wantMarquee
             }
+            // 同图已显示时 ImageLoader 直接返回不重解;飞滑中 deferLoads
+            // 拦下载/解码,旧图顶着,停稳重绑再补(核对已有,保持不动)。
             val shown = ImageLoader.load(iv, pic) { ok ->
                 initial.visibility = if (ok) View.INVISIBLE else View.VISIBLE
             }
