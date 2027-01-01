@@ -161,14 +161,13 @@ class LiveActivity : Activity() {
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xB3000000.toInt())
-            setPadding(dp(20), dp(10), dp(14), dp(8)) // 爸爸定版:选台/搜索往上拉,列表多露频道
+            setPadding(dp(20), dp(4), dp(14), dp(8)) // 爸爸定版:去掉选台标题,搜索/列表再往上拉
             layoutParams = FrameLayout.LayoutParams(
                 (resources.displayMetrics.widthPixels * 0.78f).toInt(), -1,
                 Gravity.START)
             visibility = View.GONE
             isClickable = true
         }
-        panel.addView(Ui.label(this, "选台", 18f, true))
         val searchEdit = EditText(this).apply {
             hint = "搜索频道"; setSingleLine(true); textSize = 14f
             setTextColor(Color.WHITE); setHintTextColor(0xCCFFFFFF.toInt())
@@ -176,7 +175,7 @@ class LiveActivity : Activity() {
             minHeight = 0; minimumHeight = 0
             setPadding(dp(16), dp(7), dp(16), dp(7))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, dp(4), 0, dp(2)) }
+                setMargins(0, 0, 0, dp(2)) }
         }
         panel.addView(searchEdit)
         searchEdit.addTextChangedListener(object : TextWatcher {
