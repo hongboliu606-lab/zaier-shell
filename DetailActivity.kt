@@ -121,8 +121,12 @@ class DetailActivity : Activity() {
     }
     private fun curProgressId(): String {
         val ep = episodes.getOrNull(curLine)?.getOrNull(curEp) ?: return ""
-        if (key.isEmpty() || vodId.isEmpty()) return ""
-        return Store.progressId(key, vodId, ep.first)
+        if (key.isEmpty()) return ""
+        // vodId 为空的源用剧名兜底,不然进度根本存不下
+        val vid = vodId.ifEmpty {
+            if (::titleView.isInitialized) titleView.text.toString() else "" }
+        if (vid.isEmpty()) return ""
+        return Store.progressId(key, vid, ep.first)
     }
     private fun saveProgress() {
         val p = player ?: return
@@ -755,7 +759,22 @@ class DetailActivity : Activity() {
             status.text = "没有可播放的集数"
             return
         }
-        if (autoPlay) { showLine(0); playEp(0, 0) }
+        if (autoPlay) {
+            // 重进续上次那集(按集名对,集序变了也不错位),没有记录才第1集
+            val vid = vodId.ifEmpty { titleView.text.toString() }
+            val last = Store.loadLastEp(this, key, vid)
+            var startEp = 0
+            if (last != null) {
+                val eps0 = episodes.getOrNull(0) ?: emptyList()
+                val byName = eps0.indexOfFirst { it.first == last.second }
+                startEp = when {
+                    byName >= 0 -> byName
+                    last.first in eps0.indices -> last.first
+                    else -> 0
+                }
+            }
+            showLine(0); playEp(0, startEp)
+        }
         else showLine(curLine.coerceIn(0, maxOf(0, episodes.size - 1)))
     }
 
@@ -835,6 +854,8 @@ class DetailActivity : Activity() {
         triedLines.add(line)
         if (line != curLine || epIdx != curEp) saveProgress()
         curLine = line; curEp = epIdx
+        Store.saveLastEp(this, key,
+            vodId.ifEmpty { titleView.text.toString() }, epIdx, ep.first)
         showLine(line)
         updateDetailTopTitle()
         // 看门狗:到设定时间还没出画面(一直缓冲/解析卡住)才自动切下一条线路,
@@ -1079,6 +1100,7 @@ class DetailActivity : Activity() {
         val resumePos = if (pendingPos > 0) pendingPos
             else Store.loadProgress(this, curProgressId())
         pendingPos = 0L
+        if (resumePos > 3000) status.text = "续播上次位置 ${resumePos / 60000}分${(resumePos / 1000) % 60}秒 · $epName"
         startInline(url, curHeader, resumePos)
         if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
         prefetchNext(line, epIdx)
@@ -1186,8 +1208,7 @@ class DetailActivity : Activity() {
                 if (handedUrl == url || handed.currentMediaItem?.localConfiguration?.uri?.toString() == url) {
                     if (pos > 0 && kotlin.math.abs(handed.currentPosition - pos) > 2000) seekTo(pos)
                 } else {
-                    setMediaItem(Ui.mediaItem(url, curFormat))
-                    if (pos > 0) seekTo(pos)
+                    setMediaItem(Ui.mediaItem(url, curFormat), pos.coerceAtLeast(0))
                     prepare()
                 }
                 if (autoPlay) play() else pause()
@@ -1205,8 +1226,7 @@ class DetailActivity : Activity() {
             loadingView?.visibility = View.VISIBLE
             existing.apply {
                 setPlaybackSpeed(speed)
-                setMediaItem(Ui.mediaItem(url, curFormat))
-                if (pos > 0) seekTo(pos)
+                setMediaItem(Ui.mediaItem(url, curFormat), pos.coerceAtLeast(0))
                 prepare(); if (autoPlay) play() else pause()
             }
             playerView.post { if (player === existing) syncPlaybackUi(existing) }
@@ -1240,8 +1260,7 @@ class DetailActivity : Activity() {
         loadingView?.visibility = View.VISIBLE
         player?.apply {
             setPlaybackSpeed(speed)
-            setMediaItem(Ui.mediaItem(url, curFormat))
-            if (pos > 0) seekTo(pos)
+            setMediaItem(Ui.mediaItem(url, curFormat), pos.coerceAtLeast(0))
             prepare(); if (autoPlay) play() else pause()
         }
         player?.let { exo ->
