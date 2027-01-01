@@ -54,7 +54,7 @@ class LiveActivity : Activity() {
     private lateinit var ctrlLayer: FrameLayout
     private lateinit var ctrlTitle: TextView
     private lateinit var ctrlInfo: TextView
-    private lateinit var ctrlPlay: TextView
+    private lateinit var ctrlPlay: ImageView
     private lateinit var lockBtn: TextView
     private lateinit var adapter: ChannelAdapter
     private val handler = Handler(Looper.getMainLooper())
@@ -222,35 +222,36 @@ class LiveActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0x66000000)
-            setPadding(dp(14), dp(8), dp(64), dp(8))
+            setPadding(dp(12), dp(5), dp(64), dp(5))
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.TOP)
             isClickable = true
         }
         ctrlTop.addView(TextView(this).apply {
-            text = "‹ 返回"; textSize = 17f; setTextColor(Color.WHITE)
+            text = "‹ 返回"; textSize = 14f; setTextColor(Color.WHITE)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { finish() }
         })
         ctrlTitle = TextView(this).apply {
-            text = "📺 直播"; textSize = 17f; setTextColor(Color.WHITE)
+            text = "📺 直播"; textSize = 14f; setTextColor(Color.WHITE)
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(dp(10), 0, dp(10), 0) }
         }
         ctrlTop.addView(ctrlTitle)
         ctrlInfo = TextView(this).apply {
-            text = ""; textSize = 14f; setTextColor(Color.WHITE)
+            text = ""; textSize = 12f; setTextColor(Color.WHITE)
             gravity = Gravity.END
         }
         ctrlTop.addView(ctrlInfo)
         ctrlLayer.addView(ctrlTop)
         // 中央三键:图标无背景,和点播全屏一致
-        fun centerBtn(icon: String, act: () -> Unit) = TextView(this).apply {
-            text = icon; textSize = 34f; setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt())
-            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply {
-                setMargins(dp(26), 0, dp(26), 0) }
+        fun centerBtn(kind: Int, act: () -> Unit) = ImageView(this).apply {
+            // 照点播全屏:白图标无背景(不用⏸表情,那个带橙底),36dp比点播44再小点
+            setImageDrawable(PlayIcons.drawable(this@LiveActivity, kind, 36, false))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                setMargins(dp(22), 0, dp(22), 0) }
             setOnClickListener { act() }
         }
         val ctrlCenter = LinearLayout(this).apply {
@@ -258,8 +259,8 @@ class LiveActivity : Activity() {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
         }
-        ctrlCenter.addView(centerBtn("⏮") { step(-1); refreshCtrl() })
-        ctrlPlay = centerBtn("⏸") {
+        ctrlCenter.addView(centerBtn(PlayIcons.PREV) { step(-1); refreshCtrl() })
+        ctrlPlay = centerBtn(PlayIcons.PAUSE) {
             val pl = player
             if (pl != null) {
                 if (pl.isPlaying) pl.pause() else pl.play()
@@ -267,21 +268,21 @@ class LiveActivity : Activity() {
             }
         }
         ctrlCenter.addView(ctrlPlay)
-        ctrlCenter.addView(centerBtn("⏭") { step(1); refreshCtrl() })
+        ctrlCenter.addView(centerBtn(PlayIcons.NEXT) { step(1); refreshCtrl() })
         ctrlLayer.addView(ctrlCenter)
         // 底栏:锁定/选台/刷新,比例匀
         val ctrlBottom = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(0x66000000)
-            setPadding(dp(20), dp(8), dp(84), dp(10))
+            setPadding(dp(16), dp(5), dp(84), dp(6))
             layoutParams = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
             isClickable = true
         }
         fun bottomBtn(label: String, act: () -> Unit) = TextView(this).apply {
-            text = label; textSize = 16f; setTextColor(Color.WHITE)
+            text = label; textSize = 13f; setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(6), dp(5), dp(6), dp(5))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             setOnClickListener { act() }
         }
@@ -289,11 +290,11 @@ class LiveActivity : Activity() {
         ctrlBottom.addView(bottomBtn("☰ 选台") { setControl(false); setPanel(true) })
         ctrlBottom.addView(bottomBtn("⏮ 上一台") { step(-1); refreshCtrl() })
         ctrlBottom.addView(bottomBtn("下一台 ⏭") { step(1); refreshCtrl() })
+        // 爸爸定版:换源在刷新前面,折叠能播这个台的全部源,点一下显示列表
+        ctrlBottom.addView(bottomBtn("⇄ 换源") { showSourceSwitch() })
         ctrlBottom.addView(bottomBtn("⟳ 刷新") {
             if (curIndex >= 0) playChannel(curIndex); refreshCtrl()
         })
-        // 爸爸定版:换源键折叠能播这个台的全部源,点一下显示列表选一个切换
-        ctrlBottom.addView(bottomBtn("⇄ 换源") { showSourceSwitch() })
         ctrlLayer.addView(ctrlBottom)
         root.addView(ctrlLayer)
         // 锁定后只剩右下小锁,点它解锁,其余点按滑动都不理
@@ -469,7 +470,7 @@ class LiveActivity : Activity() {
             java.util.Locale.getDefault()).format(java.util.Date())
         ctrlInfo.text = listOf(res, time).filter { it.isNotEmpty() }
             .joinToString("  ")
-        ctrlPlay.text = if (player?.isPlaying == true) "⏸" else "▶"
+        ctrlPlay.setImageDrawable(PlayIcons.drawable(this, if (player?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 36, false))
     }
 
     private fun setLocked(on: Boolean) {
