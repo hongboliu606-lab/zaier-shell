@@ -163,7 +163,7 @@ class LiveActivity : Activity() {
             setBackgroundColor(0xB3000000.toInt())
             setPadding(dp(20), dp(10), dp(14), dp(8)) // 爸爸定版:选台/搜索往上拉,列表多露频道
             layoutParams = FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.62f).toInt(), -1,
+                (resources.displayMetrics.widthPixels * 0.78f).toInt(), -1,
                 Gravity.START)
             visibility = View.GONE
             isClickable = true
