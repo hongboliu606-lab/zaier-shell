@@ -306,7 +306,7 @@ class SettingsActivity : Activity() {
             startActivity(Intent(this, WallpaperActivity::class.java))
         }
         menuRow("播放设置", "") { showPanel("播放设置") { panelPlay(it) } }
-        menuRow("个性设置", "${Ui.theme.emoji} ${Ui.theme.name}") {
+        menuRow("个性设置", "") { // 右侧主题名去掉(爸爸画圈),壁纸行保留
             showPanel("个性设置") { panelTheme(it) } }
         menuRow("备份恢复", "") { showPanel("备份恢复") { panelBackup(it) } }
         menuRow("DoH", dohName()) { showDohDialog() }
