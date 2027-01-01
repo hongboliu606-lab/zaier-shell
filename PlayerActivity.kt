@@ -2369,7 +2369,7 @@ class PlayerActivity : Activity() {
         box.addView(countView)
         fun refreshCount() {
             countView.text = "$vodName · 共${eps.size}集," +
-                "已选${selected.count { it }}集"
+                "已选${selected.count { it }}集 · 上下滑动选集"
         }
         val checks = ArrayList<CheckBox>()
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2399,10 +2399,15 @@ class PlayerActivity : Activity() {
         toolBtn("反选") { checks.forEach { it.isChecked = !it.isChecked } }
         toolBtn("全不选") { checks.forEach { it.isChecked = false } }
         box.addView(toolRow)
+        // 横屏高度小:列表高度按屏幕算,弹窗不超屏,集数上下滚动看全
+        val screenDp = resources.displayMetrics.heightPixels /
+            resources.displayMetrics.density
+        val listH = minOf(d(52) * eps.size,
+            d((screenDp - 215).toInt().coerceIn(150, 420)))
         box.addView(ScrollView(this).apply {
             addView(listBox)
-            layoutParams = LinearLayout.LayoutParams(-1,
-                minOf(d(52) * eps.size, d(420)))
+            isScrollbarFadingEnabled = false
+            layoutParams = LinearLayout.LayoutParams(-1, listH)
         })
         refreshCount()
         lateinit var dlg: android.app.AlertDialog
