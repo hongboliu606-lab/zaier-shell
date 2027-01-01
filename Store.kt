@@ -68,8 +68,13 @@ object Store {
     fun progressId(key: String, vodId: String, epId: String): String =
         "$key\n$vodId\n$epId"
 
+    /** 无痕:历史记录关=不记观看/进度/上次集数,也不读旧进度续播。 */
+    fun incognito(ctx: Context): Boolean =
+        !ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getBoolean("history_enabled", true)
+
     private fun resumeEnabled(ctx: Context): Boolean =
-        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        !incognito(ctx) && ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getBoolean("resume_play", true)
 
     /** 保存进度;接近结尾(剩<10秒或>95%)或刚开头(<3秒)则清掉,下次从头播。 */
