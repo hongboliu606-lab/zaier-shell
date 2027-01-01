@@ -2212,8 +2212,8 @@ class MainActivity : Activity() {
         ImageLoader.prefetch(pics, ImageLoader.cellTargetW(cellW))
     }
 
-    inner class VodAdapter : RecyclerView.Adapter<VodAdapter.Holder>() {
-        class Holder(val cell: View) : RecyclerView.ViewHolder(cell)
+    class VodHolder(val cell: View) : RecyclerView.ViewHolder(cell)
+    inner class VodAdapter : RecyclerView.Adapter<VodHolder>() {
         // 列数/格宽只在列表变化时算一次:以前每格绑定都读设置+重算,滑动时白费主线程
         private var cachedCols = 0
         private var cachedColW = 0
@@ -2237,9 +2237,9 @@ class MainActivity : Activity() {
             notifyDataSetChanged()
             syncBigHome()
         }
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-            Holder(createCell())
-        override fun onBindViewHolder(holder: Holder, pos: Int) { bindCell(pos, holder.cell) }
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VodHolder =
+            VodHolder(createCell())
+        override fun onBindViewHolder(holder: VodHolder, pos: Int) { bindCell(pos, holder.cell) }
         override fun getItemCount() = items.size
 
         /**
