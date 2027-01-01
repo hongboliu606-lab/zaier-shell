@@ -18,7 +18,7 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * 设置页(按 FongMi 参考图):渐变背景 + 大标题 + 右上导出/导入,
+ * 设置页(按 FongMi 参考图):渐变背景 + 大标题,
  * 半透明深色圆角行:配置管理(单独页,内含点播/直播/本地源导入)/壁纸/播放设置/插件/个性设置/备份恢复/DoH/缓存/版本/关于,
  * 点行进子面板(复用原有全部功能),底部影视/直播/设置导航。
  * 存储:SharedPreferences "zaier"(接口/播放/主题/DoH 等)+"zaier_store"(收藏/历史/进度)。
@@ -95,7 +95,7 @@ class SettingsActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         Ui.applyBackground(this, root)
 
-        // 顶栏:设置大标题 + 右上导出/导入
+        // 顶栏:设置大标题(导出/导入在备份恢复行里,顶上不再放快捷键)
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -108,8 +108,6 @@ class SettingsActivity : Activity() {
             setOnClickListener { if (inPanel) backFromPanel() }
         }
         top.addView(titleTv)
-        top.addView(topIcon("⬆", "导出") { exportBackup() })
-        top.addView(topIcon("⬇", "导入") { importBackup() })
         root.addView(top)
 
         val scroll = ScrollView(this).apply {
@@ -158,20 +156,6 @@ class SettingsActivity : Activity() {
     private fun backFromPanel() {
         if (fromConfig && panelName != "配置管理") showConfigPage()
         else showMain()
-    }
-
-    private fun topIcon(sym: String, label: String, act: () -> Unit) = TextView(this).apply {
-        // 箭头下面标小字(导出/导入),免得看不懂
-        text = android.text.SpannableString("$sym\n${Ui.t(this@SettingsActivity, label)}").apply {
-            setSpan(android.text.style.AbsoluteSizeSpan(20, true), 0, sym.length, 0)
-            setSpan(android.text.style.AbsoluteSizeSpan(10, true), sym.length + 1, length, 0)
-        }
-        setTextColor(Color.WHITE)
-        gravity = Gravity.CENTER
-        setLineSpacing(0f, 1f)
-        setPadding(dp(12), dp(2), dp(12), dp(2))
-        contentDescription = label
-        setOnClickListener { act() }
     }
 
     private fun navBtn(sym: String, label: String, selected: Boolean,
