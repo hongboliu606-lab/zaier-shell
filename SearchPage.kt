@@ -372,10 +372,12 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     // ---------- 历史 + 热搜胶囊 ----------
     private fun prefs() = context.getSharedPreferences("zaier", Context.MODE_PRIVATE)
     private fun historyList(): MutableList<String> =
-        (prefs().getString("search_history", "") ?: "")
+        if (!prefs().getBoolean("history_enabled", true)) mutableListOf() // 无痕不显示搜索历史
+        else (prefs().getString("search_history", "") ?: "")
             .split("\n").filter { it.isNotBlank() }.toMutableList()
 
     private fun saveHistory(kw: String) {
+        if (!prefs().getBoolean("history_enabled", true)) return // 无痕不记搜索
         val list = historyList(); list.remove(kw); list.add(0, kw)
         prefs().edit().putString("search_history", list.take(12).joinToString("\n")).apply()
     }
