@@ -74,8 +74,7 @@ class MainActivity : Activity() {
     private lateinit var filterBadge: TextView
     private lateinit var linkIcon: TextView
     private lateinit var funnelIcon: View
-    private var fabLinkMode = true // true=链接入口,false=筛选漏斗
-    private val fabRevert = Runnable { setFabLinkMode(true) }
+    private var fabLinkMode = true // true=链接入口,false=筛选漏斗;按位置:顶部链接/离顶筛选
     private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
     private val catFilters = mutableMapOf<String, JSONArray>() // categoryContent 返回的 filters
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
@@ -318,22 +317,13 @@ class MainActivity : Activity() {
                 ImageLoader.deferLoads = fling
                 gridScrolling = s != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
                 if (gridScrolling) {
-                    // 轻轻滑一下:悬浮钮变回筛选漏斗(有筛选时);停稳一会变回链接
-                    if (::filterBtn.isInitialized) {
-                        filterBtn.removeCallbacks(fabRevert)
-                        if (curTid != null && filterGroupsFor(curTid).isNotEmpty())
-                            setFabLinkMode(false)
-                    }
                     // 已在滚的跑马灯也先停下,滑动中不每帧重绘十几格标题
                     for (i in 0 until grid.childCount)
                         (grid.getChildAt(i) as? LinearLayout)
                             ?.getChildAt(1)?.isSelected = false
                 }
                 if (!gridScrolling) {
-                    if (::filterBtn.isInitialized && !fabLinkMode) {
-                        filterBtn.removeCallbacks(fabRevert)
-                        filterBtn.postDelayed(fabRevert, 2500) // 不动了变回链接
-                    }
+                    syncFabWithScroll() // 停稳再按位置定一次:顶部链接/离顶筛选
                     // 停稳只重绑屏幕上这几格补图+恢复跑马灯,不整表重绑
                     // (整表还会连带同步影院页,停一下卡一下)
                     val first = grid.firstVisiblePosition
@@ -345,6 +335,7 @@ class MainActivity : Activity() {
                 }
             }
             override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) {
+                syncFabWithScroll() // 滑离顶部变筛选,滑回最顶部变回链接
                 if (total > 0 && first + visible >= total - 6) loadMore()
                 // 提前把下面两排海报拉进缓存,滑到时直接上图不现解码
                 val ahead = first + visible
@@ -1851,6 +1842,18 @@ class MainActivity : Activity() {
         return out
     }
 
+    /** 悬浮钮按列表位置:最顶部=🔗链接入口(好进去),往下滑离顶=筛选漏斗,
+        滑回最顶部又变回链接。没筛选的分类一直是链接。不再用停稳计时。 */
+    private fun syncFabWithScroll() {
+        if (!::filterBtn.isInitialized || !::grid.isInitialized) return
+        val firstChildTop = grid.getChildAt(0)?.top ?: grid.paddingTop
+        val atTop = grid.firstVisiblePosition == 0 &&
+            firstChildTop >= grid.paddingTop - 2
+        val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
+        val link = atTop || !hasFilter
+        if (link != fabLinkMode) setFabLinkMode(link)
+    }
+
     private fun setFabLinkMode(link: Boolean) {
         fabLinkMode = link
         if (!::linkIcon.isInitialized) return
@@ -1862,7 +1865,7 @@ class MainActivity : Activity() {
 
     private fun updateFilterBtn() {
         if (!::filterBtn.isInitialized) return
-        // 悬浮钮常驻主页:静止是链接入口,滑动变漏斗(无筛选时一直是链接)
+        // 悬浮钮常驻主页:顶部是链接入口,离顶变漏斗(无筛选时一直是链接)
         val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
         if (!hasFilter && !fabLinkMode) fabLinkMode = true
         val show = !searching &&
@@ -2091,7 +2094,7 @@ class MainActivity : Activity() {
         for (i in 0 until list.length()) list.optJSONObject(i)?.let {
             items.add(it); pics.add(it.optString("vod_pic")) }
         adapter.notifyDataSetChanged()
-        if (!append) { lastPrefetchAt = -1; grid.post { grid.setSelection(0) } } // 切小分类/新列表回到顶部
+        if (!append) { lastPrefetchAt = -1; grid.post { grid.setSelection(0); syncFabWithScroll() } } // 切小分类/新列表回到顶部,悬浮钮变回链接
         // 前几屏海报提前拉进缓存,档位和格子一致免得滑到还要重解
         val cols = adapter.colsCached()
         val cellW = (resources.displayMetrics.widthPixels -
