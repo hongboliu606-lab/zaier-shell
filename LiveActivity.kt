@@ -797,7 +797,7 @@ class LiveActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                     setMargins(0, 0, dp(4), dp(10)) }
                 setOnClickListener {
-                    curGroup = g; renderGroups(); renderList(""); scheduleHide()
+                    curGroup = g; renderGroups(); renderList(""); listView.setSelection(0); scheduleHide() // 爸爸定版:换分类小分类回顶部,不停上个记忆
                 }
             }
             groupRow.addView(btn)
