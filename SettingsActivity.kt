@@ -1117,6 +1117,7 @@ class SettingsActivity : Activity() {
                     isChecked = histOn
                     setOnCheckedChangeListener { _, on ->
                         prefs().edit().putBoolean("history_enabled", on).apply()
+                        if (!on) Store.clearTraces(this@SettingsActivity) // 无痕清旧痕迹
                         setCur("${if (on) "开" else "关"} · " +
                             "${Store.recentCount(this@SettingsActivity)}条")
                         Toast.makeText(this@SettingsActivity,
