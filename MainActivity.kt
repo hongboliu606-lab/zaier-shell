@@ -3,6 +3,7 @@ package com.zaier.shell
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -800,6 +801,16 @@ class MainActivity : Activity() {
         } else if (bigHome.visibility == View.VISIBLE) {
             bigHome.visibility = View.GONE
             bigHome.alpha = 1f; bigHome.scaleX = 1f; bigHome.scaleY = 1f
+        }
+        updateFilterBtn()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // 转屏不重建:列表位置/已加载海报都在,只按新宽度调列数重绑
+        if (::grid.isInitialized) {
+            grid.numColumns = posterColumns()
+            if (::adapter.isInitialized) adapter.notifyDataSetChanged()
         }
         updateFilterBtn()
     }
