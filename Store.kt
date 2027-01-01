@@ -86,7 +86,20 @@ object Store {
             if (o.optString("id") == id) continue
             if (out.length() < 200) out.put(o)
         }
-        prefs(ctx).edit().putString("progress", out.toString()).apply()
+        prefs(ctx).edit().putString("progress", out.toString()).commit()
+    }
+
+    /** 记住上次看到第几集(重进详情直接续那集,不是回第1集)。 */
+    fun saveLastEp(ctx: Context, key: String, vodId: String, epIdx: Int, epName: String) {
+        if (!resumeEnabled(ctx) || key.isEmpty() || vodId.isEmpty()) return
+        prefs(ctx).edit().putString("lastep_$key\n$vodId", "$epIdx\n$epName").commit()
+    }
+
+    fun loadLastEp(ctx: Context, key: String, vodId: String): Pair<Int, String>? {
+        if (!resumeEnabled(ctx) || key.isEmpty() || vodId.isEmpty()) return null
+        val v = prefs(ctx).getString("lastep_$key\n$vodId", null) ?: return null
+        val idx = v.substringBefore("\n").toIntOrNull() ?: return null
+        return idx to v.substringAfter("\n", "")
     }
 
     fun loadProgress(ctx: Context, id: String): Long {
