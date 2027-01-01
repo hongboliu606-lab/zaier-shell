@@ -17,3 +17,4 @@
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
 -dontwarn **
+-keep class androidx.recyclerview.** { *; }
