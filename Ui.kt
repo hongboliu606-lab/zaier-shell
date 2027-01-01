@@ -192,7 +192,7 @@ object Ui {
                     // 壁纸透明度(个性设置 wallpaper_alpha 百分比,默认100不透明):
                     // 壁纸图按档位变淡,底下垫主题渐变透出来
                     val alphaPct = prefs.getInt("wallpaper_alpha", 100)
-                        .coerceIn(10, 100)
+                        .coerceIn(0, 100)
                     val wp = android.graphics.drawable.BitmapDrawable(
                         ctx.resources, bmp).apply {
                         gravity = android.view.Gravity.FILL
