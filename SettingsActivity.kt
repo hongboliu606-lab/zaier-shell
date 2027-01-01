@@ -892,7 +892,7 @@ class SettingsActivity : Activity() {
         val alphaNow = prefs().getInt("wallpaper_alpha", 100)
         section("壁纸透明度", "$alphaNow%") { box, setCur ->
             box.addView(hintLabel("数字越小壁纸越淡,100%是不透明(没设壁纸图时看不出变化)"))
-            box.addView(choiceRow(listOf("100%", "80%", "60%", "40%", "20%"),
+            box.addView(choiceRow(listOf("100%", "80%", "60%", "40%", "20%", "10%", "5%", "0%"),
                 "$alphaNow%") { pick ->
                 val v = pick.removeSuffix("%").toIntOrNull() ?: 100
                 prefs().edit().putInt("wallpaper_alpha", v).apply()
