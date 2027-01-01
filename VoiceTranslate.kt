@@ -273,7 +273,27 @@ object VoiceTranslate {
         } catch (e: Exception) { doTranslate(TranslateLanguage.ENGLISH, t, cb) }
     }
 
-    private fun doTranslate(lang: String, t: String, cb: (String) -> Unit) {
+    // 译文缓存:同一句不重复翻(字幕轨/OCR会反复送同一句)
+    private val transCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>) =
+            size > 200
+    }
+    private val modelDownloading = HashSet<String>()
+    @Volatile private var modelFailNoted = false
+
+    /** 提前下离线翻译模型(开字幕翻译时调):英文+当前语音语言。
+     *  ML Kit 模型从谷歌下,国内直连常失败——失败明说,并走在线翻译兜底。 */
+    fun prepareModels(ctx: Context) {
+        modelFailNoted = false // 每次开开关重试下载,失败再提示一次
+        val langs = linkedSetOf(TranslateLanguage.ENGLISH, langOf(ctx).translateLang)
+        for (lang in langs) ensureTextModel(lang)
+    }
+
+    private fun ensureTextModel(lang: String) {
+        synchronized(textReady) { if (textReady.contains(lang)) return }
+        synchronized(modelDownloading) {
+            if (!modelDownloading.add(lang)) return
+        }
         try {
             val tr = synchronized(textTranslators) {
                 textTranslators.getOrPut(lang) {
@@ -282,26 +302,130 @@ object VoiceTranslate {
                         .setTargetLanguage(TranslateLanguage.CHINESE).build())
                 }
             }
-            fun run() = tr.translate(t)
-                .addOnSuccessListener { zh -> main.post { cb(zh.ifBlank { t }) } }
-                .addOnFailureListener { main.post { cb(t) } }
-            if (synchronized(textReady) { textReady.contains(lang) }) run()
-            else tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
+            status("字幕翻译模型下载中(约30MB,只下一次),先用在线翻译…")
+            tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
                 .addOnSuccessListener {
-                    synchronized(textReady) { textReady.add(lang) }; run()
+                    synchronized(modelDownloading) { modelDownloading.remove(lang) }
+                    synchronized(textReady) { textReady.add(lang) }
+                    status("字幕翻译模型已就绪,离线也能翻")
                 }
-                .addOnFailureListener { main.post { cb(t) } }
-        } catch (e: Exception) { main.post { cb(t) } }
+                .addOnFailureListener { e ->
+                    synchronized(modelDownloading) { modelDownloading.remove(lang) }
+                    if (!modelFailNoted) {
+                        modelFailNoted = true
+                        status("离线翻译模型下载失败(${e.message ?: "网络"})," +
+                            "已改在线翻译;开代理后重开字幕翻译可再下")
+                    }
+                }
+        } catch (e: Exception) {
+            synchronized(modelDownloading) { modelDownloading.remove(lang) }
+        }
+    }
+
+    private fun doTranslate(lang: String, t: String, cb: (String) -> Unit) {
+        val key = "$lang|$t"
+        synchronized(transCache) { transCache[key] }?.let {
+            main.post { cb(it) }; return
+        }
+        fun done(zh: String) {
+            val v = zh.ifBlank { t }
+            if (v != t) synchronized(transCache) { transCache[key] = v }
+            main.post { cb(v) }
+        }
+        // 离线模型没就绪:后台下模型,这句先在线翻,不等、不默默显示英文
+        if (!synchronized(textReady) { textReady.contains(lang) }) {
+            ensureTextModel(lang)
+            onlineTranslate(lang, t) { zh -> done(zh ?: t) }
+            return
+        }
+        try {
+            val tr = synchronized(textTranslators) {
+                textTranslators.getOrPut(lang) {
+                    Translation.getClient(TranslatorOptions.Builder()
+                        .setSourceLanguage(lang)
+                        .setTargetLanguage(TranslateLanguage.CHINESE).build())
+                }
+            }
+            tr.translate(t)
+                .addOnSuccessListener { zh ->
+                    if (zh.isNotBlank() && zh != t) done(zh)
+                    else onlineTranslate(lang, t) { o -> done(o ?: zh.ifBlank { t }) }
+                }
+                .addOnFailureListener {
+                    onlineTranslate(lang, t) { o -> done(o ?: t) }
+                }
+        } catch (e: Exception) {
+            onlineTranslate(lang, t) { o -> done(o ?: t) }
+        }
+    }
+
+    /** 在线翻译兜底:谷歌免费接口(走爸爸代理)→MyMemory;都失败回 null。
+     *  离线模型下不下来时靠它出中文,不再一直英文。 */
+    private fun onlineTranslate(lang: String, t: String, cb: (String?) -> Unit) {
+        thread(name = "sub-translate-online") {
+            var zh: String? = null
+            try {
+                val q = java.net.URLEncoder.encode(t, "UTF-8")
+                val body = httpGet("https://translate.googleapis.com/" +
+                    "translate_a/single?client=gtx&sl=$lang&tl=zh-CN&dt=t&q=$q")
+                val arr = org.json.JSONArray(body).getJSONArray(0)
+                val sb = StringBuilder()
+                for (i in 0 until arr.length())
+                    sb.append(arr.getJSONArray(i).optString(0))
+                zh = sb.toString().trim().ifBlank { null }
+            } catch (e: Exception) { }
+            if (zh == null || zh == t) {
+                try {
+                    val q = java.net.URLEncoder.encode(t, "UTF-8")
+                    val body = httpGet("https://api.mymemory.translated.net/" +
+                        "get?q=$q&langpair=$lang%7Czh-CN")
+                    val r = JSONObject(body).optJSONObject("responseData")
+                        ?.optString("translatedText", "")?.trim()
+                    if (!r.isNullOrBlank() && !r.contains("MYMEMORY WARNING") &&
+                        !r.contains("QUERY LENGTH LIMIT")) zh = r
+                } catch (e: Exception) { }
+            }
+            if (zh == null && !modelFailNoted) {
+                modelFailNoted = true
+                status("字幕翻译没通:离线模型和在线翻译都连不上," +
+                    "检查网络/开代理后再试")
+            }
+            val v = zh
+            main.post { cb(v) }
+        }
+    }
+
+    private fun httpGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = true
+        conn.connectTimeout = 6000; conn.readTimeout = 6000
+        conn.setRequestProperty("User-Agent",
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile")
+        if (conn.responseCode !in 200..299)
+            throw Exception("HTTP ${conn.responseCode}")
+        return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
     private fun translateAndShow(text: String) {
         val tr = translator
-        if (tr == null || !translatorReady) { subtitle(text); return }
+        val lang = LANGS.firstOrNull { it.code == curLangCode }?.translateLang
+            ?: TranslateLanguage.JAPANESE
+        if (tr == null || !translatorReady) {
+            // 离线模型没就绪:在线翻,不默默显示外语原文
+            onlineTranslate(lang, text) { zh ->
+                if (enabled) subtitle(zh ?: text)
+            }
+            return
+        }
         tr.translate(text)
             .addOnSuccessListener { zh ->
                 if (enabled && zh.isNotBlank()) subtitle(zh)
             }
-            .addOnFailureListener { if (enabled) subtitle(text) }
+            .addOnFailureListener {
+                onlineTranslate(lang, text) { zh ->
+                    if (enabled) subtitle(zh ?: text)
+                }
+            }
     }
 
     // ---------- 模型下载(国内镜像优先,只下一次) ----------
