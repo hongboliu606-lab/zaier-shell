@@ -520,8 +520,7 @@ class DetailActivity : Activity() {
             refreshSiblingBtns()
             if (keepUrl.isNotEmpty() && episodes.isNotEmpty()) {
                 curEp = keepEp.coerceIn(0, maxOf(0, (episodes.getOrNull(curLine)?.size ?: 1) - 1))
-                showLine(curLine)
-                updateDetailTopTitle()
+                syncEpUi()
                 curUrl = keepUrl
                 curHeader = Ui.handedHeader.ifEmpty { curHeader }
                 status.text = "正在播放 " +
@@ -833,6 +832,16 @@ class DetailActivity : Activity() {
         updateEpHead()
     }
 
+    /** 选集标题/高亮/正在播放/顶栏全部对上当前集,防播着六集显示一集。 */
+    private fun syncEpUi() {
+        showLine(curLine)
+        updateEpHead()
+        updateDetailTopTitle()
+        val ep = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+        if (ep.isNotEmpty() && !status.text.toString().startsWith("续播"))
+            status.text = "正在播放 $ep"
+    }
+
     /** 选集折叠标题:▸/▾ 选集 · 当前集(共N集),点标题展开/收起竖排集数。 */
     private fun updateEpHead() {
         if (!::epLabel.isInitialized) return
@@ -856,8 +865,7 @@ class DetailActivity : Activity() {
         curLine = line; curEp = epIdx
         Store.saveLastEp(this, key,
             vodId.ifEmpty { titleView.text.toString() }, epIdx, ep.first)
-        showLine(line)
-        updateDetailTopTitle()
+        syncEpUi()
         // 看门狗:到设定时间还没出画面(一直缓冲/解析卡住)才自动切下一条线路,
         // 不一报错就乱切;出了画面(READY)在 syncPlaybackUi 里取消。
         val wseq = ++watchSeq
@@ -1359,8 +1367,12 @@ class DetailActivity : Activity() {
             playEp(line, ep)
         } else if (Ui.handedPlayer != null) {
             // 全屏交回同一集播放器:直接接回小屏,缓冲不断,同步进度/播放状态
+            if (ep >= 0) { curLine = line; curEp = ep }
+            syncEpUi()
             startInline(curUrl, curHeader, pos, autoPlay = playing)
         } else {
+            if (ep >= 0) { curLine = line; curEp = ep }
+            syncEpUi()
             if (pos > 0) player?.seekTo(pos)
             if (playing) player?.play() else player?.pause()
             player?.let { syncPlaybackUi(it) }
