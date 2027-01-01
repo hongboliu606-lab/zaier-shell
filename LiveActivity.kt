@@ -293,7 +293,7 @@ class LiveActivity : Activity() {
         listView.setOnItemClickListener { _, _, pos, _ ->
             val ch = shown.getOrNull(pos) ?: return@setOnItemClickListener
             playChannel(channels.indexOf(ch))
-            setPanel(false)
+            // 选台后面板不自动收,点空白处才收(爸爸定版)
         }
 
         loadLives()
@@ -314,8 +314,9 @@ class LiveActivity : Activity() {
     }
 
     private fun scheduleHide() {
+        // 爸爸定版:不点空白处控制台不隐藏,不再自动消失。
+        // 只点空白处(或返回键)才收起面板。
         handler.removeCallbacks(hideRunnable)
-        handler.postDelayed(hideRunnable, 8000)
     }
 
     /** 收集订阅:手动 live_url 优先,其次配置 lives 字段。 */
