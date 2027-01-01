@@ -342,9 +342,9 @@ class SettingsActivity : Activity() {
             }
             val live = prefs().getString("live_url", "") ?: ""
             menuRow("直播", if (live.isEmpty()) "用接口 lives" else live, "🕐",
-                { showPanel("直播") { panelLive(it) } },
+                { showPanel("直播") { panelLive(it) } }, // 时钟保留:进原直播页
                 parent = box) {
-                showPanel("直播") { panelLive(it) }
+                showLiveDialog() // 点行和点播一样弹输入框弹窗
             }
             menuRow("本地源导入", "", parent = box) {
                 showPanel("本地源导入") { panelLocal(it) } }
@@ -441,6 +441,81 @@ class SettingsActivity : Activity() {
                     })
                     finish()
                 }
+            }
+        })
+        box.addView(btnRow)
+        dlg.show()
+    }
+
+
+    /** 点「直播」弹和点播同款弹窗:标题直播+输入框(文件夹在框内右侧导入本地直播文件)+取消/确定。
+     *  确定=保存订阅并进直播页加载;留空确定=清空订阅,用接口 lives。 */
+    private fun showLiveDialog() {
+        val edit = EditText(this).apply {
+            setText(prefs().getString("live_url", "") ?: "")
+            hint = "输入直播订阅地址"; textSize = 14f
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            setTextColor(Color.parseColor("#222222"))
+            setHintTextColor(Color.parseColor("#999999"))
+            background = Ui.round(Color.parseColor("#F2F2F2"), 10, this@SettingsActivity)
+            setPadding(dp(12), dp(8), dp(48), dp(8))
+            minHeight = 0; minimumHeight = 0
+            layoutParams = FrameLayout.LayoutParams(-1, dp(46))
+        }
+        liveEditRef = edit
+        val inputBox = FrameLayout(this).apply {
+            addView(edit)
+            addView(TextView(this@SettingsActivity).apply {
+                text = "📂"; textSize = 20f; gravity = Gravity.CENTER
+                setPadding(dp(8), dp(4), dp(10), dp(4))
+                contentDescription = "导入本地直播文件"
+                layoutParams = FrameLayout.LayoutParams(-2, -1,
+                    Gravity.END or Gravity.CENTER_VERTICAL)
+                setOnClickListener { pickImportFile("live") }
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(14))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "直播"; textSize = 20f
+                setTextColor(Color.parseColor("#222222"))
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, 0, 0, dp(14))
+            })
+            addView(inputBox)
+            addView(TextView(this@SettingsActivity).apply {
+                text = "点输入框里的📂导入本地直播文件,留空用接口 lives"
+                textSize = 12f
+                setTextColor(Color.parseColor("#999999"))
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setView(box)
+            .create()
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(16), 0, 0)
+        }
+        btnRow.addView(Ui.chip(this, "取消").apply {
+            setOnClickListener { dlg.dismiss() }
+        })
+        btnRow.addView(Ui.chip(this, "确定", true).apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                setMargins(dp(10), 0, 0, 0) }
+            setOnClickListener {
+                val u = edit.text.toString().trim()
+                if (u.isEmpty()) prefs().edit().remove("live_url").apply()
+                else prefs().edit().putString("live_url", u).apply()
+                Toast.makeText(this@SettingsActivity, "已保存,去直播页加载",
+                    Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+                startActivity(Intent(this@SettingsActivity,
+                    LiveActivity::class.java))
+                finish()
             }
         })
         box.addView(btnRow)
