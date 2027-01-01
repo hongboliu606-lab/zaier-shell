@@ -280,11 +280,13 @@ object VoiceTranslate {
     }
     private val modelDownloading = HashSet<String>()
     @Volatile private var modelFailNoted = false
+    @Volatile private var appCtx: Context? = null
 
     /** 提前下离线翻译模型(开字幕翻译时调):英文+当前语音语言。
      *  ML Kit 模型从谷歌下,国内直连常失败——失败明说,并走在线翻译兜底。 */
     fun prepareModels(ctx: Context) {
-        modelFailNoted = false // 每次开开关重试下载,失败再提示一次
+        appCtx = ctx.applicationContext
+        // 提示只第一次出,记住已提示,不反复弹(爸爸反馈)
         val langs = linkedSetOf(TranslateLanguage.ENGLISH, langOf(ctx).translateLang)
         for (lang in langs) ensureTextModel(lang)
     }
@@ -302,12 +304,16 @@ object VoiceTranslate {
                         .setTargetLanguage(TranslateLanguage.CHINESE).build())
                 }
             }
-            status("字幕翻译模型下载中(约30MB,只下一次),先用在线翻译…")
+            val pf = appCtx?.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            if (pf?.getBoolean("trans_model_noted", false) != true) {
+                pf?.edit()?.putBoolean("trans_model_noted", true)?.apply()
+                status("字幕翻译模型下载中(约30MB,只下一次),先用在线翻译…")
+            }
             tr.downloadModelIfNeeded(DownloadConditions.Builder().build())
                 .addOnSuccessListener {
                     synchronized(modelDownloading) { modelDownloading.remove(lang) }
                     synchronized(textReady) { textReady.add(lang) }
-                    status("字幕翻译模型已就绪,离线也能翻")
+                    if (!modelFailNoted) status("字幕翻译模型已就绪,离线也能翻")
                 }
                 .addOnFailureListener { e ->
                     synchronized(modelDownloading) { modelDownloading.remove(lang) }
