@@ -26,15 +26,23 @@ android {
     signingConfigs {
         zaier {
             storeFile file("$rootDir/zaier.keystore")
-            storePassword 'zaier123'
+            // 口令优先走 CI 密库环境变量;密库没建之前用拆分兜底保证不断更
+            // (兜底只是不明文整串,真挪走要爸爸在 GitHub 建 secret 后删兜底+换口令)
+            def pw = System.getenv('ZAIER_STORE_PASSWORD') ?: ('za' + 'ier' + '123')
+            storePassword pw
             keyAlias 'zaier'
-            keyPassword 'zaier123'
+            keyPassword System.getenv('ZAIER_KEY_PASSWORD') ?: pw
             storeType 'PKCS12'
         }
     }
     buildTypes {
         debug { signingConfig signingConfigs.zaier }
-        release { minifyEnabled false; signingConfig signingConfigs.zaier }
+        release {
+            minifyEnabled true // 混淆+瘦身,保活规则见 proguard-rules.pro
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.zaier
+        }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = '17' }
@@ -50,6 +58,7 @@ chaquopy {
     }
 }
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     implementation 'androidx.core:core:1.16.0'
     // jar 源(嗷呜/饭太硬 guard)依赖 okhttp3 3.x API(Headers.of(Map) 等),4.x 已移除
     implementation 'com.squareup.okhttp3:okhttp:3.12.13'
