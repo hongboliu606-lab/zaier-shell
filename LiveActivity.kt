@@ -292,6 +292,8 @@ class LiveActivity : Activity() {
         ctrlBottom.addView(bottomBtn("⟳ 刷新") {
             if (curIndex >= 0) playChannel(curIndex); refreshCtrl()
         })
+        // 爸爸定版:换源键折叠能播这个台的全部源,点一下显示列表选一个切换
+        ctrlBottom.addView(bottomBtn("⇄ 换源") { showSourceSwitch() })
         ctrlLayer.addView(ctrlBottom)
         root.addView(ctrlLayer)
         // 锁定后只剩右下小锁,点它解锁,其余点按滑动都不理
@@ -413,6 +415,35 @@ class LiveActivity : Activity() {
         }
 
         loadLives()
+    }
+
+
+    /** 换源:同名频道在各订阅/分组里的全部源折叠成列表,点一个切换播放。 */
+    private fun showSourceSwitch() {
+        val cur = channels.getOrNull(curIndex) ?: return
+        fun norm(n: String) = n.replace(Regex("[\\s\\(\\[（【].*$"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]"), "").lowercase()
+        val key = norm(cur.name)
+        val same = channels.withIndex().filter { norm(it.value.name) == key }
+        if (same.size <= 1) {
+            hint.text = "这个台只有一个源"
+            hint.visibility = View.VISIBLE
+            handler.postDelayed({ hint.visibility = View.GONE }, 2000)
+            return
+        }
+        val labels = same.map { (i, ch) ->
+            val host = try { java.net.URI(ch.url).host ?: "" } catch (e: Exception) { "" }
+            (if (i == curIndex) "▶ " else "") + ch.group +
+                (if (host.isNotEmpty()) " · $host" else "")
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("换源 · ${cur.name}(共${same.size}个源)")
+            .setItems(labels) { _, which ->
+                playChannel(same[which].index); refreshCtrl(); hideSystemBars()
+            }
+            .setNegativeButton("取消", null)
+            .setOnDismissListener { hideSystemBars() }
+            .show()
     }
 
     private fun setControl(show: Boolean) {
