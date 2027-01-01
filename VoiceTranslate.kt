@@ -364,7 +364,10 @@ object VoiceTranslate {
     private fun onlineTranslate(lang: String, t: String, cb: (String?) -> Unit) {
         thread(name = "sub-translate-online") {
             var zh: String? = null
-            try {
+            // 必应翻译国内直连可达(实测出中文),放第一顺位;
+            // 谷歌/MyMemory 国内常连不上或限流,只作兜底
+            zh = try { bingTranslate(lang, t) } catch (e: Exception) { null }
+            if (zh == null || zh == t) try {
                 val q = java.net.URLEncoder.encode(t, "UTF-8")
                 val body = httpGet("https://translate.googleapis.com/" +
                     "translate_a/single?client=gtx&sl=$lang&tl=zh-CN&dt=t&q=$q")
@@ -392,6 +395,84 @@ object VoiceTranslate {
             }
             val v = zh
             main.post { cb(v) }
+        }
+    }
+
+
+    // 必应网页翻译:先打开翻译页拿 IG/token/cookie,再 POST 句子;token 缓存复用,失效重拿
+    @Volatile private var bingIg = ""
+    @Volatile private var bingKey = ""
+    @Volatile private var bingToken = ""
+    @Volatile private var bingCookie = ""
+    @Volatile private var bingHost = "www.bing.com"
+
+    private fun bingTranslate(lang: String, t: String): String? {
+        repeat(2) { attempt ->
+            if (bingToken.isEmpty() || attempt > 0) fetchBingToken()
+            if (bingToken.isEmpty()) return null
+            val from = when (lang) {
+                "zh" -> "zh-Hans"; else -> lang
+            }
+            val body = "fromLang=" + java.net.URLEncoder.encode(from, "UTF-8") +
+                "&to=zh-Hans&text=" + java.net.URLEncoder.encode(t, "UTF-8") +
+                "&token=" + java.net.URLEncoder.encode(bingToken, "UTF-8") +
+                "&key=" + bingKey +
+                "&tryFetchingGenderDebiasedTranslations=true"
+            val conn = URL("https://$bingHost/ttranslatev3?isVertical=1&&" +
+                "IG=$bingIg&IID=translator.5023.1")
+                .openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 6000; conn.readTimeout = 8000
+            conn.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                "Chrome/120 Mobile Safari/537.36")
+            conn.setRequestProperty("Content-Type",
+                "application/x-www-form-urlencoded")
+            conn.setRequestProperty("Referer", "https://$bingHost/translator")
+            if (bingCookie.isNotEmpty())
+                conn.setRequestProperty("Cookie", bingCookie)
+            conn.doOutput = true
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode in 200..299) {
+                val resp = conn.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                val zh = try {
+                    org.json.JSONArray(resp).getJSONObject(0)
+                        .getJSONArray("translations").getJSONObject(0)
+                        .optString("text", "").trim()
+                } catch (e: Exception) { "" }
+                if (zh.isNotBlank() && zh != t) return zh
+            }
+            bingToken = "" // token 失效,下一轮重拿
+        }
+        return null
+    }
+
+    private fun fetchBingToken() {
+        for (host in listOf("www.bing.com", "cn.bing.com")) {
+            try {
+                val conn = URL("https://$host/translator")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 6000; conn.readTimeout = 8000
+                conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                    "Chrome/120 Mobile Safari/537.36")
+                conn.setRequestProperty("Accept-Language", "zh-CN")
+                if (conn.responseCode !in 200..299) continue
+                val cookies = conn.headerFields["Set-Cookie"]
+                    ?.joinToString("; ") { it.substringBefore(";") } ?: ""
+                val html = conn.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                val ig = Regex("IG:\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+                val m = Regex("params_AbusePreventionHelper\\s*=\\s*" +
+                    "\\[(\\d+),\"([^\"]+)\"").find(html)
+                if (!ig.isNullOrEmpty() && m != null) {
+                    bingHost = host; bingIg = ig
+                    bingKey = m.groupValues[1]; bingToken = m.groupValues[2]
+                    bingCookie = cookies
+                    return
+                }
+            } catch (e: Exception) { }
         }
     }
 
