@@ -201,11 +201,17 @@ object Ui {
         ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getString("preload_mode", "standard") ?: "standard"
 
+    /** 预载秒数(播放设置滑动条20~100秒,默认90秒保持原缓冲):
+     *  EXO最大缓冲/IJK缓存/MPV cache-secs都按它,强力预载预热时长也按它。 */
+    fun preloadSeconds(ctx: Context): Int =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getInt("preload_seconds", 90).coerceIn(20, 100)
+
     private val warmPool = java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile private var lastWarmUrl = ""
     @Volatile private var lastWarmAt = 0L
 
-    /** 强力预载:后台有界预热下一集(清单+开头256KB),暖DNS/连接/CDN,
+    /** 强力预载:后台按预载秒数有界预热下一集开头,暖DNS/连接/CDN,
      *  不整集下载、不落盘;同一地址10分钟内不重复。 */
     fun warmPreload(ctx: Context, url: String, headerJson: String) {
         if (preloadMode(ctx) != "strong") return
@@ -220,23 +226,54 @@ object Ui {
             val o = JSONObject(headerJson.ifEmpty { "{}" })
             o.keys().forEach { k -> headers[k] = o.optString(k) }
         } catch (e: Exception) { }
+        val seconds = preloadSeconds(ctx)
         warmPool.execute {
-            try { warmOnce(u, headers, 0) } catch (e: Exception) { }
+            try { warmOnce(u, headers, 0, seconds, seconds * 48 * 1024) }
+            catch (e: Exception) { }
         }
     }
 
-    private fun warmOnce(url: String, headers: Map<String, String>, depth: Int) {
+    private fun warmOnce(url: String, headers: Map<String, String>, depth: Int,
+                         seconds: Int, budget: Int) {
+        if (budget <= 0) return
         val isPlaylist = url.substringBefore('?').lowercase().endsWith(".m3u8")
         val (bytes, finalUrl) = fetchBounded(url, headers,
-            if (isPlaylist) 512 * 1024 else 256 * 1024, !isPlaylist)
+            if (isPlaylist) 512 * 1024 else budget, !isPlaylist)
         val text = try { String(bytes, Charsets.UTF_8) } catch (e: Exception) { "" }
         if (!text.startsWith("#EXTM3U") || depth >= 2) return
-        val next = text.lineSequence().map { it.trim() }
-            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return
-        val resolved = try {
-            java.net.URI(finalUrl).resolve(next).toString()
-        } catch (e: Exception) { next }
-        warmOnce(resolved, headers, depth + 1)
+        // 媒体清单:按EXTINF时长逐段预热,累计到预载秒数或流量预算为止
+        val segments = mutableListOf<Pair<Double, String>>()
+        var dur = 0.0
+        text.lineSequence().map { it.trim() }.forEach { line ->
+            when {
+                line.startsWith("#EXTINF:") ->
+                    dur = line.removePrefix("#EXTINF:")
+                        .substringBefore(',').toDoubleOrNull() ?: 0.0
+                line.isNotEmpty() && !line.startsWith("#") -> {
+                    segments.add(dur to line); dur = 0.0
+                }
+            }
+        }
+        if (segments.isEmpty()) return
+        if (segments.none { it.first > 0 }) {
+            // 主清单:跟第一条线路再预热
+            val resolved = try {
+                java.net.URI(finalUrl).resolve(segments[0].second).toString()
+            } catch (e: Exception) { segments[0].second }
+            warmOnce(resolved, headers, depth + 1, seconds, budget)
+            return
+        }
+        var warmedSec = 0.0
+        var left = budget
+        for ((d, seg) in segments.take(24)) {
+            if (warmedSec >= seconds || left <= 0) break
+            val resolved = try {
+                java.net.URI(finalUrl).resolve(seg).toString()
+            } catch (e: Exception) { seg }
+            val (segBytes, _) = fetchBounded(resolved, headers, left, true)
+            left -= segBytes.size
+            warmedSec += if (d > 0) d else 6.0
+        }
     }
 
     private fun fetchBounded(url: String, headers: Map<String, String>,
@@ -643,13 +680,16 @@ object Ui {
      * 快速首帧缓冲:起播只等约1秒、卡顿后约2秒就续播(默认要等更多),
      * 同时最大缓冲1分钟减少中途卡顿;回退缓冲15秒方便拖回。
      */
-    fun loadControl(): LoadControl = DefaultLoadControl.Builder()
-        // 爸爸报很多站缓冲慢:最大缓冲60秒->90秒,网速一抖有存货顶着少转圈;
+    fun loadControl(ctx: Context): LoadControl {
+        val sec = preloadSeconds(ctx)
+        return DefaultLoadControl.Builder()
+        // 最大缓冲按预载秒数滑动条(20~100秒,默认90秒);
         // 起播等0.8秒、卡后1.5秒续播,起播不拖。内存缓冲不落盘,不涨缓存。
-        .setBufferDurationsMs(25000, 90000, 800, 1500)
+        .setBufferDurationsMs(minOf(25000, sec * 1000), sec * 1000, 800, 1500)
         .setPrioritizeTimeOverSizeThresholds(true)
         .setBackBuffer(15000, true)
         .build()
+    }
 
     /** 直播专用缓冲:首帧优先,起播等0.3秒、卡后0.8秒续播,
      *  最大缓冲30秒(直播追实时,不囤90秒)。 */
