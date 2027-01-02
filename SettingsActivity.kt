@@ -1279,7 +1279,7 @@ class SettingsActivity : Activity() {
             "在设置→本地源导入里「导入JS包/批量导入JS包」," +
             "用现有 WebView/QuickJS 引擎运行;跑不了的导入和批量检测时会明确提示原因。")
         pluginRow(cardP, "🎬 MPV 插件", "✅ 已接入 · 全屏内核可选 MPV(安卓8.0+)",
-            "libmpv 0.5.1(Maven dev.jdtech.mpv:libmpv,含 FFmpeg)。\n" +
+            "libmpv 1.1.0(Maven dev.jdtech.mpv:libmpv,含 FFmpeg)。\n" +
             "播放设置默认内核或全屏菜单「内核」里选 MPV;硬解/软解、倍速、选集、" +
             "记忆进度、请求头、壳子代理(http)都已接。格式兼容比 EXO/IJK 更广。\n" +
             "代价:安装包变大;GPL-3.0 许可。")
@@ -2730,7 +2730,7 @@ class SettingsActivity : Activity() {
             "JS 插件" to PluginInfo("js", null, null),
             "Jar 插件" to PluginInfo("jar", null, null),
             "NodeJS 插件" to PluginInfo("nodejs", null, null),
-            "MPV 插件" to PluginInfo("mpv", "0.5.1", "dev/jdtech/mpv/libmpv"),
+            "MPV 插件" to PluginInfo("mpv", "1.1.0", "dev/jdtech/mpv/libmpv"),
             "QuickJS 插件" to PluginInfo("quickjs", "0.9.2",
                 "app/cash/quickjs/quickjs-android"),
             "OCR 插件" to PluginInfo("ocr", "16.0.1",
