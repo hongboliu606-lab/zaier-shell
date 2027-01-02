@@ -157,8 +157,10 @@ object JsSpider {
     fun load(ctx: Context, key: String, apiUrl: String, extend: String, cb: (String?) -> Unit) {
         appCtx = ctx.applicationContext
         // JS 引擎可选:设置 js_engine=quickjs 时先试 QuickJS,失败自动回退 WebView
-        val engine = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
-            .getString("js_engine", "webview") ?: "webview"
+        val prefs = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        // QuickJS 插件被停用(插件页长按移除)就只走 WebView
+        val engine = if (prefs.getBoolean("plugin_disabled_quickjs", false))
+            "webview" else prefs.getString("js_engine", "webview") ?: "webview"
         if (engine == "quickjs") {
             QuickJsSpider.load(ctx, key, apiUrl, extend) { err ->
                 if (err == null) cb(null)
