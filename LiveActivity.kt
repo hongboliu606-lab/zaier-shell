@@ -59,6 +59,48 @@ class LiveActivity : Activity() {
     private lateinit var adapter: ChannelAdapter
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { setPanel(false) }
+    // hint 延时隐藏统一走本页 handler(原来手势抬起用 hint.postDelayed,
+    // 走的是 View 队列,onDestroy 的 removeCallbacksAndMessages 清不到)
+    private val hintHideRunnable = Runnable {
+        if (::hint.isInitialized) hint.visibility = View.GONE
+    }
+    private fun hideHintAfter(ms: Long) {
+        handler.removeCallbacks(hintHideRunnable)
+        handler.postDelayed(hintHideRunnable, ms)
+    }
+    // 死台标记:播放失败(缓冲20秒自动下一台/播放错误重试全败)的台记下来,
+    // 选台面板灰掉标「播不了」;播成功(STATE_READY)自动清除。
+    // 键=频道名+地址,同名不同源(不同地址)互不误伤;持久化到 prefs,
+    // 上限1000条先进先出,免得越攒越多。
+    private val deadChannels = LinkedHashSet<String>()
+    private fun deadKey(ch: Channel) = ch.name + "\n" + ch.url
+    private fun isDead(ch: Channel) = deadKey(ch) in deadChannels
+    private fun loadDeadChannels() {
+        try {
+            val arr = org.json.JSONArray(
+                prefs().getString("live_dead_channels", "[]") ?: "[]")
+            for (i in 0 until arr.length()) arr.optString(i)
+                .takeIf { it.isNotEmpty() }?.let { deadChannels.add(it) }
+        } catch (e: Exception) { }
+    }
+    private fun saveDeadChannels() {
+        try {
+            prefs().edit().putString("live_dead_channels",
+                org.json.JSONArray(deadChannels.toList()).toString()).apply()
+        } catch (e: Exception) { }
+    }
+    private fun markDead(ch: Channel) {
+        if (!deadChannels.add(deadKey(ch))) return
+        while (deadChannels.size > 1000)
+            deadChannels.remove(deadChannels.first())
+        saveDeadChannels()
+        if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+    }
+    private fun clearDead(ch: Channel) {
+        if (!deadChannels.remove(deadKey(ch))) return
+        saveDeadChannels()
+        if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+    }
     private var gestureMode = "" // brightness/volume/channel
     private var startVolFrac = 0f
     private var startBrightness = 0.5f
@@ -76,11 +118,12 @@ class LiveActivity : Activity() {
         if (isFinishing || isDestroyed) return@Runnable
         val ch = curChannel ?: return@Runnable
         if (player?.playbackState == Player.STATE_READY) return@Runnable
+        markDead(ch) // 缓冲20秒没画面:这台(名+地址)标播不了
         failStreak++
         if (failStreak < 10 && channels.size > 1) {
             hint.text = "缓冲20秒没画面,自动下一台"
             hint.visibility = View.VISIBLE
-            handler.postDelayed({ hint.visibility = View.GONE }, 3000)
+            hideHintAfter(3000)
             step(1)
         } else {
             status.text = "缓冲太久没画面: ${ch.name},点屏幕换个台试试"
@@ -101,6 +144,7 @@ class LiveActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Ui.loadTheme(this)
+        loadDeadChannels()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
@@ -244,9 +288,11 @@ class LiveActivity : Activity() {
         ctrlTop.addView(ctrlInfo)
         ctrlLayer.addView(ctrlTop)
         // 中央三键:图标无背景,和点播全屏一致
-        fun centerBtn(kind: Int, act: () -> Unit) = ImageView(this).apply {
+        fun centerBtn(kind: Int, desc: String, act: () -> Unit) =
+            ImageView(this).apply {
             // 照点播全屏:白图标无背景(不用⏸表情,那个带橙底),36dp比点播44再小点
             setImageDrawable(PlayIcons.drawable(this@LiveActivity, kind, 36, false))
+            contentDescription = desc
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(6), dp(6), dp(6), dp(6))
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
@@ -258,8 +304,8 @@ class LiveActivity : Activity() {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
         }
-        ctrlCenter.addView(centerBtn(PlayIcons.PREV) { step(-1); refreshCtrl() })
-        ctrlPlay = centerBtn(PlayIcons.PAUSE) {
+        ctrlCenter.addView(centerBtn(PlayIcons.PREV, "上一台") { step(-1); refreshCtrl() })
+        ctrlPlay = centerBtn(PlayIcons.PAUSE, "暂停") {
             val pl = player
             if (pl != null) {
                 if (pl.isPlaying) pl.pause() else pl.play()
@@ -267,7 +313,7 @@ class LiveActivity : Activity() {
             }
         }
         ctrlCenter.addView(ctrlPlay)
-        ctrlCenter.addView(centerBtn(PlayIcons.NEXT) { step(1); refreshCtrl() })
+        ctrlCenter.addView(centerBtn(PlayIcons.NEXT, "下一台") { step(1); refreshCtrl() })
         ctrlLayer.addView(ctrlCenter)
         // 底栏:锁定/选台/刷新,比例匀
         val ctrlBottom = LinearLayout(this).apply {
@@ -299,6 +345,7 @@ class LiveActivity : Activity() {
         // 锁定后只剩右下小锁,点它解锁,其余点按滑动都不理
         lockBtn = TextView(this).apply {
             text = "🔒"; textSize = 22f; gravity = Gravity.CENTER
+            contentDescription = "解锁"
             background = Ui.round(0x66000000, 22, this@LiveActivity)
             setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = FrameLayout.LayoutParams(-2, -2,
@@ -401,7 +448,7 @@ class LiveActivity : Activity() {
             if (ev.action == MotionEvent.ACTION_UP ||
                 ev.action == MotionEvent.ACTION_CANCEL) {
                 if (gestureMode.isNotEmpty())
-                    hint.postDelayed({ hint.visibility = View.GONE }, 600)
+                    hideHintAfter(600)
                 gestureMode = ""
             }
             true
@@ -428,13 +475,14 @@ class LiveActivity : Activity() {
         if (same.size <= 1) {
             hint.text = "这个台只有一个源"
             hint.visibility = View.VISIBLE
-            handler.postDelayed({ hint.visibility = View.GONE }, 2000)
+            hideHintAfter(2000)
             return
         }
         val labels = same.map { (i, ch) ->
             val host = try { java.net.URI(ch.url).host ?: "" } catch (e: Exception) { "" }
             (if (i == curIndex) "▶ " else "") + ch.group +
-                (if (host.isNotEmpty()) " · $host" else "")
+                (if (host.isNotEmpty()) " · $host" else "") +
+                (if (isDead(ch)) " · 播不了" else "")
         }.toTypedArray()
         android.app.AlertDialog.Builder(this)
             .setTitle("换源 · ${cur.name}(共${same.size}个源)")
@@ -470,6 +518,8 @@ class LiveActivity : Activity() {
         ctrlInfo.text = listOf(res, time).filter { it.isNotEmpty() }
             .joinToString("  ")
         ctrlPlay.setImageDrawable(PlayIcons.drawable(this, if (player?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 36, false))
+        ctrlPlay.contentDescription =
+            if (player?.isPlaying == true) "暂停" else "播放"
     }
 
     private fun setLocked(on: Boolean) {
@@ -479,7 +529,7 @@ class LiveActivity : Activity() {
             lockBtn.visibility = View.VISIBLE
             hint.text = "🔒 已锁定,点右下小锁解锁"
             hint.visibility = View.VISIBLE
-            handler.postDelayed({ hint.visibility = View.GONE }, 2000)
+            hideHintAfter(2000)
         } else {
             lockBtn.visibility = View.GONE
             setControl(true)
@@ -565,6 +615,7 @@ class LiveActivity : Activity() {
             }
             if (subs.isEmpty() && cspLives.isEmpty()) {
                 if (!liveStarted) runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     status.text = "还没有直播源:去设置里填直播订阅地址,或换带 lives 的接口"
                 }
                 return@thread
@@ -588,6 +639,7 @@ class LiveActivity : Activity() {
                     if (got.isNotEmpty()) fresh.addAll(got)
                     val lastOne = remaining.decrementAndGet() == 0
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         if (got.isNotEmpty()) {
                             val curUrl = curChannel?.url
                             val seen = channels.map { it.name + "|" + it.url }.toHashSet()
@@ -910,6 +962,7 @@ class LiveActivity : Activity() {
                 val altIdx = channels.indexOfFirst {
                     it.name == ch.name && it.url !in triedUrls }
                 if (altIdx >= 0) {
+                    markDead(ch) // 当前地址(名+地址)已确认播不了,同名其它源不误伤
                     status.text = "这台播不了,换线路: ${ch.name}" +
                         "(${channels[altIdx].group})"
                     status.visibility = View.VISIBLE
@@ -919,6 +972,7 @@ class LiveActivity : Activity() {
                     }, 800)
                     return
                 }
+                markDead(ch) // 格式/UA/同名线路都试完还失败:标播不了
                 failStreak++
                 status.text = "播放失败: ${ch.name}" +
                     if (failStreak < 10) ",自动换下一台…" else ",点屏幕换个台试试"
@@ -939,10 +993,11 @@ class LiveActivity : Activity() {
                 if (state == Player.STATE_READY) {
                     handler.removeCallbacks(stallRunnable)
                     failStreak = 0
+                    curChannel?.let { clearDead(it) } // 播成功:清除播不了标记
                     preloadAdjacent()
                     status.visibility = View.GONE
                     hint.visibility = if (panelShown) View.GONE else View.VISIBLE
-                    handler.postDelayed({ hint.visibility = View.GONE }, 3000)
+                    hideHintAfter(3000)
                 }
             }
         })
@@ -1021,6 +1076,7 @@ class LiveActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // 本页全部延时都走 handler(看门狗/hide/hint隐藏/换台延时),一并清掉
         handler.removeCallbacksAndMessages(null)
         try { player?.stop() } catch (e: Exception) { }
         player?.release(); player = null
@@ -1061,15 +1117,33 @@ class LiveActivity : Activity() {
                 wrap.setPadding(0, dp(3), 0, dp(3))
                 wrap.addView(row)
             }
-            row.background = Ui.round(if (playing) Ui.ACCENT else 0x33FFFFFF,
-                12, this@LiveActivity)
-            nameTv.text = (if (playing) "▶ " else "") + ch.name
-            nameTv.setTextColor(if (playing) Color.BLACK else Color.WHITE)
+            val dead = isDead(ch)
+            row.background = Ui.round(when {
+                playing -> Ui.ACCENT
+                dead -> 0x1AFFFFFF
+                else -> 0x33FFFFFF
+            }, 12, this@LiveActivity)
+            nameTv.text = (if (playing) "▶ " else "") + ch.name +
+                (if (dead) " · 播不了" else "")
+            nameTv.setTextColor(when {
+                playing -> Color.BLACK
+                dead -> 0xFF9E9E9E.toInt()
+                else -> Color.WHITE
+            })
             nameTv.setTypeface(nameTv.typeface,
                 if (playing) Typeface.BOLD else Typeface.NORMAL)
             groupTv.text = ch.group
             groupTv.visibility = if (ch.group.isBlank()) View.GONE else View.VISIBLE
-            groupTv.setTextColor(if (playing) Color.BLACK else 0xCCFFFFFF.toInt())
+            groupTv.setTextColor(when {
+                playing -> Color.BLACK
+                dead -> 0xFF757575.toInt()
+                else -> 0xCCFFFFFF.toInt()
+            })
+            wrap.alpha = if (dead && !playing) 0.55f else 1f
+            wrap.contentDescription = ch.name +
+                (if (ch.group.isNotBlank()) ",${ch.group}" else "") +
+                (if (dead) ",播不了" else "") +
+                (if (playing) ",正在播放" else "")
             return wrap
         }
     }
