@@ -1699,6 +1699,7 @@ class PlayerActivity : Activity() {
 
     /** 后台预解析下一集播放地址(不打扰当前播放)。 */
     private fun prefetchNext(idx: Int) {
+        if (Ui.preloadMode(this) == "off") return
         val next = episodes.getOrNull(idx + 1) ?: return
         if (key.isEmpty()) return
         val target = idx + 1
@@ -1712,6 +1713,7 @@ class PlayerActivity : Activity() {
                 prefetchHeader = result?.optJSONObject("header")?.toString() ?: "{}"
                 prefetchFormat = result?.optString("format") ?: ""
                 prefetchAt = System.currentTimeMillis()
+                Ui.warmPreload(this@PlayerActivity, url, prefetchHeader)
             }
         }
     }
@@ -2826,7 +2828,9 @@ class PlayerActivity : Activity() {
             append("内核: ${kernel.uppercase()}" +
                 (if (kernel == "exo") " (Media3 ${MediaLibraryInfo.VERSION})" else "") + "\n")
             append("解码模式: $decodeMode\n")
-            append("预载: 下一集预解析开;缓冲" + when (kernel) {
+            append("预载: " + when (Ui.preloadMode(this@PlayerActivity)) {
+                "off" -> "关闭"; "strong" -> "强力(预解析+预热开头)"
+                else -> "标准(下一集预解析)" } + ";缓冲" + when (kernel) {
                 "mpv" -> "缓存60秒"
                 "ijk" -> "最多缓存60秒"
                 else -> "25~90秒"
