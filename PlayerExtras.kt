@@ -1106,9 +1106,16 @@ object Dlna {
             .create()
         dialog.show()
 
-        discover(act,
+        // 重新搜索设备(爸爸追加):没搜到/电视刚开时不用关面板重进,
+        // 点它清掉旧列表重搜;序号防上一轮迟到结果混进来
+        var scanSeq = 0
+        fun scan() {
+            val seq = ++scanSeq
+            deviceBox.removeAllViews()
+            status.text = "正在搜索局域网投屏设备…(手机和电视要在同一 WiFi)"
+            discover(act,
             onDevice = { dev ->
-                if (!dialog.isShowing) return@discover
+                if (!dialog.isShowing || seq != scanSeq) return@discover
                 status.text = "点设备开始投屏:"
                 val tv = TextView(act).apply {
                     text = "📺 ${dev.name}"
@@ -1129,10 +1136,26 @@ object Dlna {
                 deviceBox.addView(tv)
             },
             onDone = { found ->
-                if (dialog.isShowing && found == 0)
+                if (dialog.isShowing && seq == scanSeq && found == 0)
                     status.text = "没搜到投屏设备。确认电视开了 DLNA/投屏功能," +
-                        "且和手机在同一 WiFi;也可以用上面的系统投屏。"
+                        "且和手机在同一 WiFi;也可以用上面的系统投屏," +
+                        "或点下面重新搜索。"
             })
+        }
+        // 重新搜索按钮放设备列表下面,搜没搜到都看得见
+        box.addView(TextView(act).apply {
+            text = "🔄 重新搜索设备"; textSize = 16f; setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = Ui.round(0x33FFFFFF, 12, act)
+            setPadding(d(14), d(12), d(14), d(12))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(d(14), d(10), d(14), d(4)) }
+            isClickable = true
+            contentDescription = "重新搜索投屏设备"
+            setOnClickListener { scan() }
+        })
+        scan()
     }
 
     /** SSDP M-SEARCH 发现 MediaRenderer,逐个回调(主线程),约 4 秒收尾。 */
