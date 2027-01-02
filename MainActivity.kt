@@ -194,7 +194,7 @@ class MainActivity : Activity() {
         KillSwitch.check(this) // 远程停用开关:停用时弹窗退出,查不到放行
         SpiderManager.initCtx(this)
         ImageLoader.init(this)
-        CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
+        CacheTrim.trimAsync(this) // 缓存封顶248MB,超了后台清旧
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         // 两种主页并存:网格是默认,大图在顶栏/个性设置里切换并记住选择。
