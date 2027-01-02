@@ -379,7 +379,7 @@ class PlayerActivity : Activity() {
         else -> player?.let { ExoCtl(it) }
     }
 
-    private class MpvCtl : PlayCtl {
+    private inner class MpvCtl : PlayCtl {
         override val isPlaying get() = try {
             mpv?.getPropertyBoolean("pause") == false &&
                 mpv?.getPropertyBoolean("idle-active") != true
