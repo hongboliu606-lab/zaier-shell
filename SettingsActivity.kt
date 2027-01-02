@@ -1225,7 +1225,7 @@ class SettingsActivity : Activity() {
         section("🕐 历史记录",
             "${if (histOn) "开" else "关"} · ${Store.recentCount(this)}条") { box, setCur ->
             val histLabel = TextView(this).apply {
-                text = "关=无痕:不记观看/搜索/进度,最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条"
+                text = "关=无痕:不记观看/进度(搜索记录单独记,不受影响),最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条"
                 textSize = 15f
                 setTextColor(Color.parseColor("#222222"))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -1243,7 +1243,7 @@ class SettingsActivity : Activity() {
                         setCur("${if (on) "开" else "关"} · " +
                             "${Store.recentCount(this@SettingsActivity)}条")
                         Toast.makeText(this@SettingsActivity,
-                            if (on) "历史记录已开启" else "无痕已开:不记观看/搜索/进度",
+                            if (on) "历史记录已开启" else "无痕已开:不记观看/进度,搜索记录照常",
                             Toast.LENGTH_SHORT).show()
                     }
                 })
@@ -1260,6 +1260,8 @@ class SettingsActivity : Activity() {
                 }
             })
         }
+        // 搜索记录单独开关:与观看历史分开,关观看历史(无痕)不影响它
+        switchSection("🔎 搜索记录", "search_history_enabled")
         // 去广告:摘掉 m3u8 里插进来的广告段,画面里烧死的广告水印去不掉
         switchSection("🚫 去广告", "adblock")
         switchSection("全屏按视频比例自动横竖屏", "auto_orientation")
