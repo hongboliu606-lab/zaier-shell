@@ -1359,6 +1359,7 @@ class DetailActivity : Activity() {
 
     /** 后台预解析下一集,自动下一集/手动切集秒播。 */
     private fun prefetchNext(line: Int, epIdx: Int) {
+        if (Ui.preloadMode(this) == "off") return
         val next = episodes.getOrNull(line)?.getOrNull(epIdx + 1) ?: return
         val flag = flags.getOrNull(line) ?: ""
         val args = JSONArray().put(flag).put(next.second).put(JSONArray())
@@ -1371,6 +1372,7 @@ class DetailActivity : Activity() {
                 prefetchHeader = result?.optJSONObject("header")?.toString() ?: "{}"
                 prefetchFormat = result?.optString("format") ?: ""
                 prefetchAt = System.currentTimeMillis()
+                Ui.warmPreload(this@DetailActivity, url, prefetchHeader)
             }
         }
     }
