@@ -82,7 +82,7 @@ dependencies {
     // OCR 中文文字识别(ML Kit,离线模型随包)
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     // 真二维码生成(网盘扫码登录线路:夸父/优汐/嘟嘟等 guard 调 QRCode.createBitmap)
-    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.google.zxing:core:3.6.0'
     // 语音翻译插件:Vosk 离线识别(模型首次开启时下载,不进包)+ ML Kit 离线翻译
     implementation 'com.alphacephei:vosk-android:0.3.75@aar' // 2027-01-01日检升级:支持16KB页新机
     implementation 'net.java.dev.jna:jna:5.18.1@aar' // 与vosk 0.3.75官方配套版本
