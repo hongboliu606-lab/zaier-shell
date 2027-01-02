@@ -882,6 +882,7 @@ class MainActivity : Activity() {
         searchRow.visibility = View.GONE // 搜索行默认隐藏,别吃返回键
         gridWrap.visibility = View.VISIBLE
         status.visibility = View.VISIBLE
+        updateFilterBtn() // 回主页网格:悬浮钮恢复
     }
 
     private fun showSetup() {
@@ -891,7 +892,11 @@ class MainActivity : Activity() {
         gridWrap.visibility = View.GONE
         moreBtn.visibility = View.GONE
         status.visibility = View.GONE
-        if (setupBox != null) { setupBox?.visibility = View.VISIBLE; return }
+        if (setupBox != null) {
+            setupBox?.visibility = View.VISIBLE
+            updateFilterBtn() // 空壳页不是主页:悬浮钮藏
+            return
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -1000,6 +1005,7 @@ class MainActivity : Activity() {
         setupBox = box
         // 插在状态行下方,占满剩余高度
         rootLayout.addView(box, 4)
+        updateFilterBtn() // 空壳页不是主页:悬浮钮藏
     }
 
     private fun apiUrlOf(site: JSONObject): String =
@@ -1651,6 +1657,7 @@ class MainActivity : Activity() {
     private fun openSearchPage(prefill: String = "", autoSearch: Boolean = false) {
         if (!::searchPage.isInitialized) return
         searchPage.open(prefill, autoSearch)
+        updateFilterBtn() // 悬浮钮只在主页:进搜索页立刻藏
     }
 
     /** 关搜索页面回主页:停掉未完搜索,主页大图/网格原样恢复。 */
@@ -1660,7 +1667,7 @@ class MainActivity : Activity() {
         searching = false
         searchPage.close()
         if (!bigManualGrid) bigSuppressed = false
-        syncBigHome()
+        syncBigHome() // 含 updateFilterBtn:回主页悬浮钮恢复显示
     }
 
     private fun doSearchFromBox() {
@@ -1973,11 +1980,16 @@ class MainActivity : Activity() {
 
     private fun updateFilterBtn() {
         if (!::filterBtn.isInitialized) return
-        // 悬浮钮常驻主页:上滑漏斗/下滑链接(无筛选时一直是链接)
+        // 悬浮钮只在主页显示(网格/影院都算主页):上滑漏斗/下滑链接
+        // (无筛选时一直是链接)。搜索页是盖在主页上的层,悬浮钮带
+        // elevation 会浮到搜索页上面(爸爸截图),所以搜索页开着必藏;
+        // 空壳填接口页也不是主页,同样藏。详情/设置/直播是别的页面,
+        // 本来就看不到这个钮。关搜索页回主页由 closeSearchPage 恢复。
         val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
         if (!hasFilter && !fabLinkMode) fabLinkMode = true
-        val show = !searching &&
-            !(::bigHome.isInitialized && bigHome.visibility == View.VISIBLE)
+        val show = !(::searchPage.isInitialized &&
+                searchPage.visibility == View.VISIBLE) &&
+            setupBox?.visibility != View.VISIBLE
         filterBtn.visibility = if (show) View.VISIBLE else View.GONE
         if (::linkIcon.isInitialized) {
             linkIcon.visibility = if (fabLinkMode) View.VISIBLE else View.GONE
