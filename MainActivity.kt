@@ -1764,9 +1764,11 @@ class MainActivity : Activity() {
                                 .put("_apiUrl", apiUrl).put("_ext", ext)
                             batch.add(vod)
                         }
-                        // 边搜边显示:这个站一出结果立刻进搜索页网格
+                        // 边搜边显示:进搜索页先精准过滤排序(同名优先、
+                        // 去无关),界面刷新仍节流,进度条数是过滤后的
                         if (batch.isNotEmpty()) {
-                            searchPage.items.addAll(batch); notifyThrottled()
+                            searchPage.addResults(batch, refreshUi = false)
+                            notifyThrottled()
                         }
                     }
                     progress(); launch()
