@@ -14,7 +14,7 @@ import android.widget.*
 import org.json.JSONObject
 
 /**
- * 独立搜索页面(照爸爸截图):← 返回 | 关键字 | ⌂ 主页 | ✨崽搜Ai搜胶囊;
+ * 独立搜索页面:← 返回 | 关键字 | ⌂ 主页 | 搜索按钮(点搜索才搜,不边打边搜);
  * 没搜时历史胶囊+热搜胶囊(再次打开清上次结果);
  * 搜索结果页:左列源筛选(全部+各站带条数),右列卡片(海报+标题+来源),
  * 一边搜一边流式显示,顶部进度条;返回键/←/⌂ 回主页,主页列表不动。
@@ -39,6 +39,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     private lateinit var scopeBtn: Button
     private lateinit var stopBtn: Button
     private lateinit var statusTv: TextView
+    private lateinit var siteCountTv: TextView // 已搜站数数字(爸爸要数字显示)
     private lateinit var progress: ProgressBar
     private lateinit var idleScroll: ScrollView
     private lateinit var idleBox: LinearLayout
@@ -54,13 +55,6 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     private var searchingNow = false
     private var curKw = "" // 本轮关键词:结果按它排精准度/去无关
 
-    /** 紫粉渐变+金边胶囊(照截图 Ai搜/语音钮)。 */
-    private fun gradientCapsule(radiusDp: Int) = GradientDrawable(
-        GradientDrawable.Orientation.LEFT_RIGHT,
-        intArrayOf(Color.parseColor("#6A3DF0"), Color.parseColor("#E84393"))).apply {
-        cornerRadius = dp(radiusDp).toFloat()
-        setStroke(dp(2), Color.parseColor("#FFD54F"))
-    }
 
     init {
         orientation = VERTICAL
@@ -68,7 +62,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         isClickable = true // 吃掉触摸,不穿透到主页
         setPadding(dp(14), dp(24), dp(14), dp(8)) // 搜索框下拉一点,不贴顶
 
-        // 顶栏:← 返回 | 关键字 | ⌂ 主页 | ✨崽搜Ai搜
+        // 顶栏:← 返回 | 关键字 | ⌂ 主页 | 搜索按钮
         val top = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
@@ -85,7 +79,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(6), dp(8), dp(6), dp(8))
             layoutParams = LayoutParams(0, -2, 1f)
-            // 爸爸定版:不边打边搜,输入完点搜索(键盘搜索键/✨崽搜Ai搜)才搜
+            // 爸爸定版:不边打边搜,输入完点搜索(键盘搜索键/搜索按钮)才搜
             setOnEditorActionListener { _, _, _ -> submit(); true }
         }
         top.addView(edit)
@@ -95,19 +89,15 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             layoutParams = LayoutParams(dp(42), dp(46))
             setOnClickListener { cb.onHome() }
         })
-        top.addView(Button(context).apply {
-            text = Ui.t(context, "✨崽搜Ai搜"); isAllCaps = false
-            textSize = 16f; setTextColor(Color.WHITE)
+        // 普通搜索按钮(爸爸定版:去掉崽搜Ai搜,点搜索才开始搜;
+        // 按下面全局/本源开关的范围搜,不再强制全局)
+        top.addView(Ui.chip(context, "搜索", true).apply {
+            textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
-            background = gradientCapsule(22)
-            minHeight = 0; minimumHeight = 0
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setPadding(dp(18), dp(9), dp(18), dp(9))
             layoutParams = LayoutParams(-2, -2)
-            setOnClickListener {
-                // Ai搜=全部站点一起搜
-                if (!global) { global = true; scopeBtn.text = Ui.t(context, "全局") }
-                submit()
-            }
+            contentDescription = "搜索"
+            setOnClickListener { submit() }
         })
         addView(top)
 
@@ -117,12 +107,22 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             setPadding(dp(4), dp(8), dp(0), dp(2))
         }
         statusTv = TextView(context).apply {
-            text = Ui.t(context, "输入片名开始搜索"); textSize = 13f
+            text = Ui.t(context, "输入片名,点搜索"); textSize = 13f
             setTextColor(0xE6FFFFFF.toInt()); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LayoutParams(0, -2, 1f)
         }
         progRow.addView(statusTv)
+        siteCountTv = TextView(context).apply {
+            text = ""; textSize = 15f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            background = Ui.round(0x55000000, 10, context)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
+            visibility = GONE
+        }
+        progRow.addView(siteCountTv)
         scopeBtn = Ui.chip(context, "全局", true).apply {
             textSize = 13f; setPadding(dp(12), dp(5), dp(12), dp(5))
             layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
@@ -223,7 +223,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
         stopBtn.visibility = GONE; progress.visibility = GONE
-        statusTv.text = Ui.t(context, "输入片名开始搜索")
+        siteCountTv.visibility = GONE; siteCountTv.text = ""
+        statusTv.text = Ui.t(context, "输入片名,点搜索")
         edit.setText(prefill)
         edit.setSelection(edit.text.length)
         showIdle()
@@ -253,6 +254,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         idleScroll.visibility = GONE
         emptyTv.visibility = GONE; resultRow.visibility = VISIBLE
         searchingNow = true
+        siteCountTv.text = "已搜 0 站"; siteCountTv.visibility = VISIBLE
         stopBtn.visibility = VISIBLE
         progress.visibility = VISIBLE; progress.isIndeterminate = true
         statusTv.text = "正在搜索「$kw」…"
@@ -383,6 +385,10 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     /** 进度:已搜 done/total 站,共 count 条。 */
     fun setProgress(kw: String, done: Int, total: Int, count: Int, failed: Int) {
+        // 搜了多少站用数字显示:已搜 done/total 站,边搜边涨
+        siteCountTv.text = "已搜 $done/$total 站"
+        siteCountTv.visibility = VISIBLE
+        siteCountTv.contentDescription = "已搜 $done 站,共 $total 站"
         if (total > 0) {
             progress.isIndeterminate = false
             progress.max = total; progress.progress = done
@@ -394,7 +400,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                 resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
                 emptyTv.text = "没搜到「$kw」\n换个词试试,或切到本源搜"
             }
-            "搜索「$kw」完成 · $total 站 · 共 $count 条" +
+            "搜索「$kw」完成 · 已搜 $done/$total 站 · 共 $count 条" +
                 if (failed > 0) "($failed 站无结果/超时)" else ""
         } else "搜索「$kw」· 已搜 $done/$total 站 · 共 $count 条,边搜边出…"
     }
@@ -408,7 +414,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             emptyTv.text = "搜索失败\n$error"
         } else {
             // 条数按精准过滤后算,和列表里看到的一致
-            statusTv.text = "搜索「$kw」· ${items.size} 条"
+            siteCountTv.text = "已搜 1/1 站"; siteCountTv.visibility = VISIBLE
+            statusTv.text = "搜索「$kw」· 已搜 1/1 站 · ${items.size} 条"
             if (items.isEmpty()) {
                 resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
                 emptyTv.text = "本源没搜到「$kw」\n切到全局再试试"
