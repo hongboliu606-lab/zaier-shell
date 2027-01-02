@@ -1491,7 +1491,7 @@ class DetailActivity : Activity() {
         lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(Ui.audioAttributes(), true)
-            .setLoadControl(Ui.loadControl())
+            .setLoadControl(Ui.loadControl(this))
             .setRenderersFactory(VoiceTranslate.renderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(
                 Ui.cachedFactory(this, httpFactory))).build()
