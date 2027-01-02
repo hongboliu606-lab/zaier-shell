@@ -3,7 +3,6 @@ package com.zaier.shell
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -16,8 +15,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
@@ -28,10 +25,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var catRow: LinearLayout
     private lateinit var catScroll: HorizontalScrollView
-    private lateinit var grid: RecyclerView
-    private lateinit var gridLm: GridLayoutManager
-    private fun firstVisiblePos(): Int =
-        if (::gridLm.isInitialized) gridLm.findFirstVisibleItemPosition().coerceAtLeast(0) else 0
+    private lateinit var grid: GridView
     private lateinit var gridWrap: FrameLayout
     private lateinit var refreshHint: TextView
     private lateinit var moreBtn: Button
@@ -306,22 +300,22 @@ class MainActivity : Activity() {
         }
         root.addView(status)
 
-        gridLm = GridLayoutManager(this, posterColumns())
-        grid = RecyclerView(this).apply {
-            layoutManager = gridLm
+        grid = GridView(this).apply {
+            numColumns = posterColumns()
+            horizontalSpacing = dp(12); verticalSpacing = dp(12)
             setPadding(dp(12), dp(2), dp(12), dp(4))
             clipToPadding = false
-            // 新列表控件治本:局部插入通知+回收池,分页不再整表刷新
-            setHasFixedSize(true)
-            itemAnimator = null
+            // 爸爸2027-01-02反馈:上下太滑。摩擦小步0.008->0.014,
+            // 惯性1.5->1.3,松手收得住一点,又不回到费劲的老样子。
+            setFriction(0.014f)
+            setVelocityScale(1.3f)
+            isSmoothScrollbarEnabled = false
+            isScrollingCacheEnabled = false // 圆角裁剪下绘制缓存反而拖帧
+            cacheColorHint = android.graphics.Color.TRANSPARENT
+            selector = android.graphics.drawable.ColorDrawable(
+                android.graphics.Color.TRANSPARENT) // 按压高亮层每帧合成,去掉
             overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = FrameLayout.LayoutParams(-1, -1)
-            addItemDecoration(object : RecyclerView.ItemDecoration() {
-                override fun getItemOffsets(out: android.graphics.Rect, v: View,
-                    parent: RecyclerView, state: RecyclerView.State) {
-                    val half = dp(6); out.set(half, half, half, half)
-                }
-            })
         }
         adapter = VodAdapter(); grid.adapter = adapter
         // 下拉刷新:海报网格外包一层,顶部居中提示
@@ -350,32 +344,35 @@ class MainActivity : Activity() {
         }
         root.addView(moreBtn)
         // 上滑到底部自动加载下一页(提前一屏触发,按钮保留作兜底)
-        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(rv: RecyclerView, s: Int) {
-                val fling = s == RecyclerView.SCROLL_STATE_SETTLING
+        grid.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(v: AbsListView?, s: Int) {
+                // 惯性飞滑时新海报先不下载解码,停下补图,滑动不掉帧
+                val fling = s == AbsListView.OnScrollListener.SCROLL_STATE_FLING
                 ImageLoader.deferLoads = fling
-                gridScrolling = s != RecyclerView.SCROLL_STATE_IDLE
+                gridScrolling = s != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
                 if (gridScrolling) {
+                    // 已在滚的跑马灯也先停下,滑动中不每帧重绘十几格标题
                     for (i in 0 until grid.childCount)
                         (grid.getChildAt(i) as? LinearLayout)
                             ?.getChildAt(1)?.isSelected = false
                 }
                 if (!gridScrolling) {
-                    syncFabWithScroll()
-                    flushPendingAppend()
+                    syncFabWithScroll() // 停稳再按位置定一次:顶部链接/离顶筛选
+                    flushPendingAppend() // 滑动中攒下的新页停稳再补进网格
+                    // 停稳只重绑屏幕上这几格补图+恢复跑马灯,不整表重绑
+                    // (整表还会连带同步影院页,停一下卡一下)
+                    val first = grid.firstVisiblePosition
                     for (i in 0 until grid.childCount) {
-                        val child = grid.getChildAt(i)
-                        val pos = grid.getChildAdapterPosition(child)
-                        if (pos in items.indices) adapter.bindCell(pos, child)
+                        val pos = first + i
+                        if (pos in items.indices)
+                            adapter.getView(pos, grid.getChildAt(i), grid)
                     }
                 }
             }
-            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                syncFabWithScroll()
-                val first = firstVisiblePos()
-                val visible = grid.childCount
-                val total = items.size
+            override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) {
+                syncFabWithScroll() // 滑离顶部变筛选,滑回最顶部变回链接
                 if (total > 0 && first + visible >= total - 6) loadMore()
+                // 提前把下面两排海报拉进缓存,滑到时直接上图不现解码
                 val ahead = first + visible
                 if (ahead > lastPrefetchAt + visible && ahead < total) {
                     lastPrefetchAt = ahead
@@ -414,16 +411,18 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - swipeDownX; val dy = e.y - swipeDownY
-                    if (!swipeLock && !pullLock && kotlin.math.abs(dx) > dp(24) &&
-                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                    // 爸爸2027-01-02反馈左右切分类太费劲:锁定门槛24->16dp,
+                    // 横向占优1.5->1.25倍,轻轻横滑就认,不抢正经上下滚。
+                    if (!swipeLock && !pullLock && kotlin.math.abs(dx) > dp(16) &&
+                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
                         swipeLock = true
                         swipeAnchorX = e.x
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                     }
-                    // 连滑切分类:每滑过约72dp进一个分类,不松手能连着过多个,
+                    // 连滑切分类:每滑过约48dp(原72)进一个分类,不松手能连着过多个,
                     // 停在哪算哪,胶囊高亮跟着走;到头就停,不反复弹提示。
                     if (swipeLock) {
-                        val step = dp(72).toFloat()
+                        val step = dp(48).toFloat()
                         while (swipeAnchorX - e.x >= step) {
                             if (!switchCategoryBySwipe(1, quiet = true)) break
                             swipeAnchorX -= step
@@ -436,7 +435,7 @@ class MainActivity : Activity() {
                     if (!swipeLock && !searching &&
                         prefs().getBoolean("pull_refresh", true) &&
                         dy > dp(10) && dy > kotlin.math.abs(dx) * 1.5f &&
-                        firstVisiblePos() == 0 &&
+                        grid.firstVisiblePosition == 0 &&
                         (grid.getChildAt(0)?.top ?: 0) >= grid.paddingTop - dp(2)) {
                         pullLock = true
                         v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -690,6 +689,10 @@ class MainActivity : Activity() {
         frame.addView(searchPage)
         setContentView(frame)
 
+        grid.setOnItemClickListener { _, _, pos, _ ->
+            // 网格主页点哪个海报直接进哪个详情
+            openVod(pos)
+        }
         if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
             siteNameTv.text = Ui.t(this, "未设置接口")
             status.text = "请先填接口地址"
@@ -803,16 +806,6 @@ class MainActivity : Activity() {
         updateFilterBtn()
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // 转屏不重建:列表位置/已加载海报都在,只按新宽度调列数重绑
-        if (::grid.isInitialized) {
-            gridLm.spanCount = posterColumns()
-            if (::adapter.isInitialized) adapter.refreshAll()
-        }
-        updateFilterBtn()
-    }
-
     override fun onResume() {
         super.onResume()
         Ui.releaseHanded() // 已回主页:交接播放器若还残留就是后台声音源,停掉
@@ -821,12 +814,12 @@ class MainActivity : Activity() {
         if (Ui.lang(this) != builtLang) { recreate(); return } // 语言切换回主页立即生效
         Ui.applyBackground(this, rootLayout) // 壁纸可能刚换
         flushPendingAppend() // 滑动中攒下的新页,回主页别丢账
-        if (::grid.isInitialized && gridLm.spanCount != posterColumns()) gridLm.spanCount = posterColumns() // 图片大小设置
+        if (::grid.isInitialized && grid.numColumns != posterColumns()) grid.numColumns = posterColumns() // 图片大小设置
         // 图片清晰度换档:同步到加载器并重绑网格,回主页立即看得出变化
         val imgQ = prefs().getString("image_quality", "standard") ?: "standard"
         if (imgQ != ImageLoader.quality) {
             ImageLoader.setQuality(imgQ)
-            if (::adapter.isInitialized) adapter.refreshAll()
+            if (::adapter.isInitialized) adapter.notifyDataSetChanged()
         }
         val saved = prefs().getString("config_url", "") ?: ""
         val force = prefs().getBoolean("force_reload_config", false)
@@ -835,7 +828,7 @@ class MainActivity : Activity() {
             configUrl = saved
             if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
                 sites = JSONArray(); curSite = null; curKey = ""; curTid = null
-                items.clear(); adapter.refreshAll()
+                items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
                 siteNameTv.text = Ui.t(this, "未设置接口")
                 status.text = "请先填接口地址"
@@ -1057,7 +1050,7 @@ class MainActivity : Activity() {
             "当前源 ${site.optString("name", "站点")},点开选源"
         prefs().edit().putString("lastSiteKey", curKey)
             .putString("lastSiteKey_" + configUrl.hashCode(), curKey).apply()
-        items.clear(); adapter.refreshAll()
+        items.clear(); adapter.notifyDataSetChanged()
         catRow.removeAllViews()
         searchSnapshot = null; searching = false; curCatIndex = -1; curTid = null; curPage = 1
         homeFilters = null; catFilters.clear(); selectedFilters.clear()
@@ -1347,7 +1340,7 @@ class MainActivity : Activity() {
                 configUrl = ""
                 prefs().edit().remove("config_url").apply()
                 sites = JSONArray(); curSite = null; curKey = ""
-                items.clear(); adapter.refreshAll()
+                items.clear(); adapter.notifyDataSetChanged()
                 catRow.removeAllViews()
                 siteNameTv.text = Ui.t(this@MainActivity, "未设置接口")
                 status.text = "请先填接口地址"
@@ -1530,7 +1523,7 @@ class MainActivity : Activity() {
             hasMore = hasMore,
             statusText = status.text.toString(),
             catIndex = curCatIndex,
-            scrollPos = firstVisiblePos(),
+            scrollPos = grid.firstVisiblePosition,
             scrollOffset = (firstChild?.top ?: 0) - grid.paddingTop
         )
     }
@@ -1545,13 +1538,13 @@ class MainActivity : Activity() {
         curTid = snap.tid; curPage = snap.page; hasMore = snap.hasMore
         curCatIndex = snap.catIndex
         items.clear(); items.addAll(snap.items)
-        adapter.refreshAll()
+        adapter.notifyDataSetChanged()
         status.text = snap.statusText
         highlightCat(snap.catIndex)
         updateMoreBtn(); updateFilterBtn()
         searchRow.visibility = View.GONE
         hideKeyboard()
-        grid.post { if (!isDestroyed) gridLm.scrollToPositionWithOffset(snap.scrollPos, snap.scrollOffset) }
+        grid.post { if (!isDestroyed) grid.setSelectionFromTop(snap.scrollPos, snap.scrollOffset) }
         syncBigHome() // 搜索前在大图就无缝回大图,在网格就停网格
         return true
     }
@@ -1923,7 +1916,7 @@ class MainActivity : Activity() {
     private fun syncFabWithScroll() {
         if (!::filterBtn.isInitialized || !::grid.isInitialized) return
         val firstChildTop = grid.getChildAt(0)?.top ?: grid.paddingTop
-        val atTop = firstVisiblePos() == 0 &&
+        val atTop = grid.firstVisiblePosition == 0 &&
             firstChildTop >= grid.paddingTop - 2
         val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
         val link = atTop || !hasFilter
@@ -2201,9 +2194,9 @@ class MainActivity : Activity() {
                 syncBigHome()
             }
             append -> adapter.notifyAppended(oldSize, added)
-            else -> adapter.refreshAll()
+            else -> adapter.notifyDataSetChanged()
         }
-        if (!append) { lastPrefetchAt = -1; grid.post { if (!isDestroyed) { grid.scrollToPosition(0); syncFabWithScroll() } } } // 切小分类/新列表回到顶部,悬浮钮变回链接
+        if (!append) { lastPrefetchAt = -1; grid.post { if (!isDestroyed) { grid.setSelection(0); syncFabWithScroll() } } } // 切小分类/新列表回到顶部,悬浮钮变回链接
         // 前几屏海报提前拉进缓存,档位和格子一致免得滑到还要重解
         // (预取走低优先级池;飞滑时可见格的下载/解码由 ImageLoader.deferLoads 拦着)
         val cols = adapter.colsCached()
@@ -2212,8 +2205,7 @@ class MainActivity : Activity() {
         ImageLoader.prefetch(pics, ImageLoader.cellTargetW(cellW))
     }
 
-    class VodHolder(val cell: View) : RecyclerView.ViewHolder(cell)
-    inner class VodAdapter : RecyclerView.Adapter<VodHolder>() {
+    inner class VodAdapter : BaseAdapter() {
         // 列数/格宽只在列表变化时算一次:以前每格绑定都读设置+重算,滑动时白费主线程
         private var cachedCols = 0
         private var cachedColW = 0
@@ -2231,16 +2223,13 @@ class MainActivity : Activity() {
             Color.parseColor("#5C6BC0"), Color.parseColor("#8D6E63"),
             Color.parseColor("#29B6F6"), Color.parseColor("#AB47BC"),
             Color.parseColor("#FFA726"), Color.parseColor("#26A69A"))
-        fun refreshAll() {
+        override fun notifyDataSetChanged() {
+            // 整表刷新只留给换源/换分类/搜索恢复/清清晰度这类真换列表的场合
             pendingAppendOld = -1; pendingAppendAdded = 0
             refreshDims()
-            notifyDataSetChanged()
-            syncBigHome()
+            super.notifyDataSetChanged()
+            syncBigHome() // 列表一变大图主页跟着变(换分类/搜索恢复)
         }
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VodHolder =
-            VodHolder(createCell())
-        override fun onBindViewHolder(holder: VodHolder, pos: Int) { bindCell(pos, holder.cell) }
-        override fun getItemCount() = items.size
 
         /**
          * 分页追加专用:只多了尾巴上 [added] 条,前面一条没动。
@@ -2252,62 +2241,28 @@ class MainActivity : Activity() {
         fun notifyAppended(oldSize: Int, added: Int) {
             if (added <= 0) return
             refreshDims()
-            // 真局部插入:只通知尾巴新增,已显示格子不重绑、不跳位、不闪
-            notifyItemRangeInserted(oldSize, added)
-            syncBigHome()
-        }
-        fun createCell(): View {
-            val cell = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                background = Ui.round(0x59000000, 14, this@MainActivity)
-                clipToOutline = true
-                outlineProvider = object : android.view.ViewOutlineProvider() {
-                    override fun getOutline(v: View, o: android.graphics.Outline) {
-                        o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat())
-                    }
+            val first = if (::grid.isInitialized) grid.firstVisiblePosition else 0
+            val offset = if (::grid.isInitialized)
+                (grid.getChildAt(0)?.top ?: grid.paddingTop) - grid.paddingTop
+            else 0
+            super.notifyDataSetChanged()
+            if (oldSize > 0 && ::grid.isInitialized) {
+                grid.post {
+                    // 排版后位置漂了才拉回;还在滑动就不抢手势
+                    if (gridScrolling || first !in items.indices) return@post
+                    val nowOffset = (grid.getChildAt(0)?.top
+                        ?: grid.paddingTop) - grid.paddingTop
+                    if (grid.firstVisiblePosition != first ||
+                        kotlin.math.abs(nowOffset - offset) > 2)
+                        grid.setSelectionFromTop(first, offset)
                 }
             }
-            val poster = FrameLayout(this@MainActivity).apply {
-                // 读屏说明挂在整格上,海报/占位字/备注不再逐个念
-                importantForAccessibility =
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            }
-            val initial = TextView(this@MainActivity).apply {
-                gravity = Gravity.CENTER; textSize = 44f
-                setTextColor(Color.WHITE)
-                setTypeface(typeface, Typeface.BOLD)
-                layoutParams = FrameLayout.LayoutParams(-1, -1)
-            }
-            val iv = ImageView(this@MainActivity).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                layoutParams = FrameLayout.LayoutParams(-1, -1)
-            }
-            // 备注(集数/年份等)小字条:照截图压海报左下,浅紫底深紫字
-            val remarksBar = TextView(this@MainActivity).apply {
-                maxLines = 1; textSize = 11f
-                setTextColor(Color.parseColor("#4527A0"))
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                background = GradientDrawable().apply {
-                    setColor(0xD9C5CAE9.toInt())
-                    cornerRadii = floatArrayOf(0f, 0f,
-                        dp(8).toFloat(), dp(8).toFloat(), 0f, 0f, 0f, 0f)
-                }
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                layoutParams = FrameLayout.LayoutParams(
-                    -2, -2, Gravity.BOTTOM or Gravity.LEFT)
-            }
-            poster.addView(initial); poster.addView(iv); poster.addView(remarksBar)
-            val nameBar = TextView(this@MainActivity).apply {
-                setTextColor(Color.WHITE)
-                setPadding(dp(8), 0, dp(8), 0)
-                includeFontPadding = false
-                importantForAccessibility =
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            cell.addView(poster); cell.addView(nameBar)
-            return cell
+            syncBigHome() // 影院页增量追加新格,停在滑到的那张
         }
-        fun bindCell(pos: Int, convertView: View): View {
+        override fun getCount() = items.size
+        override fun getItem(pos: Int) = items[pos]
+        override fun getItemId(pos: Int) = pos.toLong()
+        override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
             // 卡片照爸爸截图:海报在上,剧名在海报下面单独一行(不再压图),
             // 长剧名横滚跑马灯看全名,短名居中;备注小字条压海报底保留。
             if (cachedCols == 0) refreshDims()
@@ -2325,19 +2280,68 @@ class MainActivity : Activity() {
             val initial: TextView
             val remarksBar: TextView
             val nameBar: TextView
-            run {
-                cell = convertView as LinearLayout
+            if (convertView is LinearLayout && convertView.childCount == 2) {
+                cell = convertView
                 poster = cell.getChildAt(0) as FrameLayout
                 initial = poster.getChildAt(0) as TextView
                 iv = poster.getChildAt(1) as ImageView
                 remarksBar = poster.getChildAt(2) as TextView
                 nameBar = cell.getChildAt(1) as TextView
+            } else {
+                cell = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = Ui.round(0x59000000, 14, this@MainActivity)
+                    clipToOutline = true
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: android.graphics.Outline) {
+                            o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat())
+                        }
+                    }
+                }
+                poster = FrameLayout(this@MainActivity).apply {
+                    // 读屏说明挂在整格上,海报/占位字/备注不再逐个念
+                    importantForAccessibility =
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                initial = TextView(this@MainActivity).apply {
+                    gravity = Gravity.CENTER; textSize = 44f
+                    setTextColor(Color.WHITE)
+                    setTypeface(typeface, Typeface.BOLD)
+                    layoutParams = FrameLayout.LayoutParams(-1, -1)
+                }
+                iv = ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    layoutParams = FrameLayout.LayoutParams(-1, -1)
+                }
+                // 备注(集数/年份等)小字条:照截图压海报左下,浅紫底深紫字
+                remarksBar = TextView(this@MainActivity).apply {
+                    maxLines = 1; textSize = 11f
+                    setTextColor(Color.parseColor("#4527A0"))
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    background = GradientDrawable().apply {
+                        setColor(0xD9C5CAE9.toInt())
+                        cornerRadii = floatArrayOf(0f, 0f,
+                            dp(8).toFloat(), dp(8).toFloat(), 0f, 0f, 0f, 0f)
+                    }
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(
+                        -2, -2, Gravity.BOTTOM or Gravity.LEFT)
+                }
+                poster.addView(initial); poster.addView(iv); poster.addView(remarksBar)
+                nameBar = TextView(this@MainActivity).apply {
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(8), 0, dp(8), 0)
+                    includeFontPadding = false
+                    importantForAccessibility =
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                cell.addView(poster); cell.addView(nameBar)
             }
             // 列数设置(小4/中3/大2)联动:卡高随列宽走,回收格也按新尺寸重排
             val totalH = posterH + nameH
-            val lp = cell.layoutParams as? RecyclerView.LayoutParams
+            val lp = cell.layoutParams as? AbsListView.LayoutParams
             if (lp == null || lp.height != totalH)
-                cell.layoutParams = RecyclerView.LayoutParams(-1, totalH)
+                cell.layoutParams = AbsListView.LayoutParams(-1, totalH)
             val plp = poster.layoutParams as? LinearLayout.LayoutParams
             if (plp == null || plp.height != posterH)
                 poster.layoutParams = LinearLayout.LayoutParams(-1, posterH)
@@ -2347,7 +2351,6 @@ class MainActivity : Activity() {
             val remarksMaxW = (colW * 0.88f).toInt()
             if (remarksBar.maxWidth != remarksMaxW)
                 remarksBar.maxWidth = remarksMaxW // 同值不重设,免得白触发重排
-            cell.setOnClickListener { openVod(pos) }
             val vod = items[pos]
             val name = vod.optString("vod_name")
             val remarks = vod.optString("vod_remarks")
