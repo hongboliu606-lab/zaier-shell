@@ -89,15 +89,14 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             layoutParams = LayoutParams(dp(42), dp(46))
             setOnClickListener { cb.onHome() }
         })
-        // 普通搜索按钮(爸爸定版:去掉崽搜Ai搜,点搜索才开始搜;
-        // 按下面全局/本源开关的范围搜,不再强制全局)
-        top.addView(Ui.chip(context, "搜索", true).apply {
+        // 崽搜Ai搜原位置改搜索记录入口(爸爸定版):点开看记录,
+        // 点一条记录直接搜;再点一次回结果。搜索按钮挪到下面进度行右端。
+        top.addView(Ui.chip(context, "记录").apply {
             textSize = 16f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(18), dp(9), dp(18), dp(9))
+            setPadding(dp(16), dp(9), dp(16), dp(9))
             layoutParams = LayoutParams(-2, -2)
-            contentDescription = "搜索"
-            setOnClickListener { submit() }
+            contentDescription = "搜索记录"
+            setOnClickListener { toggleHistory() }
         })
         addView(top)
 
@@ -142,6 +141,15 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             setOnClickListener { cb.onStop() }
         }
         progRow.addView(stopBtn)
+        // 普通搜索按钮:输入完点它才搜,按全局/本源开关范围
+        progRow.addView(Ui.chip(context, "搜索", true).apply {
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
+            contentDescription = "搜索"
+            setOnClickListener { submit() }
+        })
         addView(progRow)
         progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100; progress = 0; visibility = GONE
@@ -487,12 +495,30 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         }
     }
 
-    private fun showIdle() {
-        if (searchingNow) return
+    /** 记录入口:点开看搜索记录(点一条直接搜),再点回结果列表。 */
+    private fun toggleHistory() {
+        if (idleScroll.visibility == VISIBLE && items.isNotEmpty()) {
+            idleScroll.visibility = GONE
+            emptyTv.visibility = GONE; resultRow.visibility = VISIBLE
+            return
+        }
+        showIdle(force = true)
+    }
+
+    private fun showIdle(force: Boolean = false) {
+        if (searchingNow && !force) return
         resultRow.visibility = GONE; emptyTv.visibility = GONE
         idleScroll.visibility = VISIBLE
         idleBox.removeAllViews()
         val history = historyList()
+        if (history.isEmpty()) {
+            sectionTitle(Ui.t(context, "历史"))
+            idleBox.addView(TextView(context).apply {
+                text = "还没有搜索记录"; textSize = 14f
+                setTextColor(0xCCFFFFFF.toInt())
+                setPadding(dp(6), dp(4), dp(6), dp(8))
+            })
+        }
         if (history.isNotEmpty()) {
             sectionTitle(Ui.t(context, "历史"), Ui.t(context, "清空")) {
                 prefs().edit().remove("search_history").apply(); showIdle()
