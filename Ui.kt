@@ -150,8 +150,11 @@ object Ui {
     var theme: Theme = THEMES[0]
         private set
 
-    /** 从 SharedPreferences "zaier" 的 theme 键加载当前主题,各页面 onCreate 先调。 */
+    /** 从 SharedPreferences "zaier" 的 theme 键加载当前主题,各页面 onCreate 先调。
+     *  顺手装崩溃日志(幂等):主页/详情/直播/设置等页都走这里,
+     *  等于全 App 入口,不用改 MainActivity 也能在主页崩时留日志。 */
     fun loadTheme(ctx: Context): Theme {
+        CrashLog.install(ctx)
         val key = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getString("theme", "teal")
         theme = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
@@ -311,7 +314,76 @@ object Ui {
         "语音翻译" to "Voice Translate", "字幕翻译" to "Subtitle Translate",
         "关闭全部" to "Turn All Off",
         "下拉刷新(主页顶部下拉刷新当前分类)" to "Pull to refresh home",
-        "网格是普通海报墙,影院是全屏大海报+三排小海报" to "Grid wall / Cinema full-screen poster"
+        "网格是普通海报墙,影院是全屏大海报+三排小海报" to "Grid wall / Cinema full-screen poster",
+        // ---- 设置页主要行/板块/按钮(长说明文字仍中文,语言设置里已直说) ----
+        "模式切换" to "Home Mode", "影视模式" to "Movies Mode",
+        "影院模式" to "Cinema Mode",
+        "影视模式是普通海报墙,影院模式是全屏大海报+三排小海报,和底栏同步" to
+            "Movies = poster wall, Cinema = full-screen poster + 3 rows",
+        "壁纸透明度" to "Wallpaper Opacity",
+        "数字越小壁纸越淡,100%是不透明(没设壁纸图时看不出变化)" to
+            "Lower = fainter wallpaper, 100% = opaque",
+        "中文" to "Chinese", "日语" to "Japanese", "英语" to "English (voice)",
+        "韩语" to "Korean",
+        "界面语言(源站剧名/分类不翻;长说明文字仍是中文)" to
+            "UI language (source titles stay as-is; long descriptions remain in Chinese)",
+        "只保留壳,接口/历史/收藏/设置/缓存全清,点之前先确认" to
+            "Keep only the shell; sources/history/favorites/settings/cache cleared",
+        "清空观看历史" to "Clear Watch History",
+        "导出备份" to "Export Backup", "导入恢复" to "Import / Restore",
+        "导出崩溃日志" to "Export Crash Log", "崩溃日志" to "Crash Log",
+        "还没有崩溃日志" to "No crash log yet",
+        "崩溃日志已导出" to "Crash log exported",
+        "备份已导出" to "Backup exported",
+        "备份已导出(已加密)" to "Backup exported (encrypted)",
+        "恢复成功,返回首页重新加载" to "Restored, reloading home",
+        "密码不对,备份没恢复" to "Wrong password, backup not restored",
+        "设置备份密码" to "Set Backup Password",
+        "留空=不加密(明文JSON);设了密码,导入时必须输对,忘了找不回" to
+            "Empty = plain JSON. With a password, import needs it; no recovery if forgotten",
+        "再输一次确认" to "Enter again to confirm",
+        "两次密码不一样" to "Passwords do not match",
+        "输入备份密码" to "Enter Backup Password",
+        "这个备份设了密码,输对才能恢复" to "This backup is password-protected",
+        "清除缓存" to "Clear Cache", "检查更新" to "Check Updates",
+        "启动时自动检查" to "Auto-check on launch",
+        "缓存占用计算中…" to "Calculating cache…", "合计" to "Total",
+        "播放缓存(封顶64MB)" to "Playback cache (64MB cap)",
+        "海报图片缓存(磁盘封顶96MB)" to "Poster cache (96MB disk cap)",
+        "其他缓存" to "Other cache", "py/js 源缓存" to "py/js source cache",
+        "jar 缓存" to "jar cache", "更新包缓存" to "Update package cache",
+        "总缓存封顶248MB(海报磁盘96MB),超了自动清最旧的;清除不影响收藏、历史、接口和主题" to
+            "Total cache cap 248MB (posters 96MB on disk); oldest cleared first",
+        "保存并加载" to "Save & Load", "保存并生效" to "Save & Apply",
+        "测试" to "Test", "播放" to "Play", "删除" to "Delete",
+        "开始批量检测" to "Start Batch Check",
+        "导入.py文件" to "Import .py file", "导入.py文件夹" to "Import .py folder",
+        "导入JS包" to "Import JS package", "批量导入JS包" to "Batch import JS",
+        "本地源导入(自己加源)" to "Local Import (add your own)",
+        "还没有导入本地源" to "No local sources imported yet",
+        "OCR 选图识字" to "OCR pick image", "清理 Jar 缓存" to "Clear Jar Cache",
+        "壳子代理" to "App Proxy",
+        "直连优先:开(点关)" to "Direct First: On (tap to turn off)",
+        "直连优先:关(点开)" to "Direct First: Off (tap to turn on)",
+        "开:不走系统代理、DoH 解析、连接重置自动重试换镜像;关:跟随系统代理。下方可填壳子自己的代理。" to
+            "On: bypass system proxy, DoH DNS, auto-retry via mirrors. Off: follow system proxy",
+        "语音/字幕翻译" to "Voice/Subtitle Translate",
+        "语音/字幕翻译(先放着)" to "Voice/Subtitle Translate (parked)",
+        "语音/字幕翻译插件" to "Voice/Subtitle Translate Plugin",
+        "语音/字幕翻译插件(先放着)" to "Voice/Subtitle Translate Plugin (parked)",
+        "Python 插件" to "Python Plugin", "JS 插件" to "JS Plugin",
+        "Jar 插件" to "Jar Plugin", "NodeJS 插件" to "NodeJS Plugin",
+        "MPV 插件" to "MPV Plugin", "QuickJS 插件" to "QuickJS Plugin",
+        "OCR 插件" to "OCR Plugin", "二维码插件" to "QR Code Plugin",
+        "统计中…" to "Counting…",
+        "壁纸已刷新" to "Wallpaper refreshed", "刷新壁纸" to "Refresh wallpaper",
+        "刷新" to "Refresh", "导入文件" to "Import file",
+        "留空则用接口 lives 字段" to "Empty = use source lives",
+        "点输入框里的📂导入本地接口文件" to "Tap 📂 in the box to import a local source file",
+        "点输入框里的📂导入本地直播文件,留空用接口 lives" to
+            "Tap 📂 to import a local live file; empty = source lives",
+        "来源:" to "From: ", "搜索失败" to "Search failed",
+        "没搜到" to "No results"
     )
 
     /** 翻界面文字:中文模式原样;英文模式查词典+常见前缀,查不到原样。 */
@@ -327,6 +399,15 @@ object Ui {
         Regex("^线路(\\d+)$").find(s)?.let { return "Line ${it.groupValues[1]}" }
         Regex("^(\\d+)秒$").find(s)?.let { return "${it.groupValues[1]}s" }
         Regex("^共(\\d+)集$").find(s)?.let { return "${it.groupValues[1]} eps" }
+        Regex("^(\\d+)条$").find(s)?.let { return "${it.groupValues[1]} items" }
+        Regex("^(\\d+) 个下载中$").find(s)?.let {
+            return "${it.groupValues[1]} downloading" }
+        Regex("^全部 \\((\\d+)\\)$").find(s)?.let {
+            return "All (${it.groupValues[1]})" }
+        Regex("^直连优先开关\\(现在(开|关)\\)$").find(s)?.let {
+            return "Direct First (now ${if (it.groupValues[1] == "开") "On" else "Off"})" }
+        Regex("^崩溃日志保留最近(\\d+)次,共 (\\d+) 条;导出成文本文件存到你选的位置$").find(s)?.let {
+            return "Crash logs: last ${it.groupValues[1]} kept, ${it.groupValues[2]} now; export as text" }
         for ((zh, en) in listOf("倍速" to "Speed ", "内核" to "Kernel ",
                 "解码" to "Decode ", "画幅" to "Aspect ",
                 "正在播放 " to "Playing ", "站源：" to "Source: ",
@@ -631,5 +712,132 @@ object Ui {
         }
         return if (mime == null) MediaItem.fromUri(url)
         else MediaItem.Builder().setUri(url).setMimeType(mime).build()
+    }
+}
+
+/**
+ * 备份可选密码加密(纯逻辑,不碰 Android,可单测):
+ * PBKDF2-HMAC-SHA256(手写实现:系统 PBKDF2WithHmacSHA256 要安卓8+,
+ * minSdk 24 的老机器没有;手写用 Mac HmacSHA256,全版本一致,
+ * 密码按 UTF-8 字节)+ AES-256-GCM(随机盐16B+随机IV12B,标记头做 AAD)。
+ * 文件格式(文本,三行):
+ *   ZAIBO-BACKUP-ENC-V1   <- 标记头,导入靠它识别加密备份
+ *   120000                <- PBKDF2 迭代次数
+ *   <Base64(盐|IV|密文)>
+ * 没设密码时导出照旧明文 JSON,旧明文备份导入不受影响。
+ * Base64 自己写:java.util.Base64 要安卓8+,android.util.Base64 单测里是空壳。
+ */
+object BackupCrypto {
+    const val MARKER = "ZAIBO-BACKUP-ENC-V1"
+    const val ITERATIONS = 120_000
+    private const val SALT_LEN = 16
+    private const val IV_LEN = 12
+    private const val KEY_LEN = 32 // AES-256
+
+    fun isEncrypted(text: String): Boolean =
+        text.trimStart().startsWith(MARKER)
+
+    fun encrypt(plain: String, password: String): String {
+        require(password.isNotEmpty()) { "密码不能为空" }
+        val rnd = java.security.SecureRandom()
+        val salt = ByteArray(SALT_LEN).also { rnd.nextBytes(it) }
+        val iv = ByteArray(IV_LEN).also { rnd.nextBytes(it) }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(
+                pbkdf2(password, salt, ITERATIONS), "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, iv))
+        cipher.updateAAD(MARKER.toByteArray(Charsets.UTF_8))
+        val body = salt + iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return MARKER + "\n" + ITERATIONS + "\n" + b64Encode(body) + "\n"
+    }
+
+    /**
+     * 解密。格式坏了抛 IllegalArgumentException;
+     * 密码不对/内容被改抛 AEADBadTagException(GCM 校验不过),调用方分开提示。
+     */
+    fun decrypt(text: String, password: String): String {
+        val lines = text.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
+        require(lines.size >= 3 && lines[0] == MARKER) { "不是加密备份文件" }
+        val iterations = lines[1].toIntOrNull()
+        // 迭代次数设上下限:防有人拿改过的文件让导入卡死半天
+        require(iterations != null && iterations in 10_000..2_000_000) {
+            "加密备份文件损坏(迭代次数不对)" }
+        val body = try {
+            b64Decode(lines.drop(2).joinToString(""))
+        } catch (e: Exception) {
+            throw IllegalArgumentException("加密备份文件损坏(编码不对)")
+        }
+        require(body.size > SALT_LEN + IV_LEN + 16) { "加密备份文件损坏(太短)" }
+        val salt = body.copyOfRange(0, SALT_LEN)
+        val iv = body.copyOfRange(SALT_LEN, SALT_LEN + IV_LEN)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(
+                pbkdf2(password, salt, iterations!!), "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, iv))
+        cipher.updateAAD(MARKER.toByteArray(Charsets.UTF_8))
+        return String(cipher.doFinal(
+            body.copyOfRange(SALT_LEN + IV_LEN, body.size)), Charsets.UTF_8)
+    }
+
+    /** PBKDF2-HMAC-SHA256,派生 KEY_LEN 字节(=SHA256 输出长,只需一块)。 */
+    private fun pbkdf2(password: String, salt: ByteArray, iterations: Int): ByteArray {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(
+            password.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        // U1 = HMAC(密码, 盐 || INT32_BE(1));之后 Ui = HMAC(密码, Ui-1),全部异或
+        var u = mac.doFinal(salt + byteArrayOf(0, 0, 0, 1))
+        val out = u.copyOf()
+        repeat(iterations - 1) {
+            u = mac.doFinal(u)
+            for (i in out.indices) out[i] = (out[i].toInt() xor u[i].toInt()).toByte()
+        }
+        return out.copyOf(KEY_LEN)
+    }
+
+    private val B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private fun b64Encode(data: ByteArray): String {
+        val sb = StringBuilder((data.size + 2) / 3 * 4)
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xFF
+            val b1 = if (i + 1 < data.size) data[i + 1].toInt() and 0xFF else 0
+            val b2 = if (i + 2 < data.size) data[i + 2].toInt() and 0xFF else 0
+            sb.append(B64[b0 shr 2])
+            sb.append(B64[((b0 and 3) shl 4) or (b1 shr 4)])
+            sb.append(if (i + 1 < data.size) B64[((b1 and 15) shl 2) or (b2 shr 6)] else '=')
+            sb.append(if (i + 2 < data.size) B64[b2 and 63] else '=')
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    private fun b64Decode(s: String): ByteArray {
+        val clean = s.filter { !it.isWhitespace() }
+        require(clean.length % 4 == 0) { "base64 长度不对" }
+        val rev = IntArray(128) { -1 }
+        for (i in B64.indices) rev[B64[i].code] = i
+        val out = java.io.ByteArrayOutputStream(clean.length / 4 * 3)
+        var i = 0
+        while (i < clean.length) {
+            val pad = when {
+                clean[i + 3] == '=' && clean[i + 2] == '=' -> 2
+                clean[i + 3] == '=' -> 1
+                else -> 0
+            }
+            fun v(c: Char): Int {
+                if (c == '=') return 0
+                require(c.code < 128 && rev[c.code] >= 0) { "base64 字符不对" }
+                return rev[c.code]
+            }
+            val n = (v(clean[i]) shl 18) or (v(clean[i + 1]) shl 12) or
+                (v(clean[i + 2]) shl 6) or v(clean[i + 3])
+            out.write(n shr 16 and 0xFF)
+            if (pad < 2) out.write(n shr 8 and 0xFF)
+            if (pad < 1) out.write(n and 0xFF)
+            i += 4
+        }
+        return out.toByteArray()
     }
 }
