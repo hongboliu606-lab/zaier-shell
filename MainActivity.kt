@@ -699,6 +699,10 @@ class MainActivity : Activity() {
             // 网格主页点哪个海报直接进哪个详情
             openVod(pos)
         }
+        grid.setOnItemLongClickListener { _, _, pos, _ ->
+            // 爸爸定版:长按剧名/海报显示所有能播的源,进详情自动弹手动选源
+            openVod(pos, manualPicker = true); true
+        }
         if (configUrl.isEmpty() && LocalSources.count(this) == 0) {
             siteNameTv.text = Ui.t(this, "未设置接口")
             status.text = "请先填接口地址"
@@ -707,12 +711,12 @@ class MainActivity : Activity() {
     }
 
     /** 点海报进详情(网格与大图主页共用):全局搜索结果带各自站点信息,普通列表用当前站。 */
-    private fun openVod(pos: Int) {
+    private fun openVod(pos: Int, manualPicker: Boolean = false) {
         val vod = items.getOrNull(pos) ?: return
-        openVodItem(vod)
+        openVodItem(vod, manualPicker)
     }
 
-    private fun openVodItem(vod: JSONObject) {
+    private fun openVodItem(vod: JSONObject, manualPicker: Boolean = false) {
         // 全局搜索结果带各自站点信息;普通列表用当前站
         val itemKey = vod.optString("_siteKey").ifEmpty { curKey }
         val itemSiteName = vod.optString("_siteName")
@@ -736,6 +740,7 @@ class MainActivity : Activity() {
                 putExtra("apiUrl", itemApi)
                 putExtra("ext", itemExt)
                 putExtra("pic", vod.optString("vod_pic"))
+                putExtra("manualPicker", manualPicker)
             })
         }
         if (itemKey == curKey || itemApi.isEmpty()) openDetail()
