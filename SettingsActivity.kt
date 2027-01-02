@@ -2618,16 +2618,22 @@ class SettingsActivity : Activity() {
         val disabled = prefs().getBoolean("plugin_disabled_" + info.key, false)
         val latest = pluginLatest[info.key]
         val items = arrayOf(
-            if (latest != null) "⬆️ 更新插件(有新版 $latest)" else "更新插件",
-            if (!installed) "移除插件(未接入,没得移除)"
-            else if (disabled) "重新启用插件" else "移除插件(停用+清理数据)")
-        android.app.AlertDialog.Builder(this)
+            if (latest != null) "⬆️ 更新插件(有新版 $latest)" else "更新插件")
+        // 爸爸定版:底部「移除 取消」两按钮并排,移除在取消前面,字体对等
+        val dlg = android.app.AlertDialog.Builder(this)
             .setTitle(name + (info.current?.let { " · 当前 $it" } ?: ""))
-            .setItems(items) { _, which ->
-                if (which == 0) updatePlugin(name, info)
-                else removePlugin(name, info, installed, disabled)
+            .setItems(items) { _, _ -> updatePlugin(name, info) }
+            .setNeutralButton(
+                if (installed && disabled) "重新启用" else "移除") { _, _ ->
+                removePlugin(name, info, installed, disabled)
             }
-            .setNegativeButton("取消", null).show()
+            .setNegativeButton("取消", null).create()
+        dlg.show()
+        // 移除/取消两按钮字体大小一致
+        for (which in intArrayOf(android.content.DialogInterface.BUTTON_NEUTRAL,
+                android.content.DialogInterface.BUTTON_NEGATIVE)) {
+            dlg.getButton(which)?.textSize = 16f
+        }
     }
 
     private fun updatePlugin(name: String, info: PluginInfo) {
