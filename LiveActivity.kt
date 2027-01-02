@@ -663,6 +663,7 @@ class LiveActivity : Activity() {
     /** 换台预加载:当前台出画面后,后台先拉上一台/下一台的清单,
      *  暖好 DNS/连接,真换台时首帧快一截。只拉清单不拉分片,不抢带宽。 */
     private fun preloadAdjacent() {
+        if (Ui.preloadMode(this) == "off") return
         if (channels.size < 2 || curIndex < 0) return
         val targets = listOf(
             channels[(curIndex + 1) % channels.size],
