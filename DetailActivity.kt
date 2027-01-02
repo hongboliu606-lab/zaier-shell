@@ -199,7 +199,7 @@ class DetailActivity : Activity() {
         detailRoot = root
         // 顶部内嵌播放器 16:9 黑底 + 右下角全屏按钮
         playerBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        playerView = PlayerView(this).apply {
+        playerView = Ui.playerView(this).apply {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             useController = false
         }
