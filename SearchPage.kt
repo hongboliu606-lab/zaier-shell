@@ -55,6 +55,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     private var suppressWatch = false
     private var pendingSearch: Runnable? = null
     private var searchingNow = false
+    private var curKw = "" // 本轮关键词:结果按它排精准度/去无关
 
     /** 紫粉渐变+金边胶囊(照截图 Ai搜/语音钮)。 */
     private fun gradientCapsule(radiusDp: Int) = GradientDrawable(
@@ -251,43 +252,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         if (autoSearch) submit()
     }
 
-    /** 清掉本页所有延时任务(边打边搜的800ms、弹键盘的120ms):
-     *  关页/搜索结束/销毁都走这里,免得回调摸已关的页面。handler 本身可复用。 */
-    private fun clearHandler() {
-        handler.removeCallbacksAndMessages(null)
-        pendingSearch = null
-    }
-
-    /**
-     * 彻底清理:主页销毁时本页脱离窗口会自动调(onDetachedFromWindow),
-     * 主页那边不用改。清 handler、停搜索标记、放掉结果列表占的内存。
-     * 幂等,重复调没事;之后再 open() 仍能用(handler/控件都还在)。
-     */
-    fun destroy() {
-        clearHandler()
-        searchingNow = false
-        visibility = GONE
-        items.clear(); filtered = emptyList(); filterSite = null
-        filterViews.clear()
-        if (::filterBox.isInitialized) filterBox.removeAllViews()
-        if (::adapter.isInitialized) adapter.notifyDataSetChanged()
-        if (::edit.isInitialized) {
-            try {
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                    as? android.view.inputmethod.InputMethodManager
-                imm?.hideSoftInputFromWindow(edit.windowToken, 0)
-            } catch (e: Exception) { }
-            edit.clearFocus()
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        destroy() // 主页 onDestroy 时搜索页跟着脱离窗口,在这里收尾
-        super.onDetachedFromWindow()
-    }
-
     fun close() {
-        clearHandler()
+        pendingSearch?.let { handler.removeCallbacks(it) }
         visibility = GONE
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager
@@ -297,6 +263,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     /** 开始一轮搜索:清旧结果,进度归零,切到结果页。 */
     fun beginSearch(kw: String) {
+        curKw = kw.trim()
         items.clear(); filtered = emptyList(); filterSite = null
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
@@ -310,12 +277,78 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         updateFilters()
     }
 
-    /** 流式追加一批结果(某个站刚搜完)。 */
-    fun addResults(listIn: List<JSONObject>) {
+    /** 流式追加一批结果(某个站刚搜完)。refreshUi=false 时只收结果
+     *  不刷界面(全局搜索节流刷新用),但精准过滤/排序照做,
+     *  这样进度条数也是过滤后的真条数。 */
+    fun addResults(listIn: List<JSONObject>, refreshUi: Boolean = true) {
         if (listIn.isEmpty()) return
         items.addAll(listIn)
+        pruneAndSort()
+        if (!refreshUi) return
         refreshFiltered(); updateFilters()
         adapter.notifyDataSetChanged()
+    }
+
+    /** 归一化:小写、去空格标点符号,只留字/数字,比对不受写法影响。 */
+    private fun norm(s: String): String =
+        s.lowercase().filter { it.isLetterOrDigit() }
+
+    /** 精准分(爸爸:搜索精准一些):完全同名最高,其次开头就是、
+     *  包含关键词、分词全中、演职员/类型命中、字序对上、沾大半;
+     *  0 分=无关,去掉不显示。 */
+    private fun matchScore(vod: JSONObject): Int {
+        val kw = norm(curKw)
+        if (kw.isEmpty()) return 1
+        val title = norm(vod.optString("vod_name"))
+        if (title.isEmpty()) return 0
+        if (title == kw) return 100
+        if (title.startsWith(kw)) return 90
+        if (title.contains(kw)) return 80
+        // 分词全中:关键词带空格/标点拆开,每段都在标题里
+        val parts = curKw.split(Regex("[\\s,，、:：;；/\\\\|·\\-]+"))
+            .map { norm(it) }.filter { it.isNotEmpty() }
+        if (parts.size > 1 && parts.all { title.contains(it) }) return 70
+        // 按演员/导演/类型搜的:标题没有但这些字段命中,算相关
+        val extra = norm(vod.optString("vod_actor") +
+            vod.optString("vod_director") + vod.optString("type_name"))
+        if (extra.contains(kw)) return 60
+        // 字序对上(中间少字/隔字):关键词的字按顺序都在标题里
+        var i = 0
+        for (c in title) if (i < kw.length && c == kw[i]) i++
+        if (i == kw.length) return 50
+        // 沾大半:最长连续相同段占关键词六成以上(源站标题写错字时)
+        if (kw.length >= 3) {
+            var best = 0
+            for (a in kw.indices) for (b in title.indices) {
+                var n = 0
+                while (a + n < kw.length && b + n < title.length &&
+                    kw[a + n] == title[b + n]) n++
+                if (n > best) best = n
+            }
+            if (best >= 2 && best * 10 >= kw.length * 6) return 40
+        }
+        return 0
+    }
+
+    /** 去无关+同站重复,按精准分排:同名在最前,同分标题短的靠前
+     *  (更接近原名),再同分保持搜到的先后(稳定排序不乱跳)。 */
+    private fun pruneAndSort() {
+        if (curKw.isEmpty()) return
+        val seen = HashSet<String>()
+        val scored = items.mapNotNull { vod ->
+            val score = matchScore(vod)
+            if (score == 0) null else vod to score
+        }.filter { (vod, _) ->
+            val id = vod.optString("vod_id")
+            val key = siteOf(vod) + "|" +
+                if (id.isNotEmpty()) id else norm(vod.optString("vod_name"))
+            seen.add(key)
+        }
+        items.clear()
+        items.addAll(scored.sortedWith(
+            compareByDescending<Pair<JSONObject, Int>> { it.second }
+                .thenBy { norm(it.first.optString("vod_name")).length }
+        ).map { it.first })
     }
 
     fun notifyResults() {
@@ -350,7 +383,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                 }
             }.also { filterBox.addView(it) }
         }
-        ensure("").text = Ui.t(context, "全部 (${items.size})")
+        ensure("").text = "全部 (${items.size})"
         for ((site, n) in counts) ensure(site).text = "$site ($n)"
         // 旧站不在本轮结果里就藏起来
         for ((key, tv) in filterViews) {
@@ -372,7 +405,6 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             progress.max = total; progress.progress = done
         }
         statusTv.text = if (done >= total) {
-            clearHandler()
             searchingNow = false; stopBtn.visibility = GONE
             progress.visibility = GONE
             if (count == 0) {
@@ -386,15 +418,15 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     /** 本源搜索(单站)完成/失败。 */
     fun finishLocal(kw: String, count: Int, error: String?) {
-        clearHandler() // 搜索已结束,别让边打边搜的延时任务再触发一轮
         searchingNow = false; stopBtn.visibility = GONE; progress.visibility = GONE
         if (error != null) {
             statusTv.text = "搜索失败: $error"
             resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
             emptyTv.text = "搜索失败\n$error"
         } else {
-            statusTv.text = "搜索「$kw」· $count 条"
-            if (count == 0) {
+            // 条数按精准过滤后算,和列表里看到的一致
+            statusTv.text = "搜索「$kw」· ${items.size} 条"
+            if (items.isEmpty()) {
                 resultRow.visibility = GONE; emptyTv.visibility = VISIBLE
                 emptyTv.text = "本源没搜到「$kw」\n切到全局再试试"
             }
@@ -402,7 +434,6 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     }
 
     fun stopped() {
-        clearHandler()
         searchingNow = false; stopBtn.visibility = GONE; progress.visibility = GONE
         statusTv.text = "已停止 · 共 ${items.size} 条"
     }
@@ -556,7 +587,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             h.initial.setBackgroundColor(
                 palette[kotlin.math.abs(name.hashCode()) % palette.size])
             h.title.text = name
-            h.sub.text = Ui.t(context, "来源:") + siteOf(vod)
+            h.sub.text = "来源:${siteOf(vod)}"
             val extra = listOf(vod.optString("vod_remarks"),
                 vod.optString("vod_year"), vod.optString("vod_area"))
                 .filter { it.isNotBlank() }.distinct().joinToString(" · ")
