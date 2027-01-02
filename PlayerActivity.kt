@@ -808,9 +808,10 @@ class PlayerActivity : Activity() {
             insets
         }
         hint = TextView(this).apply {
+            // 爸爸定版:快进/滑屏快进提示去掉底色,只留图标文字(加描边影看得清)
             setTextColor(Color.WHITE); textSize = 20f
-            setBackgroundColor(0x88000000.toInt())
-            setPadding(d(36), d(18), d(36), d(18))
+            setShadowLayer(6f, 0f, 2f, 0xCC000000.toInt())
+            setPadding(d(12), d(6), d(12), d(6))
             visibility = View.GONE
         }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -924,7 +925,8 @@ class PlayerActivity : Activity() {
                         if (dur <= 0) return false
                         val delta = (dx / root.width * 180_000).toLong()
                         seekTarget = (seekStartPos + delta).coerceIn(0L, dur)
-                        showHint("${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
+                        showHint("${if (delta >= 0) "⏩" else "⏪"} " +
+                            "${PlayerBar.fmt(seekTarget)} / ${PlayerBar.fmt(dur)}  " +
                             "${if (delta >= 0) "+" else ""}${delta / 1000}s")
                         return true
                     }
@@ -3138,8 +3140,13 @@ class PlayerActivity : Activity() {
                                 val lines = result.textBlocks.flatMap { it.lines }
                                     .map { it.text.trim() }
                                     .filter { ln ->
-                                        ln.length >= 2 &&
-                                            ln.count { it.isLetter() } >= 2
+                                        // 滤水印网址/纯符号/画面杂字,只留像字幕的行
+                                        val letters = ln.count { it.isLetter() }
+                                        ln.length >= 3 && letters >= 3 &&
+                                            letters * 2 >= ln.length &&
+                                            !ln.contains("http", true) &&
+                                            !ln.contains("www.", true) &&
+                                            !ln.contains(".com", true)
                                     }
                                 val text = lines.joinToString(" ")
                                     .replace(Regex("\\s+"), " ").trim()
@@ -3150,12 +3157,15 @@ class PlayerActivity : Activity() {
                                 if (cjk > 0 && kana == 0 &&
                                     cjk >= text.count { it.isLetter() } / 2)
                                     return@addOnSuccessListener
-                                lastOcrText = text
+                                // 翻成功才记下:以前先记后翻,翻失败这句
+                                // 就再也不重试,一直英文没中文(爸爸反馈)
                                 VoiceTranslate.translateText(
                                     this@PlayerActivity, text) { zh ->
-                                    if (VoiceTranslate.isSubOn(this@PlayerActivity) &&
-                                        zh.isNotBlank() && zh != text)
-                                        showTransSub(zh)
+                                    if (zh.isNotBlank() && zh != text) {
+                                        lastOcrText = text
+                                        if (VoiceTranslate.isSubOn(this@PlayerActivity))
+                                            showTransSub(zh)
+                                    }
                                 }
                             }
                             .addOnFailureListener { ocrBusy = false; bmp.recycle() }
