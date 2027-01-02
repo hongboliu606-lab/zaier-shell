@@ -25,7 +25,7 @@ jobs:
           mv proguard-rules.pro app/proguard-rules.pro 2>/dev/null || true
           mkdir -p app/src/main/res/xml; mv file_paths.xml app/src/main/res/xml/ 2>/dev/null || true
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do mkdir -p app/src/main/res/mipmap-$d; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher.png 2>/dev/null || true; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher_round.png 2>/dev/null || true; done
-          printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\nkotlin.code.style=official\nandroid.suppressUnsupportedCompileSdk=37\n' > gradle.properties
+          printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\nkotlin.code.style=official\nandroid.builtInKotlin=false\nandroid.newDsl=false\n' > gradle.properties
           ls -l zaier.keystore
           find . -type f | sort
       - uses: actions/setup-java@v4
@@ -37,7 +37,7 @@ jobs:
           python-version: '3.11'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.3.1'
       - name: 装 Android 37 平台(MPV 1.1 要求 compileSdk 37)
         run: |
           SDKM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
