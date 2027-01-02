@@ -61,6 +61,7 @@ class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private var ijk: IjkMediaPlayer? = null
     private var mpvOn = false
+    private var mpv: MPVLib? = null
     private var kernel = "exo"   // exo / ijk / mpv
     private lateinit var ijkSurface: SurfaceView
     private var ijkVideoW = 0
@@ -106,8 +107,8 @@ class PlayerActivity : Activity() {
                 "ijk" -> try { ijk?.videoOutputFramesPerSecond ?: 0f }
                     catch (e: Exception) { 0f }
                 "mpv" -> try {
-                    (MPVLib.getPropertyString("estimated-vf-fps")
-                        ?: MPVLib.getPropertyString("container-fps")
+                    (mpv?.getPropertyString("estimated-vf-fps")
+                        ?: mpv?.getPropertyString("container-fps")
                         ?: "").toFloatOrNull() ?: 0f
                 } catch (e: Exception) { 0f }
                 else -> player?.videoFormat?.frameRate ?: 0f
@@ -380,28 +381,28 @@ class PlayerActivity : Activity() {
 
     private class MpvCtl : PlayCtl {
         override val isPlaying get() = try {
-            MPVLib.getPropertyBoolean("pause") == false &&
-                MPVLib.getPropertyBoolean("idle-active") != true
+            mpv?.getPropertyBoolean("pause") == false &&
+                mpv?.getPropertyBoolean("idle-active") != true
         } catch (e: Exception) { false }
         override val duration get() = try {
-            ((MPVLib.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
+            ((mpv?.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
         } catch (e: Exception) { 0L }
         override val currentPosition get() = try {
-            ((MPVLib.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong()
+            ((mpv?.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong()
         } catch (e: Exception) { 0L }
         override val bufferedPosition get() = try {
             // demuxer-cache-time = 已缓存到的时间点(秒)
-            val t = MPVLib.getPropertyDouble("demuxer-cache-time") ?: -1.0
+            val t = mpv?.getPropertyDouble("demuxer-cache-time") ?: -1.0
             if (t > 0) (t * 1000).toLong() else -1L
         } catch (e: Exception) { -1L }
-        override fun play() { try { MPVLib.setPropertyBoolean("pause", false) } catch (e: Exception) { } }
-        override fun pause() { try { MPVLib.setPropertyBoolean("pause", true) } catch (e: Exception) { } }
+        override fun play() { try { mpv?.setPropertyBoolean("pause", false) } catch (e: Exception) { } }
+        override fun pause() { try { mpv?.setPropertyBoolean("pause", true) } catch (e: Exception) { } }
         override fun seekTo(pos: Long) {
-            try { MPVLib.command(arrayOf("seek", (pos / 1000.0).toString(), "absolute")) }
+            try { mpv?.command(arrayOf("seek", (pos / 1000.0).toString(), "absolute")) }
             catch (e: Exception) { }
         }
         override fun setPlaybackSpeed(s: Float) {
-            try { MPVLib.setPropertyDouble("speed", s.toDouble()) } catch (e: Exception) { }
+            try { mpv?.setPropertyDouble("speed", s.toDouble()) } catch (e: Exception) { }
         }
     }
 
@@ -502,12 +503,12 @@ class PlayerActivity : Activity() {
         ijkSurface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
                 try { ijk?.setSurface(h.surface) } catch (e: Exception) { }
-                try { if (mpvOn) MPVLib.attachSurface(h.surface) } catch (e: Exception) { }
+                try { if (mpvOn) mpv?.attachSurface(h.surface) } catch (e: Exception) { }
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) { }
             override fun surfaceDestroyed(h: SurfaceHolder) {
                 try { ijk?.setSurface(null) } catch (e: Exception) { }
-                try { if (mpvOn) MPVLib.detachSurface() } catch (e: Exception) { }
+                try { if (mpvOn) mpv?.detachSurface() } catch (e: Exception) { }
             }
         })
         danmakuLayer = FrameLayout(this).apply {
@@ -2139,18 +2140,18 @@ class PlayerActivity : Activity() {
     // ---------- MPV 内核(libmpv) ----------
 
     private fun mpvVideoW(): Int = try {
-        if (!mpvOn) 0 else MPVLib.getPropertyInt("dwidth")
-            ?: MPVLib.getPropertyInt("width") ?: 0
+        if (!mpvOn) 0 else mpv?.getPropertyInt("dwidth")
+            ?: mpv?.getPropertyInt("width") ?: 0
     } catch (e: Exception) { 0 }
     private fun mpvVideoH(): Int = try {
-        if (!mpvOn) 0 else MPVLib.getPropertyInt("dheight")
-            ?: MPVLib.getPropertyInt("height") ?: 0
+        if (!mpvOn) 0 else mpv?.getPropertyInt("dheight")
+            ?: mpv?.getPropertyInt("height") ?: 0
     } catch (e: Exception) { 0 }
     private fun curVideoW(): Int = if (kernel == "mpv") mpvVideoW() else ijkVideoW
     private fun curVideoH(): Int = if (kernel == "mpv") mpvVideoH() else ijkVideoH
 
     private fun stopMpv() {
-        if (mpvOn) try { MPVLib.destroy() } catch (e: Exception) { }
+        if (mpvOn) try { mpv?.destroy() } catch (e: Exception) { }; mpv = null
         mpvOn = false
     }
 
@@ -2178,36 +2179,36 @@ class PlayerActivity : Activity() {
         stopMpv()
         try {
             ShellProxy.apply(this)
-            MPVLib.create(applicationContext)
+            mpv = MPVLib.create(applicationContext)
             mpvOn = true
-            MPVLib.setOptionString("gpu-context", "android")
-            MPVLib.setOptionString("hwdec", if (decodeMode == "软解") "no" else "mediacodec")
-            MPVLib.setOptionString("vo", "gpu")
-            MPVLib.setOptionString("force-window", "yes")
-            MPVLib.setOptionString("tls-verify", "no")
-            MPVLib.setOptionString("ytdl", "no")
-            MPVLib.setOptionString("cache", "yes")
-            MPVLib.setOptionString("demuxer-max-bytes", "32MiB")
-            MPVLib.setOptionString("cache-secs", "60")
-            MPVLib.setOptionString("demuxer-readahead-secs", "30")
-            MPVLib.setOptionString("stream-buffer-size", "256KiB")
+            mpv?.setOptionString("gpu-context", "android")
+            mpv?.setOptionString("hwdec", if (decodeMode == "软解") "no" else "mediacodec")
+            mpv?.setOptionString("vo", "gpu")
+            mpv?.setOptionString("force-window", "yes")
+            mpv?.setOptionString("tls-verify", "no")
+            mpv?.setOptionString("ytdl", "no")
+            mpv?.setOptionString("cache", "yes")
+            mpv?.setOptionString("demuxer-max-bytes", "32MiB")
+            mpv?.setOptionString("cache-secs", "60")
+            mpv?.setOptionString("demuxer-readahead-secs", "30")
+            mpv?.setOptionString("stream-buffer-size", "256KiB")
             ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
-                MPVLib.setOptionString("http-proxy", it) }
+                mpv?.setOptionString("http-proxy", it) }
             headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.let {
-                MPVLib.setOptionString("user-agent", it.value) }
+                mpv?.setOptionString("user-agent", it.value) }
             headers.entries.firstOrNull {
                 it.key.equals("Referer", true) || it.key.equals("Referrer", true)
-            }?.let { MPVLib.setOptionString("referrer", it.value) }
+            }?.let { mpv?.setOptionString("referrer", it.value) }
             val extra = headers.entries.filter {
                 !it.key.equals("User-Agent", true) &&
                     !it.key.equals("Referer", true) && it.value.isNotEmpty()
             }
-            if (extra.isNotEmpty()) MPVLib.setOptionString("http-header-fields",
+            if (extra.isNotEmpty()) mpv?.setOptionString("http-header-fields",
                 extra.joinToString(",") { "${it.key}: ${it.value.replace(",", " ")}" })
-            MPVLib.init()
+            mpv?.init()
             if (ijkSurface.holder.surface?.isValid == true)
-                MPVLib.attachSurface(ijkSurface.holder.surface)
-            MPVLib.addObserver(object : MPVLib.EventObserver {
+                mpv?.attachSurface(ijkSurface.holder.surface)
+            mpv?.addObserver(object : MPVLib.EventObserver {
                 override fun eventProperty(property: String) { }
                 override fun eventProperty(property: String, value: Long) { }
                 override fun eventProperty(property: String, value: Double) { }
@@ -2216,15 +2217,15 @@ class PlayerActivity : Activity() {
                 override fun event(eventId: Int) {
                     // MPV_EVENT_END_FILE = 7;eof-reached 为真才是播完
                     if (eventId == 7) handler.post {
-                        val eof = try { MPVLib.getPropertyBoolean("eof-reached") == true }
+                        val eof = try { mpv?.getPropertyBoolean("eof-reached") == true }
                             catch (e: Exception) { false }
                         if (eof) { refreshPlayBtn(); onEnded() }
                     }
                 }
             })
-            if (pos > 0) MPVLib.setOptionString("start", (pos / 1000.0).toString())
-            MPVLib.setPropertyDouble("speed", speed.toDouble())
-            MPVLib.command(arrayOf("loadfile", url))
+            if (pos > 0) mpv?.setOptionString("start", (pos / 1000.0).toString())
+            mpv?.setPropertyDouble("speed", speed.toDouble())
+            mpv?.command(arrayOf("loadfile", url))
             // 自动横竖屏:等视频尺寸出来再判一次
             handler.postDelayed({
                 val w = mpvVideoW(); val h = mpvVideoH()
@@ -2255,7 +2256,7 @@ class PlayerActivity : Activity() {
             lines.add("未在播放")
         } else {
             fun prop(name: String): String = try {
-                MPVLib.getPropertyString(name) ?: ""
+                mpv?.getPropertyString(name) ?: ""
             } catch (e: Exception) { "" }
             val fps = prop("estimated-vf-fps").ifEmpty { prop("container-fps") }
             lines.add("视频: ${mpvVideoW()}×${mpvVideoH()}" +
@@ -2671,7 +2672,7 @@ class PlayerActivity : Activity() {
             }
             "mpv" -> {
                 fun prop(n: String): String = try {
-                    MPVLib.getPropertyString(n) ?: "" } catch (e: Exception) { "" }
+                    mpv?.getPropertyString(n) ?: "" } catch (e: Exception) { "" }
                 if (mpvOn) {
                     prop("video-codec").takeIf { it.isNotEmpty() }
                         ?.let { vCodec = it }
@@ -2679,7 +2680,7 @@ class PlayerActivity : Activity() {
                     prop("container-fps").ifEmpty { prop("estimated-vf-fps") }
                         .takeIf { it.isNotEmpty() }?.let { vFps = "$it fps" }
                     vBitrate = try {
-                        MPVLib.getPropertyInt("video-bitrate")?.toLong() ?: -1L
+                        mpv?.getPropertyInt("video-bitrate")?.toLong() ?: -1L
                     } catch (e: Exception) { -1L }
                     prop("audio-codec").takeIf { it.isNotEmpty() }
                         ?.let { aCodec = it }
@@ -2688,7 +2689,7 @@ class PlayerActivity : Activity() {
                     prop("audio-params/samplerate").takeIf { it.isNotEmpty() }
                         ?.let { aRate = "${it}Hz" }
                     aBitrate = try {
-                        MPVLib.getPropertyInt("audio-bitrate")?.toLong() ?: -1L
+                        mpv?.getPropertyInt("audio-bitrate")?.toLong() ?: -1L
                     } catch (e: Exception) { -1L }
                 }
                 vDecoder = if (decodeMode == "软解") "软解 (FFmpeg)"
@@ -2732,7 +2733,7 @@ class PlayerActivity : Activity() {
         }
         val dropped = when (kernel) {
             "mpv" -> try {
-                (MPVLib.getPropertyInt("frame-drop-count") ?: 0).toLong()
+                (mpv?.getPropertyInt("frame-drop-count") ?: 0).toLong()
             } catch (e: Exception) { -1L }
             "ijk" -> -1L
             else -> droppedFramesTotal
