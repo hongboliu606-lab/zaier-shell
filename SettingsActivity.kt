@@ -2724,9 +2724,8 @@ class SettingsActivity : Activity() {
         return 0
     }
 
-    companion object {
-        // 插件登记:当前版本与官方仓库路径(查更新用),与 build.gradle 对齐
-        private val PLUGIN_INFO = mapOf(
+    // 插件登记:当前版本与官方仓库路径(查更新用),与 build.gradle 对齐
+    private val PLUGIN_INFO = mapOf(
             "Python 插件" to PluginInfo("python", "17.2.0", "com/chaquo/python/gradle"),
             "JS 插件" to PluginInfo("js", null, null),
             "Jar 插件" to PluginInfo("jar", null, null),
@@ -2740,7 +2739,6 @@ class SettingsActivity : Activity() {
             "语音/字幕翻译插件" to PluginInfo("voice", "0.3.75",
                 "com/alphacephei/vosk-android")
         )
-    }
 
     private fun loadPluginStats() {
         val py = pySub ?: return
