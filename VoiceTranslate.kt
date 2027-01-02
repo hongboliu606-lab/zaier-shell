@@ -289,6 +289,10 @@ object VoiceTranslate {
         // 提示只第一次出,记住已提示,不反复弹(爸爸反馈)
         val langs = linkedSetOf(TranslateLanguage.ENGLISH, langOf(ctx).translateLang)
         for (lang in langs) ensureTextModel(lang)
+        // 提前拿必应在线翻译令牌:第一句字幕不用等拿令牌那一趟
+        thread(name = "sub-translate-prewarm") {
+            try { if (bingToken.isEmpty()) fetchBingToken() } catch (e: Exception) { }
+        }
     }
 
     private fun ensureTextModel(lang: String) {
@@ -313,6 +317,8 @@ object VoiceTranslate {
                 .addOnSuccessListener {
                     synchronized(modelDownloading) { modelDownloading.remove(lang) }
                     synchronized(textReady) { textReady.add(lang) }
+                    appCtx?.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+                        ?.edit()?.putBoolean("trans_model_ready_$lang", true)?.apply()
                     if (!modelFailNoted) status("字幕翻译模型已就绪,离线也能翻")
                 }
                 .addOnFailureListener { e ->
@@ -338,6 +344,10 @@ object VoiceTranslate {
             if (v != t) synchronized(transCache) { transCache[key] = v }
             main.post { cb(v) }
         }
+        // 上次已下好模型:直接走离线,不用每开一次先在线翻一句
+        if (appCtx?.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+                ?.getBoolean("trans_model_ready_$lang", false) == true)
+            synchronized(textReady) { textReady.add(lang) }
         // 离线模型没就绪:后台下模型,这句先在线翻,不等、不默默显示英文
         if (!synchronized(textReady) { textReady.contains(lang) }) {
             ensureTextModel(lang)
@@ -369,21 +379,37 @@ object VoiceTranslate {
      *  离线模型下不下来时靠它出中文,不再一直英文。 */
     private fun onlineTranslate(lang: String, t: String, cb: (String?) -> Unit) {
         thread(name = "sub-translate-online") {
-            var zh: String? = null
-            // 必应翻译国内直连可达(实测出中文),放第一顺位;
-            // 谷歌/MyMemory 国内常连不上或限流,只作兜底
-            zh = try { bingTranslate(lang, t) } catch (e: Exception) { null }
-            if (zh == null || zh == t) try {
-                val q = java.net.URLEncoder.encode(t, "UTF-8")
-                val body = httpGet("https://translate.googleapis.com/" +
-                    "translate_a/single?client=gtx&sl=$lang&tl=zh-CN&dt=t&q=$q")
-                val arr = org.json.JSONArray(body).getJSONArray(0)
-                val sb = StringBuilder()
-                for (i in 0 until arr.length())
-                    sb.append(arr.getJSONArray(i).optString(0))
-                zh = sb.toString().trim().ifBlank { null }
-            } catch (e: Exception) { }
-            if (zh == null || zh == t) {
+            // 必应和谷歌并行抢答,谁先出中文用谁:以前串行等必应
+            // 拿令牌+超时,字幕早换下一句了,看着就是一直英文
+            val latch = java.util.concurrent.CountDownLatch(2)
+            val result = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            fun offer(zh: String?) {
+                if (!zh.isNullOrBlank() && zh != t)
+                    result.compareAndSet(null, zh)
+                latch.countDown()
+            }
+            thread(name = "sub-bing") {
+                offer(try { bingTranslate(lang, t) } catch (e: Exception) { null })
+            }
+            thread(name = "sub-google") {
+                offer(try {
+                    val q = java.net.URLEncoder.encode(t, "UTF-8")
+                    val body = httpGet("https://translate.googleapis.com/" +
+                        "translate_a/single?client=gtx&sl=$lang&tl=zh-CN&dt=t&q=$q")
+                    val arr = org.json.JSONArray(body).getJSONArray(0)
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length())
+                        sb.append(arr.getJSONArray(i).optString(0))
+                    sb.toString().trim().ifBlank { null }
+                } catch (e: Exception) { null })
+            }
+            // 最多等 6 秒:先到的中文立刻用,不等慢的那个
+            val deadline = System.currentTimeMillis() + 6000
+            while (result.get() == null && latch.count > 0 &&
+                System.currentTimeMillis() < deadline)
+                latch.await(200, TimeUnit.MILLISECONDS)
+            var zh = result.get()
+            if (zh == null) {
                 try {
                     val q = java.net.URLEncoder.encode(t, "UTF-8")
                     val body = httpGet("https://api.mymemory.translated.net/" +
@@ -403,7 +429,6 @@ object VoiceTranslate {
             main.post { cb(v) }
         }
     }
-
 
     // 必应网页翻译:先打开翻译页拿 IG/token/cookie,再 POST 句子;token 缓存复用,失效重拿
     @Volatile private var bingIg = ""
