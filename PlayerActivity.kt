@@ -496,7 +496,7 @@ class PlayerActivity : Activity() {
 
         val d = { v: Int -> Ui.dp(this, v) }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        playerView = PlayerView(this).apply { useController = false }
+        playerView = Ui.playerView(this).apply { useController = false }
         root.addView(playerView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         ijkSurface = SurfaceView(this).apply { visibility = View.GONE }
         root.addView(ijkSurface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
@@ -3111,6 +3111,27 @@ class PlayerActivity : Activity() {
                 if (ocrBusy || !VoiceTranslate.isSubOn(this@PlayerActivity)) return
                 if (ctl()?.isPlaying != true) return
                 if (System.currentTimeMillis() - lastCueAt < 5000) return
+                // 兼容渲染(TextureView)直接取画面位图截底部,OCR照常
+                val tv = if (kernel == "exo")
+                    playerView.videoSurfaceView as? android.view.TextureView else null
+                if (tv != null) {
+                    val w = tv.width; val h = tv.height
+                    if (w <= 0 || h <= 0) return
+                    val bw = minOf(w, 960)
+                    val fullH = (bw.toFloat() * h / w).toInt().coerceAtLeast(8)
+                    val top = (fullH * 0.70f).toInt()
+                    val bh = (fullH * 0.995f).toInt() - top
+                    if (bh < 8) return
+                    val full = try { tv.getBitmap(bw, fullH) } catch (e: Exception) { null }
+                        ?: return
+                    val bmp = try {
+                        android.graphics.Bitmap.createBitmap(full, 0, top, bw, bh)
+                    } catch (e: Exception) { full.recycle(); return }
+                    full.recycle()
+                    ocrBusy = true
+                    processBurnedOcr(bmp)
+                    return
+                }
                 val sv: SurfaceView? = if (kernel == "exo")
                     playerView.videoSurfaceView as? SurfaceView else ijkSurface
                 val surface = try { sv?.holder?.surface } catch (e: Exception) { null }
@@ -3130,6 +3151,16 @@ class PlayerActivity : Activity() {
                         if (res != android.view.PixelCopy.SUCCESS) {
                             ocrBusy = false; bmp.recycle(); return@request
                         }
+                        processBurnedOcr(bmp)
+                    }, handler)
+                } catch (e: Exception) { ocrBusy = false; bmp.recycle() }
+            }
+        }
+        handler.postDelayed(tick, 2000)
+    }
+
+    /** 烧死字幕OCR:认底部一条,滤杂字,翻成功才记下防锁死英文。 */
+    private fun processBurnedOcr(bmp: android.graphics.Bitmap) {
                         val img = com.google.mlkit.vision.common.InputImage
                             .fromBitmap(bmp, 0)
                         com.google.mlkit.vision.text.TextRecognition.getClient(
@@ -3170,11 +3201,6 @@ class PlayerActivity : Activity() {
                                 }
                             }
                             .addOnFailureListener { ocrBusy = false; bmp.recycle() }
-                    }, handler)
-                } catch (e: Exception) { ocrBusy = false; bmp.recycle() }
-            }
-        }
-        handler.postDelayed(tick, 2000)
     }
 
     private fun translateLabel(): String =
