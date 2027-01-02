@@ -15,7 +15,7 @@ jobs:
       - name: 还原工程目录结构(手机上传把文件夹压平了)
         run: |
           mkdir -p app/src/main/java/com/zaier/shell app/src/main/python/base app/src/test/java/com/zaier/shell
-          mv AdFilterTest.kt app/src/test/java/com/zaier/shell/ 2>/dev/null || true
+          mv AdFilterTest.kt CacheTrimTest.kt BackupCryptoTest.kt CrashLogTest.kt app/src/test/java/com/zaier/shell/ 2>/dev/null || true
           mv *.kt app/src/main/java/com/zaier/shell/ 2>/dev/null || true
           mv AndroidManifest.xml app/src/main/ 2>/dev/null || true
           mv runner.py app/src/main/python/ 2>/dev/null || true
