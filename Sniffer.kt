@@ -156,7 +156,7 @@ object Sniffer {
                 pendingRunnable?.let { handler.removeCallbacks(it) }
                 val r = Runnable { finish(pendingUrl, pendingHeaders, null) }
                 pendingRunnable = r
-                handler.postDelayed(r, 3500L)
+                handler.postDelayed(r, 1200L) // 爸爸:嗅探慢,mp4少等(原3.5秒)
             }
         }
 
@@ -167,6 +167,50 @@ object Sniffer {
         }
         handler.postDelayed(timeout, timeoutMs)
 
+        // 并行直抓播放页 HTML 找直链:静态页不用等 WebView 加载完,
+        // 嗅到 m3u8 立刻采用;抓不到 WebView 那条路照常走
+        kotlin.concurrent.thread(name = "sniff-html") {
+            try {
+                val seen = HashSet<String>()
+                val queue = ArrayDeque<String>(); queue.add(pageUrl)
+                var depth = 0
+                while (queue.isNotEmpty() && depth < 3 && !done) {
+                    val u = queue.removeFirst(); depth++
+                    if (!seen.add(u)) continue
+                    val conn = java.net.URL(u).openConnection()
+                        as java.net.HttpURLConnection
+                    conn.instanceFollowRedirects = true
+                    conn.connectTimeout = 5000; conn.readTimeout = 6000
+                    conn.setRequestProperty("User-Agent", UA)
+                    try {
+                        val ref = JSONObject(headerJson).optString("Referer")
+                        if (ref.isNotEmpty()) conn.setRequestProperty("Referer", ref)
+                    } catch (e: Exception) { }
+                    if (conn.responseCode !in 200..299) continue
+                    val html = conn.inputStream.bufferedReader(Charsets.UTF_8)
+                        .use { it.readText().take(2_000_000) }
+                        .replace("\\/", "/").replace("\\u0026", "&")
+                    val re = Regex(
+                        "https?://[^\s\"'<>\\\\]+?\\.(?:m3u8|mpd|mp4)" +
+                        "(?:\\?[^\s\"'<>\\\\]*)?", RegexOption.IGNORE_CASE)
+                    for (m in re.findAll(html).take(20)) {
+                        val cand = m.value
+                        if (isMedia(cand)) handler.post { onCandidate(cand, emptyMap()) }
+                        if (done) return@thread
+                    }
+                    // iframe 播放器页再跟一层
+                    val ire = Regex("<iframe[^>]+src=[\"']([^\"']+)[\"']",
+                        RegexOption.IGNORE_CASE)
+                    for (m in ire.findAll(html).take(3)) {
+                        var src = m.groupValues[1]
+                        if (src.startsWith("//")) src = "https:$src"
+                        else if (src.startsWith("/"))
+                            src = java.net.URL(java.net.URL(u), src).toString()
+                        if (src.startsWith("http")) queue.add(src)
+                    }
+                }
+            } catch (e: Exception) { }
+        }
         handler.post {
             if (done) return@post
             try {
@@ -191,6 +235,14 @@ object Sniffer {
                         view: WebView?, request: WebResourceRequest?
                     ): android.webkit.WebResourceResponse? {
                         val u = request?.url?.toString() ?: return null
+                        // 广告/统计/字体/图片直接拦掉,播放页加载快一大截
+                        val lu = u.lowercase()
+                        if (AD_RE.containsMatchIn(u) ||
+                            lu.contains(".woff") || lu.contains(".ttf") ||
+                            IMAGE_RE.containsMatchIn(u))
+                            return android.webkit.WebResourceResponse(
+                                "text/plain", "utf-8",
+                                java.io.ByteArrayInputStream(ByteArray(0)))
                         if (isMedia(u)) {
                             val headers = request.requestHeaders ?: emptyMap()
                             handler.post { onCandidate(u, headers) }
@@ -258,11 +310,11 @@ object Sniffer {
                                 } catch (e: Exception) { }
                             }
                         } catch (e: Exception) { }
-                        if (!done) handler.postDelayed(this, 1000L)
+                        if (!done) handler.postDelayed(this, 500L)
                     }
                 }
                 pollRunnable = poll
-                handler.postDelayed(poll, 800L)
+                handler.postDelayed(poll, 300L)
                 // 带源给的 Referer 打开播放页
                 val extra = HashMap<String, String>()
                 try {
