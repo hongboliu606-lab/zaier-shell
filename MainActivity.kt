@@ -74,7 +74,7 @@ class MainActivity : Activity() {
     private lateinit var filterBadge: TextView
     private lateinit var linkIcon: TextView
     private lateinit var funnelIcon: View
-    private var fabLinkMode = true // true=链接入口,false=筛选漏斗;按位置:顶部链接/离顶筛选
+    private var fabLinkMode = true // true=链接入口,false=筛选漏斗;按方向:上滑筛选/下滑链接
     private var homeFilters: JSONObject? = null // homeContent 返回的 filters(按 tid 分组)
     private val catFilters = mutableMapOf<String, JSONArray>() // categoryContent 返回的 filters
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
@@ -357,7 +357,7 @@ class MainActivity : Activity() {
                             ?.getChildAt(1)?.isSelected = false
                 }
                 if (!gridScrolling) {
-                    syncFabWithScroll() // 停稳再按位置定一次:顶部链接/离顶筛选
+                    syncFabAtTop() // 停稳只在最顶部定链接,其余保持刚才滑动方向定的样子
                     flushPendingAppend() // 滑动中攒下的新页停稳再补进网格
                     // 停稳只重绑屏幕上这几格补图+恢复跑马灯,不整表重绑
                     // (整表还会连带同步影院页,停一下卡一下)
@@ -370,7 +370,7 @@ class MainActivity : Activity() {
                 }
             }
             override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) {
-                syncFabWithScroll() // 滑离顶部变筛选,滑回最顶部变回链接
+                syncFabAtTop() // 滑回最顶部变回链接,方向切换在触摸里
                 if (total > 0 && first + visible >= total - 6) loadMore()
                 // 提前把下面两排海报拉进缓存,滑到时直接上图不现解码
                 val ahead = first + visible
@@ -431,6 +431,12 @@ class MainActivity : Activity() {
                             if (!switchCategoryBySwipe(-1, quiet = true)) break
                             swipeAnchorX += step
                         }
+                    }
+                    // 爸爸2027-01-02定:上滑显示筛选,下滑显示链接入口。
+                    // 手指方向为准(飞滑松手后保持),横滑切分类不掺和。
+                    if (!swipeLock && kotlin.math.abs(dy) > dp(24) &&
+                        kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.2f) {
+                        setFabByDirection(up = dy < 0)
                     }
                     if (!swipeLock && !searching &&
                         prefs().getBoolean("pull_refresh", true) &&
@@ -1911,16 +1917,23 @@ class MainActivity : Activity() {
         return out
     }
 
-    /** 悬浮钮按列表位置:最顶部=🔗链接入口(好进去),往下滑离顶=筛选漏斗,
-        滑回最顶部又变回链接。没筛选的分类一直是链接。不再用停稳计时。 */
-    private fun syncFabWithScroll() {
+    /** 悬浮钮按滑动方向(爸爸2027-01-02定):上滑=筛选漏斗,下滑=🔗链接入口,
+        停稳保持刚才方向的样子不乱变;滑回最顶部/切分类新列表=链接(好进去);
+        没筛选的分类一直是链接。 */
+    private fun setFabByDirection(up: Boolean) {
+        if (!::filterBtn.isInitialized) return
+        val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
+        val link = !up || !hasFilter
+        if (link != fabLinkMode) setFabLinkMode(link)
+    }
+
+    private fun syncFabAtTop() {
         if (!::filterBtn.isInitialized || !::grid.isInitialized) return
         val firstChildTop = grid.getChildAt(0)?.top ?: grid.paddingTop
         val atTop = grid.firstVisiblePosition == 0 &&
             firstChildTop >= grid.paddingTop - 2
         val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
-        val link = atTop || !hasFilter
-        if (link != fabLinkMode) setFabLinkMode(link)
+        if ((atTop || !hasFilter) && !fabLinkMode) setFabLinkMode(true)
     }
 
     private fun setFabLinkMode(link: Boolean) {
@@ -1934,7 +1947,7 @@ class MainActivity : Activity() {
 
     private fun updateFilterBtn() {
         if (!::filterBtn.isInitialized) return
-        // 悬浮钮常驻主页:顶部是链接入口,离顶变漏斗(无筛选时一直是链接)
+        // 悬浮钮常驻主页:上滑漏斗/下滑链接(无筛选时一直是链接)
         val hasFilter = curTid != null && filterGroupsFor(curTid).isNotEmpty()
         if (!hasFilter && !fabLinkMode) fabLinkMode = true
         val show = !searching &&
@@ -2196,7 +2209,7 @@ class MainActivity : Activity() {
             append -> adapter.notifyAppended(oldSize, added)
             else -> adapter.notifyDataSetChanged()
         }
-        if (!append) { lastPrefetchAt = -1; grid.post { if (!isDestroyed) { grid.setSelection(0); syncFabWithScroll() } } } // 切小分类/新列表回到顶部,悬浮钮变回链接
+        if (!append) { lastPrefetchAt = -1; grid.post { if (!isDestroyed) { grid.setSelection(0); if (!fabLinkMode) setFabLinkMode(true) } } } // 切小分类/新列表回到顶部,悬浮钮变回链接
         // 前几屏海报提前拉进缓存,档位和格子一致免得滑到还要重解
         // (预取走低优先级池;飞滑时可见格的下载/解码由 ImageLoader.deferLoads 拦着)
         val cols = adapter.colsCached()
