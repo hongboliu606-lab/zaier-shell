@@ -1145,6 +1145,20 @@ class SettingsActivity : Activity() {
                 setCur(v)
             })
         }
+        val curPreload = when (prefs().getString("preload_mode", "standard")) {
+            "off" -> "关闭预载"; "strong" -> "强力预载"; else -> "标准预载" }
+        section("播放预载", curPreload) { box, setCur ->
+            box.addView(hintLabel("标准预载:播当前集时后台预解析下一集,直播预拉上下台清单(默认);" +
+                "强力预载再预热下一集清单和开头一小段,切集更快,多耗一点流量;" +
+                "关闭预载省流量,切集时现解析。改完下次播放/换台生效。"))
+            box.addView(choiceRow(listOf("关闭预载", "标准预载", "强力预载"),
+                curPreload) { v ->
+                prefs().edit().putString("preload_mode", when (v) {
+                    "关闭预载" -> "off"; "强力预载" -> "strong"; else -> "standard"
+                }).apply()
+                setCur(v)
+            })
+        }
         val curJs = if (prefs().getString("js_engine", "webview") == "quickjs")
             "QuickJS" else "WebView"
         section("JS 源引擎", curJs) { box, setCur ->
