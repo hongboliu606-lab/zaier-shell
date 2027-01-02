@@ -1170,7 +1170,7 @@ class PlayerActivity : Activity() {
                 if (episodes.isEmpty()) {
                     row.addView(Ui.label(this, "没有选集数据", 15f))
                 } else episodes.forEachIndexed { idx, ep ->
-                    addChip(Ui.epShort(ep.first, idx, episodes.size), idx == epIndex) {
+                    addChip(Ui.epShort(ep.first, epIdx, eps.size), idx == epIndex) {
                         panel.visibility = View.GONE; panelKind = ""
                         switchEp(idx)
                     }
@@ -1589,7 +1589,7 @@ class PlayerActivity : Activity() {
             prefetchNext(idx)
             return
         }
-        showHint("正在解析 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+        showHint("正在解析 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, err ->
             if (isFinishing || isDestroyed || seq != playSeq) return@call
@@ -1608,14 +1608,14 @@ class PlayerActivity : Activity() {
                     }
                 } else if (attempt == 0) {
                     // 解析加强:失败自动重试一次
-                    showHint("解析失败,自动重试 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+                    showHint("解析失败,自动重试 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
                     handler.postDelayed({
                         if (seq == playSeq) resolveAndPlay(idx, pos, retried, 1, fallback)
                     }, 600)
                 } else if (attempt == 1 && (ep.second.startsWith("http://") ||
                         ep.second.startsWith("https://"))) {
                     // 还失败:对集网页地址嗅探兜底
-                    showHint("解析失败,改嗅探 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+                    showHint("解析失败,改嗅探 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
                     sniffCancel?.invoke()
                     val token = ++sniffToken
                     sniffCancel = Sniffer.sniff(this, ep.second, "{}") { sniffed, headers, sniffErr ->
@@ -1646,7 +1646,7 @@ class PlayerActivity : Activity() {
                     Toast.makeText(this, "解析失败: 源没给播放地址", Toast.LENGTH_LONG).show()
                     return@call
                 }
-                showHint("正在嗅探 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+                showHint("正在嗅探 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
                 sniffCancel?.invoke()
                 val token = ++sniffToken
                 val headerJson = result.optJSONObject("header")?.toString() ?: "{}"
@@ -1659,7 +1659,7 @@ class PlayerActivity : Activity() {
                         if (fallback >= 2) { onBadStream(idx, fallback, pos); return@sniff }
                         // 嗅探失败自动重新解析一次,互相兜底
                         if (attempt == 0) {
-                            showHint("嗅探失败,重新解析 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+                            showHint("嗅探失败,重新解析 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
                             resolveAndPlay(idx, pos, retried, 1, fallback)
                         } else {
                             Toast.makeText(this, "嗅探失败,换一集或换个站试试",
@@ -1893,7 +1893,7 @@ class PlayerActivity : Activity() {
         val ep = episodes[idx]
         when {
             fallback < 1 -> {
-                showHint("拿到的是图片,重新解析 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+                showHint("拿到的是图片,重新解析 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
                 val seq0 = playSeq
                 handler.postDelayed({
                     badHandling = false
@@ -1904,7 +1904,7 @@ class PlayerActivity : Activity() {
                 val page = ep.second
                 if ((page.startsWith("http://") || page.startsWith("https://")) &&
                     !Ui.isImageUrl(page) && !Sniffer.isMedia(page)) {
-                    showHint("拿到的是图片,改嗅探 ${Ui.epShort(ep.first, idx, episodes.size)} …")
+                    showHint("拿到的是图片,改嗅探 ${Ui.epShort(ep.first, epIdx, eps.size)} …")
                     sniffCancel?.invoke()
                     val token = ++sniffToken
                     sniffCancel = Sniffer.sniff(this, page, "{}") { sniffed, headers, _ ->
@@ -2488,7 +2488,7 @@ class PlayerActivity : Activity() {
             val epIdx = picked[pos]
             val ep = eps.getOrNull(epIdx)
             if (ep == null) { failed++; next(pos + 1); return }
-            showHint("批量解析 ${pos + 1}/${picked.size}:${Ui.epShort(ep.first, idx, episodes.size)} …")
+            showHint("批量解析 ${pos + 1}/${picked.size}:${Ui.epShort(ep.first, epIdx, eps.size)} …")
             val epTitle = Downloader.epTitle(vodName, ep.first, epIdx, eps.size)
             if (epIdx == epIndex && curUrl.isNotEmpty() && !Ui.isImageUrl(curUrl)) {
                 items.add(Downloader.BatchItem(epTitle, curUrl, curHeader, curFormat))
@@ -2518,7 +2518,7 @@ class PlayerActivity : Activity() {
                             !pageUrl.startsWith("https://")) {
                             failed++; next(pos + 1)
                         } else {
-                            showHint("批量嗅探 ${pos + 1}/${picked.size}:${Ui.epShort(ep.first, idx, episodes.size)} …")
+                            showHint("批量嗅探 ${pos + 1}/${picked.size}:${Ui.epShort(ep.first, epIdx, eps.size)} …")
                             Sniffer.sniff(this, pageUrl, headerJson) {
                                     sniffed, headers, _ ->
                                 if (isFinishing || isDestroyed) {
