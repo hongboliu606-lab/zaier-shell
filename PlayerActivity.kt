@@ -2032,7 +2032,7 @@ class PlayerActivity : Activity() {
         lastHeaderJson = headerJson
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(Ui.audioAttributes(), true)
-            .setLoadControl(Ui.loadControl())
+            .setLoadControl(Ui.loadControl(this))
             .setRenderersFactory(VoiceTranslate.renderersFactory(this)
                 .setMediaCodecSelector(codecSelector())
                 .setEnableDecoderFallback(true))
@@ -2088,8 +2088,9 @@ class PlayerActivity : Activity() {
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "reconnect", 1L)
-            // 缓冲:最多缓存60秒、起播攒够几帧再出,少转圈(IJK不认的选项自动忽略)
-            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration", 60000L)
+            // 缓冲:最多缓存按预载秒数、起播攒够几帧再出(IJK不认的选项自动忽略)
+            p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max_cached_duration",
+                Ui.preloadSeconds(this) * 1000L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 5L)
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "timeout", 15000000L)
             ShellProxy.apply(this)
@@ -2190,9 +2191,12 @@ class PlayerActivity : Activity() {
             mpv?.setOptionString("tls-verify", "no")
             mpv?.setOptionString("ytdl", "no")
             mpv?.setOptionString("cache", "yes")
-            mpv?.setOptionString("demuxer-max-bytes", "32MiB")
-            mpv?.setOptionString("cache-secs", "60")
-            mpv?.setOptionString("demuxer-readahead-secs", "30")
+            val preloadSec = Ui.preloadSeconds(this)
+            mpv?.setOptionString("demuxer-max-bytes",
+                "${(preloadSec / 2).coerceIn(16, 48)}MiB")
+            mpv?.setOptionString("cache-secs", preloadSec.toString())
+            mpv?.setOptionString("demuxer-readahead-secs",
+                maxOf(10, preloadSec / 2).toString())
             mpv?.setOptionString("stream-buffer-size", "256KiB")
             ShellProxy.ijkProxyUrl().takeIf { it.isNotEmpty() }?.let {
                 mpv?.setOptionString("http-proxy", it) }
@@ -2831,9 +2835,10 @@ class PlayerActivity : Activity() {
             append("预载: " + when (Ui.preloadMode(this@PlayerActivity)) {
                 "off" -> "关闭"; "strong" -> "强力(预解析+预热开头)"
                 else -> "标准(下一集预解析)" } + ";缓冲" + when (kernel) {
-                "mpv" -> "缓存60秒"
-                "ijk" -> "最多缓存60秒"
-                else -> "25~90秒"
+                "mpv" -> "缓存${Ui.preloadSeconds(this@PlayerActivity)}秒"
+                "ijk" -> "最多缓存${Ui.preloadSeconds(this@PlayerActivity)}秒"
+                else -> "${minOf(25, Ui.preloadSeconds(this@PlayerActivity))}~" +
+                    "${Ui.preloadSeconds(this@PlayerActivity)}秒"
             } + "\n")
             append("缓存: 播放缓存已用 " +
                 mb(CacheTrim.dirSize(java.io.File(cacheDir, "exo_cache"))) +
