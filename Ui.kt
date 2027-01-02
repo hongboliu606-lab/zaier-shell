@@ -9,6 +9,8 @@ import android.widget.TextView
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.view.LayoutInflater
+import androidx.media3.ui.PlayerView
 import android.os.Build
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -176,6 +178,22 @@ object Ui {
         theme = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
         return theme
     }
+
+    /** 画面渲染档位:标准=SurfaceView(省电/帧准/HDR,推荐),
+     *  兼容=TextureView(画面跟界面一起动,个别机黑屏/闪屏时换)。
+     *  只对 EXO 的详情小屏/全屏/直播生效;IJK/MPV 固定标准渲染。 */
+    fun renderMode(ctx: Context): String =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("render_mode", "surface") ?: "surface"
+
+    /** 按画面渲染档位建 EXO 播放画面;兼容档走布局里的 texture_view。 */
+    fun playerView(ctx: Context): PlayerView =
+        if (renderMode(ctx) == "texture") {
+            try {
+                LayoutInflater.from(ctx)
+                    .inflate(R.layout.player_view_texture, null) as PlayerView
+            } catch (e: Exception) { PlayerView(ctx) }
+        } else PlayerView(ctx)
 
     fun setTheme(ctx: Context, key: String) {
         theme = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
