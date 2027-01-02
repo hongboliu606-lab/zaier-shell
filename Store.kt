@@ -95,16 +95,21 @@ object Store {
     }
 
     /** 记住上次看到第几集(重进详情直接续那集,不是回第1集)。 */
-    fun saveLastEp(ctx: Context, key: String, vodId: String, epIdx: Int, epName: String) {
+    fun saveLastEp(ctx: Context, key: String, vodId: String, epIdx: Int,
+                   epName: String, lineIdx: Int = 0) {
         if (!resumeEnabled(ctx) || key.isEmpty() || vodId.isEmpty()) return
-        prefs(ctx).edit().putString("lastep_$key\n$vodId", "$epIdx\n$epName").commit()
+        prefs(ctx).edit().putString("lastep_$key\n$vodId",
+            "$epIdx\n$epName\n$lineIdx").commit()
     }
 
-    fun loadLastEp(ctx: Context, key: String, vodId: String): Pair<Int, String>? {
+    /** 返回 集序号/集名/线路序号(旧记录没线路时按0)。 */
+    fun loadLastEp(ctx: Context, key: String, vodId: String): Triple<Int, String, Int>? {
         if (!resumeEnabled(ctx) || key.isEmpty() || vodId.isEmpty()) return null
         val v = prefs(ctx).getString("lastep_$key\n$vodId", null) ?: return null
-        val idx = v.substringBefore("\n").toIntOrNull() ?: return null
-        return idx to v.substringAfter("\n", "")
+        val parts = v.split("\n")
+        val idx = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        return Triple(idx, parts.getOrNull(1) ?: "",
+            parts.getOrNull(2)?.toIntOrNull() ?: 0)
     }
 
     fun loadProgress(ctx: Context, id: String): Long {
