@@ -80,6 +80,10 @@ class MainActivity : Activity() {
     private val selectedFilters = mutableMapOf<String, MutableMap<String, String>>() // tid -> key -> v
 
     private var gridScrolling = false // 网格滑动中:跑马灯先停,停稳再滚
+    // 本次手指已明显移动(滑动而非点按):抬手/长按计时都不许误触发进详情或选源。
+    // 横滑切分类/下拉刷新会吞掉 MOVE,网格收不到移动就取消不了长按计时,
+    // 爸爸2027-01-02视频:滑一下切分类就弹手动选源进详情播放,根子在这。
+    private var gridGestureMoved = false
     private var lastPrefetchAt = -1
     private var builtLang = "zh" // 建页时的语言,切换后回主页重建
     // 本页所有延时回调统一走这个 Handler:onDestroy 一把清掉,
@@ -194,7 +198,7 @@ class MainActivity : Activity() {
         KillSwitch.check(this) // 远程停用开关:停用时弹窗退出,查不到放行
         SpiderManager.initCtx(this)
         ImageLoader.init(this)
-        CacheTrim.trimAsync(this) // 缓存封顶248MB,超了后台清旧
+        CacheTrim.trimAsync(this) // 缓存封顶200MB,超了后台清旧
         ProxyServer.start()
         if (prefs().getBoolean("auto_update", true)) Updater.check(this, true)
         // 两种主页并存:网格是默认,大图在顶栏/个性设置里切换并记住选择。
@@ -405,18 +409,30 @@ class MainActivity : Activity() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     swipeDownX = e.x; swipeDownY = e.y; swipeLock = false; swipeAnchorX = e.x
-                    pullLock = false
+                    pullLock = false; gridGestureMoved = false
                     grid.animate().cancel() // 新触摸打断回弹,避免动画抢手势
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.x - swipeDownX; val dy = e.y - swipeDownY
+                    // 手指挪过一小段就算滑动:之后长按计时/抬手点击一律不触发
+                    if (!gridGestureMoved && kotlin.math.hypot(dx, dy) > dp(10))
+                        gridGestureMoved = true
+                    // 横滑/下拉锁定后 MOVE 被这里吞掉,网格收不到移动,
+                    // 它在按下时排的长按计时就没人取消,滑着滑着会弹选源。
+                    // 锁定瞬间给网格补一个取消事件,把长按和按压状态清掉。
+                    fun cancelGridPress() {
+                        val c = MotionEvent.obtain(e)
+                        c.action = MotionEvent.ACTION_CANCEL
+                        v.onTouchEvent(c); c.recycle()
+                    }
                     // 爸爸2027-01-02反馈左右切分类太费劲:锁定门槛24->16dp,
                     // 横向占优1.5->1.25倍,轻轻横滑就认,不抢正经上下滚。
                     if (!swipeLock && !pullLock && kotlin.math.abs(dx) > dp(16) &&
                         kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
                         swipeLock = true
                         swipeAnchorX = e.x
+                        cancelGridPress()
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     // 连滑切分类:每滑过约48dp(原72)进一个分类,不松手能连着过多个,
@@ -444,6 +460,7 @@ class MainActivity : Activity() {
                         grid.firstVisiblePosition == 0 &&
                         (grid.getChildAt(0)?.top ?: 0) >= grid.paddingTop - dp(2)) {
                         pullLock = true
+                        cancelGridPress()
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     if (pullLock) {
@@ -696,10 +713,14 @@ class MainActivity : Activity() {
         setContentView(frame)
 
         grid.setOnItemClickListener { _, _, pos, _ ->
+            // 滑动后抬手不算点按,不进详情(爸爸:滑一下就播放)
+            if (gridGestureMoved) return@setOnItemClickListener
             // 网格主页点哪个海报直接进哪个详情
             openVod(pos)
         }
         grid.setOnItemLongClickListener { _, _, pos, _ ->
+            // 手指已在滑就不是长按:横滑切分类/上下滚时不弹选源
+            if (gridGestureMoved) return@setOnItemLongClickListener true
             // 爸爸定版:长按剧名/海报显示所有能播的源,进详情自动弹手动选源
             openVod(pos, manualPicker = true); true
         }
