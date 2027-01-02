@@ -1364,7 +1364,7 @@ class SettingsActivity : Activity() {
             "ML Kit 中文文字识别(离线,模型随包)。点下面「OCR 选图识字」选一张" +
             "截图/图片,识别出的文字和网址可复制;识别到网址可一键设为点播接口。")
         pluginRow(cardP, "🔳 二维码插件", "✅ 已接入 · 网盘扫码登录线路出码",
-            "ZXing core 3.5.3(纯 Java,约 0.5MB,本地生成不联网)。\n" +
+            "ZXing core 3.6.0(纯 Java,约 0.5MB,本地生成不联网)。\n" +
             "夸父/优汐/嘟嘟等网盘线路需要扫码登录时,壳子生成真二维码弹窗," +
             "扫好点重试播放;以前是空白图根本扫不了。")
         // 语音/字幕翻译插件行:爸爸说先放着,默认折叠藏起,点开才见这一行,
@@ -2813,7 +2813,7 @@ class SettingsActivity : Activity() {
                 "app/cash/quickjs/quickjs-android"),
             "OCR 插件" to PluginInfo("ocr", "16.0.1",
                 "com/google/mlkit/text-recognition-chinese", google = true),
-            "二维码插件" to PluginInfo("zxing", "3.5.3", "com/google/zxing/core"),
+            "二维码插件" to PluginInfo("zxing", "3.6.0", "com/google/zxing/core"),
             "语音/字幕翻译插件" to PluginInfo("voice", "0.3.75",
                 "com/alphacephei/vosk-android")
         )
