@@ -5,14 +5,16 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * 缓存上限自动清理:总缓存封顶 200MB,超了清最旧的。
+ * 缓存上限自动清理:总缓存封顶 248MB,超了清最旧的。
  * 播放磁盘缓存单独封顶 64MB(旧版 300MB,看一个视频就涨二三百),
- * 海报磁盘缓存封顶 48MB。只清缓存,不动收藏/历史/接口/下载文件。
+ * 海报磁盘缓存封顶 96MB(原 48MB,海报墙滑几屏就把旧图挤掉、回滑重下;
+ * 总封顶同步 200MB→248MB,多出的 48MB 正好给海报)。
+ * 只清缓存,不动收藏/历史/接口/下载文件。
  */
 object CacheTrim {
-    const val TOTAL_CAP = 200L * 1024 * 1024
+    const val TOTAL_CAP = 248L * 1024 * 1024
     const val EXO_CAP = 64L * 1024 * 1024
-    const val POSTER_CAP = 48L * 1024 * 1024
+    const val POSTER_CAP = 96L * 1024 * 1024
 
     fun dirSize(f: File?): Long {
         if (f == null || !f.exists()) return 0
