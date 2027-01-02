@@ -305,24 +305,26 @@ class PlayerActivity : Activity() {
             handler.postDelayed(this, 5000)
         }
     }
-    private fun curProgressId(): String {
-        val ep = episodes.getOrNull(epIndex) ?: return ""
-        if (key.isEmpty()) return ""
-        val vid = vodId.ifEmpty { vodName }
-        if (vid.isEmpty()) return ""
-        return Store.progressId(key, vid, ep.first)
+    private fun curProgressIds(idx: Int = epIndex): List<String> {
+        val ep = episodes.getOrNull(idx) ?: return emptyList()
+        if (key.isEmpty()) return emptyList()
+        val ids = mutableListOf<String>()
+        if (vodId.isNotEmpty()) ids.add(Store.progressId(key, vodId, ep.first))
+        val nt = Store.normTitle(vodName)
+        if (nt.isNotEmpty()) ids.add(Store.progressId(key, "t:$nt", ep.first))
+        return ids
     }
+    private fun curProgressId(): String = curProgressIds().firstOrNull() ?: ""
     private fun saveProgress() {
         if (resolving || playingIdx != epIndex) return // 解析中播放器还是旧集
         val c = ctl() ?: return
-        val id = curProgressId(); if (id.isEmpty()) return
-        try { Store.saveProgress(this, id, c.currentPosition, c.duration) } catch (e: Exception) { }
+        val ids = curProgressIds(); if (ids.isEmpty()) return
+        try { Store.saveProgressAny(this, ids, c.currentPosition, c.duration) } catch (e: Exception) { }
     }
     private fun onEnded() {
         if (endedHandled) return
         endedHandled = true
-        val id = curProgressId()
-        if (id.isNotEmpty()) Store.clearProgress(this, id)
+        Store.clearProgressAny(this, curProgressIds())
         if (key.isEmpty()) return // 直播流结束不自动换台
         when (playMode) {
             "loop_one" -> { // 🔂重播:单集循环,不走下一集
@@ -968,7 +970,7 @@ class PlayerActivity : Activity() {
         updateTitle()
         refreshEpBtns()
         val initPos = intent.getLongExtra("pos", 0L).let {
-            if (it > 0) it else Store.loadProgress(this, curProgressId())
+            if (it > 0) it else Store.loadProgressAny(this, curProgressIds())
         }
         startPlay(curUrl, curHeader, initPos)
         handler.postDelayed(saveRunnable, 5000)
@@ -1561,10 +1563,9 @@ class PlayerActivity : Activity() {
         triedLines.add(curLine)
         // 自动下一集resumeSaved=false从头;手动选集才续它上次位置
         val pos = if (posIn > 0 || !resumeSaved || idx == epIndex || key.isEmpty()) posIn
-            else Store.loadProgress(this,
-                Store.progressId(key, vodId.ifEmpty { vodName }, ep.first))
+            else Store.loadProgressAny(this, curProgressIds(idx))
         pendingStartPos = pos
-        Store.saveLastEp(this, key, vodId.ifEmpty { vodName }, idx, ep.first, curLine)
+        Store.saveLastEp(this, key, vodId, idx, ep.first, curLine, vodName)
         // 集数真相立刻切到新集:顶栏/选集高亮/上下集键同步,不等解析完
         epIndex = idx
         resolving = true
