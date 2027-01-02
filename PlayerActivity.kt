@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.*
 import androidx.media3.common.MediaItem
@@ -84,6 +85,8 @@ class PlayerActivity : Activity() {
     private lateinit var translateBtn: TextView
     private lateinit var panel: FrameLayout
     private lateinit var lockBtn: TextView // 🔒锁定后右下角浮动解锁键
+    private var playerBar: PlayerBar? = null // 底部进度条(自带 ticker,退出时摘掉停它)
+    private var playInfoDlg: android.app.AlertDialog? = null // 播放信息弹窗(每秒 tick)
     private var locked = false   // 🔒沉浸锁定:单击/双击/滑动禁用,长按倍速保留
     private lateinit var favMenuBtn: TextView  // ☆/★收藏当前剧
     private lateinit var resLabel: TextView // 左上角真分辨率(画质显示)
@@ -300,6 +303,7 @@ class PlayerActivity : Activity() {
     private var pendingStartPos = 0L // 解析中退出时带回详情的定版位置
     private val saveRunnable = object : Runnable {
         override fun run() {
+            if (isFinishing || isDestroyed) return // 退出后不再重挂
             saveProgress()
             handler.postDelayed(this, 5000)
         }
@@ -548,12 +552,13 @@ class PlayerActivity : Activity() {
         root.addView(cueSub, FrameLayout.LayoutParams(-1, -1, Gravity.BOTTOM))
         VoiceTranslate.onSubtitle = { zh ->
             // 有自带字幕轨在翻时语音字幕让位,免得两条轮着闪
-            if (!(zh.isNotEmpty() &&
+            if (!isFinishing && !isDestroyed && !(zh.isNotEmpty() &&
                 System.currentTimeMillis() - lastCueAt < 5000)) showTransSub(zh)
         }
         startBurnedSubOcr() // 烧死字幕:截画面底部OCR翻译(开关开时才跑)
         VoiceTranslate.onStatus = { s ->
-            Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+            if (!isFinishing && !isDestroyed)
+                Toast.makeText(this, s, Toast.LENGTH_LONG).show()
         }
         if (VoiceTranslate.isOn(this)) VoiceTranslate.start(this)
         if (VoiceTranslate.isSubOn(this)) VoiceTranslate.prepareModels(this)
@@ -659,21 +664,21 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        prevBtn = circleBtn(PlayIcons.PREV, 44).apply {
+        prevBtn = circleBtn(PlayIcons.PREV, 44, "上一集").apply {
             setOnClickListener {
                 // 单集(直播类):上下键切上一位/下一位主播;多集照旧上下集
                 if (liveStreamer && siblings.size > 1) switchSibling(-1)
                 else switchEp(epIndex - 1)
             }
         }
-        playBtn = circleBtn(PlayIcons.PAUSE, 44).apply {
+        playBtn = circleBtn(PlayIcons.PAUSE, 44, "暂停").apply {
             setOnClickListener {
                 val p = ctl() ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
                 refreshPlayBtn(); poke()
             }
         }
-        nextBtn = circleBtn(PlayIcons.NEXT, 44).apply {
+        nextBtn = circleBtn(PlayIcons.NEXT, 44, "下一集").apply {
             setOnClickListener {
                 if (liveStreamer && siblings.size > 1) switchSibling(1)
                 else switchEp(epIndex + 1)
@@ -699,7 +704,8 @@ class PlayerActivity : Activity() {
 
         // 底部:进度条(PlayerBar 拉满整行) + 菜单行
         bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        bottomBox.addView(PlayerBar(this, { ctl() }, speed, false, seekOnly = true))
+        playerBar = PlayerBar(this, { ctl() }, speed, false, seekOnly = true)
+        bottomBox.addView(playerBar)
         val menuRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x66000000)
@@ -731,7 +737,11 @@ class PlayerActivity : Activity() {
         // 锁定前面:收藏当前剧 / 循环↔顺序切换,图标位窄一点给文字项让宽
         favMenuBtn = menu(if (Store.isFav(this, key, vodId)) "★" else "☆", 0.7f) {
             toggleFav()
-        }.apply { textSize = 15f }
+        }.apply {
+            textSize = 15f
+            contentDescription =
+                if (Store.isFav(this@PlayerActivity, key, vodId)) "取消收藏" else "收藏"
+        }
         menuRow.addView(favMenuBtn)
         // 三模式折叠一个图标:点一下顺序➡️→循环🔁→重播🔂→顺序,图标提示跟着变
         loopMenuBtn = menu(playModeIcon(), 0.7f) {
@@ -743,16 +753,17 @@ class PlayerActivity : Activity() {
             getSharedPreferences("zaier", MODE_PRIVATE).edit()
                 .putString("play_mode", playMode).apply()
             loopMenuBtn.text = playModeIcon()
+            loopMenuBtn.contentDescription = playModeDesc()
             Toast.makeText(this, when (playMode) {
                 "loop_all" -> "🔁 循环播放:播完下一集,最后一集回第1集"
                 "loop_one" -> "🔂 重播:播完重播这一集"
                 else -> "➡️ 顺序播放:播完自动下一集,最后一集停"
             }, Toast.LENGTH_SHORT).show()
-        }.apply { textSize = 14f }
+        }.apply { textSize = 14f; contentDescription = playModeDesc() }
         menuRow.addView(loopMenuBtn)
         // 原「刷新」位换锁定:🔓点按进🔒沉浸锁定(解锁键是右下角浮动🔒)
         menuRow.addView(menu("🔓", 0.7f) { setLocked(true) }
-            .apply { textSize = 14f })
+            .apply { textSize = 14f; contentDescription = "锁定屏幕" })
         bottomBox.addView(menuRow)
         root.addView(bottomBox, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -814,11 +825,15 @@ class PlayerActivity : Activity() {
             visibility = View.GONE
         }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-        centerIcon = ImageView(this).apply { visibility = View.GONE }
+        centerIcon = ImageView(this).apply {
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         root.addView(centerIcon, FrameLayout.LayoutParams(d(60), d(60), Gravity.CENTER))
         // 🔒锁定后唯一留下的键:右下角半透明圆底,点按解锁;未锁时隐藏
         lockBtn = TextView(this).apply {
             text = "🔒"; textSize = 20f; gravity = Gravity.CENTER
+            contentDescription = "解锁"
             background = Ui.round(0x66000000, 24, this@PlayerActivity)
             visibility = View.GONE
             setOnClickListener { setLocked(false) }
@@ -979,10 +994,11 @@ class PlayerActivity : Activity() {
     }
 
     /** 中央三键:只留图标不要圆背景;触摸区比图标大一圈好点。 */
-    private fun circleBtn(kind: Int, sizeDp: Int): ImageView {
+    private fun circleBtn(kind: Int, sizeDp: Int, desc: String): ImageView {
         val s = Ui.dp(this, sizeDp + 12)
         return ImageView(this).apply {
             setImageDrawable(PlayIcons.drawable(this@PlayerActivity, kind, sizeDp, false))
+            contentDescription = desc
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(Ui.dp(this@PlayerActivity, 6), Ui.dp(this@PlayerActivity, 6),
                 Ui.dp(this@PlayerActivity, 6), Ui.dp(this@PlayerActivity, 6))
@@ -1002,9 +1018,16 @@ class PlayerActivity : Activity() {
     private fun refreshPlayBtn() {
         if (kernel == "mpv") updateQuality(mpvVideoW(), mpvVideoH())
         playBtn.setImageDrawable(PlayIcons.drawable(this, if (ctl()?.isPlaying == true) PlayIcons.PAUSE else PlayIcons.PLAY, 44, false))
+        if (::playBtn.isInitialized) playBtn.contentDescription =
+            if (ctl()?.isPlaying == true) "暂停" else "播放"
     }
 
     private fun refreshEpBtns() {
+        if (::prevBtn.isInitialized && ::nextBtn.isInitialized) {
+            val streamer = liveStreamer && siblings.size > 1
+            prevBtn.contentDescription = if (streamer) "上一位" else "上一集"
+            nextBtn.contentDescription = if (streamer) "下一位" else "下一集"
+        }
         if (liveStreamer && siblings.size > 1) {
             // 单集直播类:上下键是换主播,淡显按主播位置算
             prevBtn.alpha = if (siblingIndex > 0) 1f else 0.55f
@@ -1018,6 +1041,12 @@ class PlayerActivity : Activity() {
         if (::panel.isInitialized && panelKind == "ep" && panel.visibility == View.VISIBLE) {
             panelKind = ""; togglePanel("ep")
         }
+    }
+
+    private fun playModeDesc(): String = when (playMode) {
+        "loop_all" -> "播放模式:循环播放,点按切换"
+        "loop_one" -> "播放模式:单集重播,点按切换"
+        else -> "播放模式:顺序播放,点按切换"
     }
 
     private fun playModeIcon(): String = when (playMode) {
@@ -1034,13 +1063,13 @@ class PlayerActivity : Activity() {
         }
         if (Store.isFav(this, key, vodId)) {
             Store.removeFav(this, key, vodId)
-            favMenuBtn.text = "☆"
+            favMenuBtn.text = "☆"; favMenuBtn.contentDescription = "收藏"
             Toast.makeText(this, "已取消收藏", Toast.LENGTH_SHORT).show()
         } else {
             Store.addFav(this, Store.item(key, vodId, vodName,
                 curPic,
                 intent.getStringExtra("siteName") ?: "", apiUrl, ext))
-            favMenuBtn.text = "★"
+            favMenuBtn.text = "★"; favMenuBtn.contentDescription = "取消收藏"
             Toast.makeText(this, "已收藏", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1477,6 +1506,7 @@ class PlayerActivity : Activity() {
         nextSibLabel.text = if (next != null)
             "下一位:${next.second.ifEmpty { "主播" }} ›" else "已是最后一位"
         nextSibLabel.alpha = if (next != null) 1f else 0.55f
+        nextSibLabel.contentDescription = nextSibLabel.text
         nextSibLabel.visibility = View.VISIBLE
     }
 
@@ -2214,6 +2244,7 @@ class PlayerActivity : Activity() {
                 override fun event(eventId: Int) {
                     // MPV_EVENT_END_FILE = 7;eof-reached 为真才是播完
                     if (eventId == 7) handler.post {
+                        if (isFinishing || isDestroyed) return@post
                         val eof = try { MPVLib.getPropertyBoolean("eof-reached") == true }
                             catch (e: Exception) { false }
                         if (eof) { refreshPlayBtn(); onEnded() }
@@ -2579,7 +2610,10 @@ class PlayerActivity : Activity() {
         }
         refresh()
         val tick = object : Runnable {
-            override fun run() { refresh(); handler.postDelayed(this, 1000) }
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                refresh(); handler.postDelayed(this, 1000)
+            }
         }
         val dlg = android.app.AlertDialog.Builder(this)
             .setTitle("播放信息")
@@ -2593,7 +2627,11 @@ class PlayerActivity : Activity() {
             }
             .setNegativeButton("关闭", null)
             .create()
-        dlg.setOnDismissListener { handler.removeCallbacks(tick) }
+        dlg.setOnDismissListener {
+            handler.removeCallbacks(tick)
+            if (playInfoDlg === dlg) playInfoDlg = null
+        }
+        playInfoDlg = dlg
         dlg.show()
         handler.postDelayed(tick, 1000)
     }
@@ -3093,6 +3131,7 @@ class PlayerActivity : Activity() {
     private fun startBurnedSubOcr() {
         val tick = object : Runnable {
             override fun run() {
+                if (isFinishing || isDestroyed) return // 退出后不再重挂
                 handler.postDelayed(this, 1500)
                 if (ocrBusy || !VoiceTranslate.isSubOn(this@PlayerActivity)) return
                 if (ctl()?.isPlaying != true) return
@@ -3124,6 +3163,8 @@ class PlayerActivity : Activity() {
                             .process(img)
                             .addOnSuccessListener { result ->
                                 ocrBusy = false; bmp.recycle()
+                                if (isFinishing || isDestroyed)
+                                    return@addOnSuccessListener
                                 val lines = result.textBlocks.flatMap { it.lines }
                                     .map { it.text.trim() }
                                     .filter { ln ->
@@ -3142,7 +3183,8 @@ class PlayerActivity : Activity() {
                                 lastOcrText = text
                                 VoiceTranslate.translateText(
                                     this@PlayerActivity, text) { zh ->
-                                    if (VoiceTranslate.isSubOn(this@PlayerActivity) &&
+                                    if (!isFinishing && !isDestroyed &&
+                                        VoiceTranslate.isSubOn(this@PlayerActivity) &&
                                         zh.isNotBlank() && zh != text)
                                         showTransSub(zh)
                                 }
@@ -3203,7 +3245,10 @@ class PlayerActivity : Activity() {
 
     private fun spawnDanmaku(text: String) {
         if (!::danmakuLayer.isInitialized || danmakuLayer.width == 0) {
-            danmakuLayer.post { if (danmakuOn) spawnDanmaku(text) }
+            // 走本页 handler 不走 View.post,退出时一并清掉不漏
+            handler.postDelayed({
+                if (!isFinishing && !isDestroyed && danmakuOn) spawnDanmaku(text)
+            }, 50)
             return
         }
         val tv = TextView(this).apply {
@@ -3214,7 +3259,8 @@ class PlayerActivity : Activity() {
         danmakuLayer.addView(tv, FrameLayout.LayoutParams(-2, -2).apply {
             topMargin = Ui.dp(this@PlayerActivity, 48)
         })
-        tv.post {
+        handler.post {
+            if (isFinishing || isDestroyed) return@post
             tv.translationX = danmakuLayer.width.toFloat()
             tv.animate().translationX(-tv.width.toFloat())
                 .setDuration(9000)
@@ -3310,9 +3356,31 @@ class PlayerActivity : Activity() {
 
     override fun onDestroy() {
         VoiceTranslate.stop() // 出全屏停识别省电,开关记住下次进全屏自动开
+        // 静态回调攥着本页,不清会漏 Activity;stop 后清,它排队的空字幕回调变空转
+        VoiceTranslate.onSubtitle = null; VoiceTranslate.onStatus = null
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         saveProgress()
+        // 本页 handler 全部延时一并清:存进度/画质时钟/hide/hint/看门狗/OCR/弹幕
         handler.removeCallbacksAndMessages(null)
+        // 播放信息弹窗还开着就关掉(它的每秒 tick 随 dismiss 停)
+        playInfoDlg?.dismiss(); playInfoDlg = null
+        // PlayerBar 的 ticker 在它自己的 handler 上,本页 handler 清不到;
+        // 把它从父布局摘掉触发 onDetachedFromWindow,由它自己停 ticker
+        playerBar?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        playerBar = null
+        // View 动画走 Choreographer 不走 handler,逐个 cancel,
+        // 防退出后 withEndAction 还摸已销毁的页(残影/漏引用)
+        if (::hint.isInitialized) hint.animate().cancel()
+        if (::centerIcon.isInitialized) centerIcon.animate().cancel()
+        if (::voiceSub.isInitialized) voiceSub.animate().cancel()
+        if (::cueSub.isInitialized) cueSub.animate().cancel()
+        if (::resLabel.isInitialized) resLabel.animate().cancel()
+        if (::clockLabel.isInitialized) clockLabel.animate().cancel()
+        if (::danmakuLayer.isInitialized) {
+            for (i in 0 until danmakuLayer.childCount)
+                danmakuLayer.getChildAt(i).animate().cancel()
+            danmakuLayer.removeAllViews()
+        }
         try { player?.stop() } catch (e: Exception) { }
         player?.release()
         player = null
