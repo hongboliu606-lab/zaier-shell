@@ -1653,6 +1653,14 @@ class MainActivity : Activity() {
         super.onBackPressed()
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int,
+            permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == QrScan.REQ_CAMERA)
+            QrScan.onPermissionResult(grantResults.firstOrNull() ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
+
     /** 打开独立搜索页面(结果边搜边显示,不混主页)。 */
     private fun openSearchPage(prefill: String = "", autoSearch: Boolean = false) {
         if (!::searchPage.isInitialized) return
@@ -2039,8 +2047,26 @@ class MainActivity : Activity() {
         }
         val dlg = AlertDialog.Builder(this).setView(box).create()
         val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(14), 0, 0)
+            // 扫码按钮(爸爸选的位置:链接入口弹窗里),扫到链接直接播/加载
+            addView(Ui.chip(this@MainActivity, "📷 扫码").apply {
+                contentDescription = "扫二维码"
+                setOnClickListener {
+                    QrScan.show(this@MainActivity) { text ->
+                        val url = Regex("https?://[^\\s\"'<>]+").find(text)?.value
+                            ?.trimEnd(')', ']', '}', ',', '。', '，') ?: ""
+                        if (url.isNotEmpty()) { dlg.dismiss(); openSingleLink(url) }
+                        else {
+                            edit.setText(text)
+                            Toast.makeText(this@MainActivity,
+                                "扫到的不是链接,已填进输入框",
+                                Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } })
+            addView(View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             addView(Ui.chip(this@MainActivity, "取消").apply {
                 setOnClickListener { dlg.dismiss() } })
             addView(Ui.chip(this@MainActivity, "打开", true).apply {
