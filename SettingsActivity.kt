@@ -1145,18 +1145,62 @@ class SettingsActivity : Activity() {
                 setCur(v)
             })
         }
-        val curPreload = when (prefs().getString("preload_mode", "standard")) {
+        var curPreload = when (prefs().getString("preload_mode", "standard")) {
             "off" -> "关闭预载"; "strong" -> "强力预载"; else -> "标准预载" }
-        section("播放预载", curPreload) { box, setCur ->
+        var preloadSec = prefs().getInt("preload_seconds", 90).coerceIn(20, 100)
+        section("播放预载", "$curPreload · ${preloadSec}秒") { box, setCur ->
             box.addView(hintLabel("标准预载:播当前集时后台预解析下一集,直播预拉上下台清单(默认);" +
-                "强力预载再预热下一集清单和开头一小段,切集更快,多耗一点流量;" +
-                "关闭预载省流量,切集时现解析。改完下次播放/换台生效。"))
+                "强力预载再按下面秒数预热下一集开头,切集更快,多耗一点流量;" +
+                "关闭预载省流量,切集时现解析。秒数也是当前播放的预载缓冲时长," +
+                "越长越抗卡、越耗流量。改完下次播放/换台生效。"))
             box.addView(choiceRow(listOf("关闭预载", "标准预载", "强力预载"),
                 curPreload) { v ->
+                curPreload = v
                 prefs().edit().putString("preload_mode", when (v) {
                     "关闭预载" -> "off"; "强力预载" -> "strong"; else -> "standard"
                 }).apply()
-                setCur(v)
+                setCur("$curPreload · ${preloadSec}秒")
+            })
+            val secLabel = TextView(this).apply {
+                text = "预载时长:${preloadSec}秒"; textSize = 15f
+                setTextColor(Color.parseColor("#222222"))
+                setPadding(0, dp(12), 0, 0)
+            }
+            box.addView(secLabel)
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "20秒"; textSize = 13f
+                    setTextColor(Color.parseColor("#666666"))
+                })
+                addView(SeekBar(this@SettingsActivity).apply {
+                    contentDescription = "预载时长滑动条,20到100秒"
+                    max = 80
+                    progress = preloadSec - 20
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                    setOnSeekBarChangeListener(object :
+                        SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: SeekBar?, p: Int,
+                                                       fromUser: Boolean) {
+                            if (!fromUser) return
+                            // 5秒一档,滑起来不乱跳
+                            preloadSec = 20 + ((p + 2) / 5) * 5
+                            if (progress != preloadSec - 20)
+                                progress = preloadSec - 20
+                            secLabel.text = "预载时长:${preloadSec}秒"
+                            prefs().edit().putInt("preload_seconds", preloadSec)
+                                .apply()
+                            setCur("$curPreload · ${preloadSec}秒")
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) { }
+                        override fun onStopTrackingTouch(sb: SeekBar?) { }
+                    })
+                })
+                addView(TextView(this@SettingsActivity).apply {
+                    text = "100秒"; textSize = 13f
+                    setTextColor(Color.parseColor("#666666"))
+                })
             })
         }
         val curJs = if (prefs().getString("js_engine", "webview") == "quickjs")
