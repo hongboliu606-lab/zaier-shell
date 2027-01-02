@@ -68,44 +68,64 @@ object Store {
     fun progressId(key: String, vodId: String, epId: String): String =
         "$key\n$vodId\n$epId"
 
-    /** 无痕:历史记录关=不记观看/进度/上次集数,也不读旧进度续播。 */
+    /** 无痕只管观看历史;记忆播放单独开关(resume_play),不冲突(爸爸定版)。 */
     fun incognito(ctx: Context): Boolean =
         !ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getBoolean("history_enabled", true)
 
     private fun resumeEnabled(ctx: Context): Boolean =
-        !incognito(ctx) && ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
             .getBoolean("resume_play", true)
 
+    /** 剧名归一:源站 vod_id 会变(2048等),剧名兜底认同一部。 */
+    fun normTitle(t: String): String =
+        t.trim().lowercase().replace(Regex("[\\s\\p{Punct}]+"), "")
+
     /** 保存进度;接近结尾(剩<10秒或>95%)或刚开头(<3秒)则清掉,下次从头播。 */
-    fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) {
-        if (!resumeEnabled(ctx) || id.isBlank()) return
-        if (pos < 3000) return // 刚开头不保存也不清旧记忆,防重进时抹掉
+    fun saveProgress(ctx: Context, id: String, pos: Long, dur: Long) =
+        saveProgressAny(ctx, listOf(id), pos, dur)
+
+    /** 同一集多把钥匙一起存(vod_id + 剧名),任一对上都能续;上限放宽防多源互挤。 */
+    fun saveProgressAny(ctx: Context, ids: List<String>, pos: Long, dur: Long) {
+        val keys = ids.filter { it.isNotBlank() }.distinct()
+        if (!resumeEnabled(ctx) || keys.isEmpty()) return
+        if (pos < 3000) return
         if (dur > 0 && (dur - pos < 10_000 || pos > dur * 95 / 100)) {
-            clearProgress(ctx, id); return
+            clearProgressAny(ctx, keys); return
         }
         val old = read(ctx, "progress")
-        val out = JSONArray().put(JSONObject().put("id", id).put("pos", pos).put("dur", dur))
+        val out = JSONArray()
+        for (id in keys) out.put(JSONObject().put("id", id).put("pos", pos).put("dur", dur))
         for (i in 0 until old.length()) {
             val o = old.optJSONObject(i) ?: continue
-            if (o.optString("id") == id) continue
-            if (out.length() < 200) out.put(o)
+            if (o.optString("id") in keys) continue
+            if (out.length() < 1000) out.put(o)
         }
         prefs(ctx).edit().putString("progress", out.toString()).commit()
     }
 
     /** 记住上次看到第几集(重进详情直接续那集,不是回第1集)。 */
     fun saveLastEp(ctx: Context, key: String, vodId: String, epIdx: Int,
-                   epName: String, lineIdx: Int = 0) {
-        if (!resumeEnabled(ctx) || key.isEmpty() || vodId.isEmpty()) return
-        prefs(ctx).edit().putString("lastep_$key\n$vodId",
-            "$epIdx\n$epName\n$lineIdx").commit()
+                   epName: String, lineIdx: Int = 0, title: String = "") {
+        if (!resumeEnabled(ctx) || key.isEmpty()) return
+        if (vodId.isEmpty() && title.isEmpty()) return
+        val e = prefs(ctx).edit()
+        val v = "$epIdx\n$epName\n$lineIdx"
+        if (vodId.isNotEmpty()) e.putString("lastep_$key\n$vodId", v)
+        val nt = normTitle(title)
+        if (nt.isNotEmpty()) e.putString("lastep_t_$key\n$nt", v)
+        e.commit()
     }
 
     /** 返回 集序号/集名/线路序号(旧记录没线路时按0)。 */
-    fun loadLastEp(ctx: Context, key: String, vodId: String): Triple<Int, String, Int>? {
-        if (!resumeEnabled(ctx) || key.isEmpty() || vodId.isEmpty()) return null
-        val v = prefs(ctx).getString("lastep_$key\n$vodId", null) ?: return null
+    fun loadLastEp(ctx: Context, key: String, vodId: String,
+                   title: String = ""): Triple<Int, String, Int>? {
+        if (!resumeEnabled(ctx) || key.isEmpty()) return null
+        val v = (if (vodId.isNotEmpty())
+            prefs(ctx).getString("lastep_$key\n$vodId", null) else null)
+            ?: normTitle(title).takeIf { it.isNotEmpty() }?.let {
+                prefs(ctx).getString("lastep_t_$key\n$it", null) }
+            ?: return null
         val parts = v.split("\n")
         val idx = parts.getOrNull(0)?.toIntOrNull() ?: return null
         return Triple(idx, parts.getOrNull(1) ?: "",
@@ -126,14 +146,25 @@ object Store {
         return 0L
     }
 
-    fun clearProgress(ctx: Context, id: String) {
+    fun loadProgressAny(ctx: Context, ids: List<String>): Long {
+        for (id in ids.distinct()) {
+            val p = loadProgress(ctx, id)
+            if (p > 0) return p
+        }
+        return 0L
+    }
+
+    fun clearProgress(ctx: Context, id: String) = clearProgressAny(ctx, listOf(id))
+
+    fun clearProgressAny(ctx: Context, ids: List<String>) {
+        val keys = ids.filter { it.isNotBlank() }.toSet()
         val old = read(ctx, "progress")
         val out = JSONArray()
         for (i in 0 until old.length()) {
             val o = old.optJSONObject(i) ?: continue
-            if (o.optString("id") != id) out.put(o)
+            if (o.optString("id") !in keys) out.put(o)
         }
-        prefs(ctx).edit().putString("progress", out.toString()).apply()
+        prefs(ctx).edit().putString("progress", out.toString()).commit()
     }
 
     fun recentCount(ctx: Context): Int =
@@ -143,12 +174,9 @@ object Store {
         prefs(ctx).edit().remove("recents").apply()
     }
 
-    /** 关观看历史=无痕:清旧观看/进度/上次集数。收藏不动;
-     *  搜索记录与观看历史分开,不清、不受无痕影响(爸爸定版)。 */
+    /** 关观看历史只清观看列表;记忆播放/搜索记录单独开关,不清(爸爸定版)。 */
     fun clearTraces(ctx: Context) {
-        val e = prefs(ctx).edit().remove("recents").remove("progress")
-        for (k in prefs(ctx).all.keys) if (k.startsWith("lastep_")) e.remove(k)
-        e.apply()
+        prefs(ctx).edit().remove("recents").apply()
     }
     fun isFav(ctx: Context, key: String, vodId: String): Boolean {
         val arr = read(ctx, "favs")
