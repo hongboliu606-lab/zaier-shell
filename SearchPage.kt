@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 /**
  * 独立搜索页面:← 返回 | 关键字 | ⌂ 主页 | 搜索按钮(点搜索才搜,不边打边搜);
- * 没搜时历史胶囊+热搜胶囊(再次打开清上次结果);
+ * 没搜时只显热搜胶囊,历史收进「记录」点开才出(再次打开清上次结果);
  * 搜索结果页:左列源筛选(全部+各站带条数),右列卡片(海报+标题+来源),
  * 一边搜一边流式显示,顶部进度条;返回键/←/⌂ 回主页,主页列表不动。
  */
@@ -56,6 +56,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     private var lastSubmittedKw = "" // 已点搜索搜过的词:切全局/本源只重搜它
     private var searchingNow = false
     private var curKw = "" // 本轮关键词:结果按它排精准度/去无关
+    private var showingHistory = false // 记录视图开着:只显历史,不显热搜
 
 
     init {
@@ -221,8 +222,13 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     private fun submit() {
         val kw = edit.text.toString().trim()
-        if (kw.isNotEmpty()) { lastSubmittedKw = kw; cb.onSearch(kw, global) }
-        else edit.requestFocus()
+        if (kw.isNotEmpty()) {
+            lastSubmittedKw = kw
+            // 点搜索就先记进记录,不等搜完:本源没选源/全局没站
+            // 提前返回时也记,搜过就要在记录里看得到(无痕除外)
+            saveHistory(kw)
+            cb.onSearch(kw, global)
+        } else edit.requestFocus()
     }
 
     /** 语音识别结果回来:填进搜索框直接搜;Ai语音顺手去掉口头禅。 */
@@ -245,7 +251,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     fun open(prefill: String = "", autoSearch: Boolean = false) {
         visibility = VISIBLE
         // 再次打开不显示上次结果:结果/左列筛选/进度/状态全清
-        searchingNow = false; lastSubmittedKw = ""
+        searchingNow = false; lastSubmittedKw = ""; showingHistory = false
         items.clear(); rawItems.clear(); filtered = emptyList(); filterSite = null
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
@@ -274,6 +280,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     /** 开始一轮搜索:清旧结果,进度归零,切到结果页。 */
     fun beginSearch(kw: String) {
+        showingHistory = false
         curKw = kw.trim()
         items.clear(); rawItems.clear(); filtered = emptyList(); filterSite = null
         filterViews.clear(); filterBox.removeAllViews()
@@ -464,10 +471,15 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         else (prefs().getString("search_history", "") ?: "")
             .split("\n").filter { it.isNotBlank() }.toMutableList()
 
-    private fun saveHistory(kw: String) {
+    private fun saveHistory(kwIn: String) {
+        val kw = kwIn.trim()
+        if (kw.isEmpty()) return
         if (!prefs().getBoolean("history_enabled", true)) return // 无痕不记搜索
         val list = historyList(); list.remove(kw); list.add(0, kw)
-        prefs().edit().putString("search_history", list.take(12).joinToString("\n")).apply()
+        // commit 立刻落盘:apply 是异步写,搜完马上在线更新/杀进程
+        // 可能没来得及写,记录就丢了(爸爸:搜过不显示)
+        prefs().edit().putString("search_history",
+            list.take(12).joinToString("\n")).commit()
     }
 
     private fun sectionTitle(text: String, action: String? = null,
@@ -516,13 +528,19 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         }
     }
 
-    /** 记录入口:点开看搜索记录(点一条直接搜),再点回结果列表。 */
+    /** 记录入口(爸爸定版):历史收进记录里,点记录才出历史搜索
+     *  记录(点一条直接搜);再点一次回结果/热搜。搜索页平时
+     *  不直接显示历史区,只显热搜。 */
     private fun toggleHistory() {
-        if (idleScroll.visibility == VISIBLE && items.isNotEmpty()) {
-            idleScroll.visibility = GONE
-            emptyTv.visibility = GONE; resultRow.visibility = VISIBLE
+        if (showingHistory) {
+            showingHistory = false
+            if (items.isNotEmpty() || searchingNow) {
+                idleScroll.visibility = GONE
+                emptyTv.visibility = GONE; resultRow.visibility = VISIBLE
+            } else showIdle()
             return
         }
+        showingHistory = true
         showIdle(force = true)
     }
 
@@ -531,21 +549,30 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         resultRow.visibility = GONE; emptyTv.visibility = GONE
         idleScroll.visibility = VISIBLE
         idleBox.removeAllViews()
-        val history = historyList()
-        if (history.isEmpty()) {
-            sectionTitle(Ui.t(context, "历史"))
-            idleBox.addView(TextView(context).apply {
-                text = "还没有搜索记录"; textSize = 14f
-                setTextColor(0xCCFFFFFF.toInt())
-                setPadding(dp(6), dp(4), dp(6), dp(8))
-            })
-        }
-        if (history.isNotEmpty()) {
-            sectionTitle(Ui.t(context, "历史"), Ui.t(context, "清空")) {
-                prefs().edit().remove("search_history").apply(); showIdle()
+        if (showingHistory) {
+            // 记录视图:只出历史搜索记录
+            val history = historyList()
+            if (history.isNotEmpty()) {
+                sectionTitle(Ui.t(context, "历史"), Ui.t(context, "清空")) {
+                    prefs().edit().remove("search_history").commit()
+                    showIdle(force = true) // 清完还停在记录里看空了
+                }
+                addCapsules(history)
+            } else {
+                sectionTitle(Ui.t(context, "历史"))
+                idleBox.addView(TextView(context).apply {
+                    // 无痕开着就明说为啥没记录,别让爸爸以为不好用
+                    text = if (!prefs().getBoolean("history_enabled", true))
+                        "无痕开着,不记搜索记录\n去设置→播放设置打开历史记录"
+                    else "还没有搜索记录,搜一次就有了"
+                    textSize = 14f
+                    setTextColor(0xCCFFFFFF.toInt())
+                    setPadding(dp(6), dp(4), dp(6), dp(8))
+                })
             }
-            addCapsules(history)
+            return
         }
+        // 平时搜索页:只显热搜,历史不直接露出来
         sectionTitle(Ui.t(context, "热搜"))
         addCapsules(listOf("开心锤锤", "战狼2", "小猪佩奇全集", "欢迎来龙餐馆",
             "新猫和老鼠 第四季", "斗罗大陆", "庆余年", "繁花"))
