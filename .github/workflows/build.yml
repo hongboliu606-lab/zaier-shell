@@ -24,6 +24,7 @@ jobs:
           mv app-build.gradle app/build.gradle 2>/dev/null || true
           mv proguard-rules.pro app/proguard-rules.pro 2>/dev/null || true
           mkdir -p app/src/main/res/xml; mv file_paths.xml app/src/main/res/xml/ 2>/dev/null || true
+          mkdir -p app/src/main/res/layout; mv player_view_texture.xml app/src/main/res/layout/ 2>/dev/null || true
           for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do mkdir -p app/src/main/res/mipmap-$d; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher.png 2>/dev/null || true; cp icon-$d.png app/src/main/res/mipmap-$d/ic_launcher_round.png 2>/dev/null || true; done
           printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\nkotlin.code.style=official\nandroid.builtInKotlin=false\nandroid.newDsl=false\n' > gradle.properties
           ls -l zaier.keystore
