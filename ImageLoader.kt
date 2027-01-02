@@ -69,7 +69,7 @@ object ImageLoader {
             .getString("image_quality", "standard") ?: "standard"
     }
     private val writeCount = java.util.concurrent.atomic.AtomicInteger(0)
-    /** 海报落盘后偶尔压一次:封顶48MB,删最旧的,免得越攒越大。 */
+    /** 海报落盘后偶尔压一次:磁盘封顶96MB(CacheTrim.POSTER_CAP),删最旧的,免得越攒越大。 */
     private fun maybeTrim() {
         if (writeCount.incrementAndGet() % 30 == 0)
             CacheTrim.trimDir(diskDir, CacheTrim.POSTER_CAP)
