@@ -295,6 +295,9 @@ class PlayerActivity : Activity() {
     private var sibSeq = 0 // 快速连切只认最后一次
     private lateinit var nextSibLabel: TextView // 中央按钮下方:下一位名字,可点
     private var endedHandled = false
+    private var playSeq = 0 // 切集序号:旧解析回调扔掉,防播A集显示B集
+    private var playingIdx = -1 // 播放器里真正在播的集,解析中不许存进度
+    private var pendingStartPos = 0L // 解析中退出时带回详情的定版位置
     private val saveRunnable = object : Runnable {
         override fun run() {
             saveProgress()
@@ -309,6 +312,7 @@ class PlayerActivity : Activity() {
         return Store.progressId(key, vid, ep.first)
     }
     private fun saveProgress() {
+        if (resolving || playingIdx != epIndex) return // 解析中播放器还是旧集
         val c = ctl() ?: return
         val id = curProgressId(); if (id.isEmpty()) return
         try { Store.saveProgress(this, id, c.currentPosition, c.duration) } catch (e: Exception) { }
@@ -322,7 +326,8 @@ class PlayerActivity : Activity() {
         when (playMode) {
             "loop_one" -> { // 🔂重播:单集循环,不走下一集
                 Toast.makeText(this, "重播这一集", Toast.LENGTH_SHORT).show()
-                if (epIndex in episodes.indices) resolveAndPlay(epIndex, 0L)
+                if (epIndex in episodes.indices)
+                    resolveAndPlay(epIndex, 0L, resumeSaved = false)
                 else { endedHandled = false; ctl()?.seekTo(0L); ctl()?.play() }
             }
             "loop_all" -> { // 🔁循环:下一集,末集回第1集;单集直播切下一位,末位回第一位
@@ -334,10 +339,10 @@ class PlayerActivity : Activity() {
                     endedHandled = false; ctl()?.seekTo(0L); ctl()?.play()
                 } else if (epIndex + 1 < episodes.size) {
                     Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
-                    resolveAndPlay(epIndex + 1, 0L)
+                    resolveAndPlay(epIndex + 1, 0L, resumeSaved = false)
                 } else {
                     Toast.makeText(this, "循环播放:回到第1集", Toast.LENGTH_SHORT).show()
-                    resolveAndPlay(0, 0L)
+                    resolveAndPlay(0, 0L, resumeSaved = false)
                 }
             }
             else -> { // ➡️顺序:下一集,末集停(受设置自动下一集开关管)
@@ -351,7 +356,7 @@ class PlayerActivity : Activity() {
                     switchSibling(1)
                 } else if (autoNext && epIndex + 1 < episodes.size) {
                     Toast.makeText(this, "自动播放下一集", Toast.LENGTH_SHORT).show()
-                    resolveAndPlay(epIndex + 1, 0L)
+                    resolveAndPlay(epIndex + 1, 0L, resumeSaved = false)
                 } else {
                     Toast.makeText(this, "已经是最后一集,播放完毕",
                         Toast.LENGTH_SHORT).show()
@@ -1540,8 +1545,10 @@ class PlayerActivity : Activity() {
     }
 
     private fun resolveAndPlay(idx: Int, posIn: Long, retried: Boolean = false,
-                               attempt: Int = 0, fallback: Int = 0) {
+                               attempt: Int = 0, fallback: Int = 0,
+                               resumeSaved: Boolean = true) {
         val ep = episodes.getOrNull(idx) ?: return
+        val seq = ++playSeq
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         badHandling = false
         playedOk = false; recoverTries = 0; stallSeq++; stallArmed = false
@@ -1549,11 +1556,16 @@ class PlayerActivity : Activity() {
         curFallback = fallback
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(curLine)
-        val pos = if (posIn > 0 || idx == epIndex || key.isEmpty()) posIn
+        // 自动下一集resumeSaved=false从头;手动选集才续它上次位置
+        val pos = if (posIn > 0 || !resumeSaved || idx == epIndex || key.isEmpty()) posIn
             else Store.loadProgress(this,
                 Store.progressId(key, vodId.ifEmpty { vodName }, ep.first))
-        Store.saveLastEp(this, key, vodId.ifEmpty { vodName }, idx, ep.first)
+        pendingStartPos = pos
+        Store.saveLastEp(this, key, vodId.ifEmpty { vodName }, idx, ep.first, curLine)
+        // 集数真相立刻切到新集:顶栏/选集高亮/上下集键同步,不等解析完
+        epIndex = idx
         resolving = true
+        if (::titleView.isInitialized) { updateTitle(); refreshEpBtns() }
         if (!retried && idx != epIndex) manualOrientation = false // 换集后按新视频比例重新判断
         // 直播换台:集 id 本身就是播放地址,无需源解析
         if (key.isEmpty() && (ep.second.startsWith("http://") || ep.second.startsWith("https://"))) {
@@ -1580,12 +1592,13 @@ class PlayerActivity : Activity() {
         showHint("正在解析 ${ep.first} …")
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, err ->
-            if (isFinishing || isDestroyed) return@call
+            if (isFinishing || isDestroyed || seq != playSeq) return@call
             val url = result?.optString("url") ?: ""
             if (result == null || (url.isEmpty() && result.optInt("parse", 0) != 1)) {
                 // 源可能没加载(如进程重启):加载一次再重试
                 if (!retried && apiUrl.isNotEmpty()) {
                     SpiderManager.loadSpider(this, key, apiUrl, ext) { loadErr ->
+                        if (seq != playSeq) return@loadSpider
                         if (loadErr == null) resolveAndPlay(idx, pos, true, 0, fallback)
                         else {
                             resolving = false
@@ -1596,7 +1609,9 @@ class PlayerActivity : Activity() {
                 } else if (attempt == 0) {
                     // 解析加强:失败自动重试一次
                     showHint("解析失败,自动重试 ${ep.first} …")
-                    handler.postDelayed({ resolveAndPlay(idx, pos, retried, 1, fallback) }, 600)
+                    handler.postDelayed({
+                        if (seq == playSeq) resolveAndPlay(idx, pos, retried, 1, fallback)
+                    }, 600)
                 } else if (attempt == 1 && (ep.second.startsWith("http://") ||
                         ep.second.startsWith("https://"))) {
                     // 还失败:对集网页地址嗅探兜底
@@ -1879,8 +1894,10 @@ class PlayerActivity : Activity() {
         when {
             fallback < 1 -> {
                 showHint("拿到的是图片,重新解析 ${ep.first} …")
+                val seq0 = playSeq
                 handler.postDelayed({
-                    badHandling = false; resolveAndPlay(idx, pos, false, 0, 1)
+                    badHandling = false
+                    if (seq0 == playSeq) resolveAndPlay(idx, pos, false, 0, 1)
                 }, 500)
             }
             fallback < 2 -> {
@@ -1930,8 +1947,10 @@ class PlayerActivity : Activity() {
                         .getInt("switch_interval_sec", 10)
                     showHint((reason.ifEmpty { "这条线路放不出来" }) +
                         ",${waitSec}秒后自动切到「${line.first}」…")
+                    val seq0 = playSeq
                     handler.postDelayed({
                         badHandling = false
+                        if (seq0 != playSeq) return@postDelayed
                         curLine = nextLine; flag = line.first; episodes = line.second
                         resolveAndPlay(target, pos, false, 0, 3)
                     }, waitSec * 1000L)
@@ -1941,6 +1960,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun startPlay(url: String, headerJson: String, pos: Long) {
+        playingIdx = epIndex; resolving = false
         // 图片地址不喂播放器,直接进兜底链
         if (Ui.isImageUrl(url)) { onBadStream(epIndex, curFallback, pos); return }
         // 看门狗:到设定时间还没出画面才切下一条线路,不一报错就乱切;
@@ -3252,7 +3272,9 @@ class PlayerActivity : Activity() {
     override fun finish() {
         saveProgress()
         // 先取进度/播放状态再交接播放器(player 置空后 ctl() 取不到,回小屏进度会丢)
-        val backPos = ctl()?.currentPosition ?: 0L
+        // 解析新集时退出:带回新集定版位置,不能把旧集播完位置塞给新集
+        val backPos = if (resolving) pendingStartPos
+            else ctl()?.currentPosition ?: 0L
         val backPlaying = ctl()?.isPlaying == true
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         // EXO 实例交回详情页复用,回小屏缓冲不断;但小窗关闭/详情已销毁时没人接管,
