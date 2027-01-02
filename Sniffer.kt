@@ -64,6 +64,36 @@ object Sniffer {
      * 开始嗅探。返回取消函数(取消后不回调)。
      * cb(url, headerJson, err):成功 url 非空;失败 err 非空。
      */
+    /** 验静态捞到的直链是不是真视频清单/文件,防广告/过期/截断地址抢先。 */
+    private fun validateStatic(url: String, pageUrl: String,
+                               headerJson: String): Boolean {
+        return try {
+            val conn = java.net.URL(url).openConnection()
+                as java.net.HttpURLConnection
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 4000; conn.readTimeout = 5000
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Referer", pageUrl)
+            try {
+                val ck = JSONObject(headerJson).optString("Cookie")
+                if (ck.isNotEmpty()) conn.setRequestProperty("Cookie", ck)
+            } catch (e: Exception) { }
+            val low = url.lowercase()
+            if (low.contains(".mp4")) conn.setRequestProperty("Range", "bytes=0-1023")
+            if (conn.responseCode !in 200..299) return false
+            val ct = (conn.contentType ?: "").lowercase()
+            if (ct.contains("text/html") || ct.startsWith("image/")) return false
+            if (isHls(url) || low.contains(".mpd")) {
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8)
+                    .use { it.readText().take(4096) }
+                body.contains("#EXTM3U") || body.contains("<MPD")
+            } else {
+                ct.startsWith("video/") || ct.contains("octet-stream") ||
+                    ct.contains("mp4")
+            }
+        } catch (e: Exception) { false }
+    }
+
     fun sniff(
         ctx: Context,
         pageUrl: String,
@@ -87,10 +117,15 @@ object Sniffer {
         var pendingHeaders: Map<String, String> = emptyMap()
         var pendingRunnable: Runnable? = null
         var pollRunnable: Runnable? = null
+        // 静态 HTML 里捞到的直链不可靠(可能是广告/预览/过期签名):
+        // 只当兜底候选,等 WebView 真嗅到的优先,3秒没等到才用它
+        var staticUrl = ""
+        var staticRunnable: Runnable? = null
 
         fun cleanup() {
             pendingRunnable?.let { handler.removeCallbacks(it) }
             pollRunnable?.let { handler.removeCallbacks(it) }
+            staticRunnable?.let { handler.removeCallbacks(it) }
             webView?.let { wv ->
                 try {
                     wv.stopLoading()
@@ -136,32 +171,54 @@ object Sniffer {
             cb(url, out.toString(), err)
         }
 
-        fun onCandidate(url: String, reqHeaders: Map<String, String>) {
+        fun score(u: String): Int {
+            val l = u.lowercase()
+            var sc = u.length
+            if (isHls(u) || ".mpd" in l) sc += 500
+            if ("1080" in l || "720" in l || "hd" in l) sc += 200
+            if ("index" in l || "playlist" in l || "master" in l) sc += 100
+            return sc
+        }
+
+        fun onCandidate(url: String, reqHeaders: Map<String, String>,
+                        trusted: Boolean = true) {
             if (done || !isMedia(url)) return
+            if (!trusted) {
+                // 静态捞到的不抢先:先存着,WebView 真嗅到就用真嗅到的
+                // (带 cookie/请求头、签名新鲜);3秒没等到才用静态的兜底
+                if (staticUrl.isEmpty() || score(url) > score(staticUrl))
+                    staticUrl = url
+                if (staticRunnable == null) {
+                    val r = Runnable {
+                        if (!done && pendingUrl.isEmpty() &&
+                            staticUrl.isNotEmpty())
+                            finish(staticUrl, emptyMap(), null)
+                    }
+                    staticRunnable = r
+                    handler.postDelayed(r, 3000L)
+                }
+                return
+            }
+            staticRunnable?.let { handler.removeCallbacks(it) }
+            staticRunnable = null
             if (isHls(url) || url.lowercase().contains(".mpd")) {
                 finish(url, reqHeaders, null)
                 return
             }
-            // mp4 等整文件:先记下等 3.5 秒,期间来 m3u8 就换 m3u8;
-            // 多个 mp4 挑更像正片的(地址更长/带清晰度字样),防广告小片抢先
-            fun score(u: String): Int {
-                val l = u.lowercase()
-                var sc = u.length
-                if ("1080" in l || "720" in l || "hd" in l) sc += 200
-                if ("index" in l || "playlist" in l || "master" in l) sc += 100
-                return sc
-            }
+            // mp4 等整文件:先记下等 2.5 秒,期间来 m3u8 就换 m3u8;
+            // 多个 mp4 挑更像正片的,防广告小片抢先(提速改1.2秒太短,已恢复)
             if (pendingUrl.isEmpty() || score(url) > score(pendingUrl)) {
                 pendingUrl = url; pendingHeaders = reqHeaders
                 pendingRunnable?.let { handler.removeCallbacks(it) }
                 val r = Runnable { finish(pendingUrl, pendingHeaders, null) }
                 pendingRunnable = r
-                handler.postDelayed(r, 1200L) // 爸爸:嗅探慢,mp4少等(原3.5秒)
+                handler.postDelayed(r, 2500L)
             }
         }
 
         val timeout = Runnable {
             if (pendingUrl.isNotEmpty()) finish(pendingUrl, pendingHeaders, null)
+            else if (staticUrl.isNotEmpty()) finish(staticUrl, emptyMap(), null)
             else finish(null, emptyMap(),
                 "嗅探超时:播放页里没找到 m3u8/mp4 直链,换一集或换个站试试")
         }
@@ -169,7 +226,10 @@ object Sniffer {
 
         // 并行直抓播放页 HTML 找直链:静态页不用等 WebView 加载完,
         // 嗅到 m3u8 立刻采用;抓不到 WebView 那条路照常走
-        kotlin.concurrent.thread(name = "sniff-html") {
+        val pageLow = pageUrl.lowercase()
+        val oneTime = listOf("token=", "sign=", "auth_key=", "key=", "expires=")
+            .any { pageLow.contains(it) }
+        if (!oneTime) kotlin.concurrent.thread(name = "sniff-html") {
             try {
                 val seen = HashSet<String>()
                 val queue = ArrayDeque<String>(); queue.add(pageUrl)
@@ -183,19 +243,34 @@ object Sniffer {
                     conn.connectTimeout = 5000; conn.readTimeout = 6000
                     conn.setRequestProperty("User-Agent", UA)
                     try {
-                        val ref = JSONObject(headerJson).optString("Referer")
+                        val hj = JSONObject(headerJson)
+                        val ref = hj.optString("Referer")
                         if (ref.isNotEmpty()) conn.setRequestProperty("Referer", ref)
+                        val ck = hj.optString("Cookie")
+                        if (ck.isNotEmpty()) conn.setRequestProperty("Cookie", ck)
+                        val ua2 = hj.optString("User-Agent")
+                        if (ua2.isNotEmpty()) conn.setRequestProperty("User-Agent", ua2)
                     } catch (e: Exception) { }
                     if (conn.responseCode !in 200..299) continue
                     val html = conn.inputStream.bufferedReader(Charsets.UTF_8)
                         .use { it.readText().take(2_000_000) }
                         .replace("\\/", "/").replace("\\u0026", "&")
+                        .replace("&amp;", "&").replace("&#38;", "&")
+                        .replace("&quot;", "\"")
                     val re = Regex(
                         "https?://[^\\s\"'<>\\\\]+?\\.(?:m3u8|mpd|mp4)" +
                         "(?:\\?[^\\s\"'<>\\\\]*)?", RegexOption.IGNORE_CASE)
+                    // 静态候选先验真再当兜底:清单要真是 #EXTM3U/<MPD,
+                    // mp4 要真是视频类型;验不过就扔,WebView 那条路继续
+                    var checked = 0
                     for (m in re.findAll(html).take(20)) {
                         val cand = m.value
-                        if (isMedia(cand)) handler.post { onCandidate(cand, emptyMap()) }
+                        if (!isMedia(cand) || checked >= 5) continue
+                        checked++
+                        if (validateStatic(cand, pageUrl, headerJson)) {
+                            handler.post { onCandidate(cand, emptyMap(), false) }
+                            return@thread
+                        }
                         if (done) return@thread
                     }
                     // iframe 播放器页再跟一层
@@ -223,7 +298,7 @@ object Sniffer {
                     databaseEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    blockNetworkImage = true
+                    // 不拦图片:拦了有些播放器等封面加载完才初始化,嗅不到
                     userAgentString = try {
                         JSONObject(headerJson).optString("User-Agent").ifEmpty { UA }
                     } catch (e: Exception) { UA }
@@ -235,11 +310,12 @@ object Sniffer {
                         view: WebView?, request: WebResourceRequest?
                     ): android.webkit.WebResourceResponse? {
                         val u = request?.url?.toString() ?: return null
-                        // 广告/统计/字体/图片直接拦掉,播放页加载快一大截
+                        // 只拦明确的广告域名;图片/字体/脚本一律放行,
+                        // 提速时全拦会把播放器脚本/封面一起拦死嗅不到
                         val lu = u.lowercase()
-                        if (AD_RE.containsMatchIn(u) ||
-                            lu.contains(".woff") || lu.contains(".ttf") ||
-                            IMAGE_RE.containsMatchIn(u))
+                        if (lu.contains("doubleclick") ||
+                            lu.contains("googlesyndication") ||
+                            lu.contains("googleads"))
                             return android.webkit.WebResourceResponse(
                                 "text/plain", "utf-8",
                                 java.io.ByteArrayInputStream(ByteArray(0)))
@@ -260,16 +336,17 @@ object Sniffer {
                         }
                         return false
                     }
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        // 页面加载完立刻轮询一轮点播放,不等下一秒
-                        pollRunnable?.let { handler.removeCallbacks(it); handler.post(it) }
-                    }
                 }
                 // 轮询页面:点播放键、video 标签 src、performance 资源记录
+                var pollCount = 0
                 val poll = object : Runnable {
                     override fun run() {
                         if (done) return
-                        val js = """(function(){try{var out=[];
+                        pollCount++
+                        // 点播放键别每轮都点:会把刚播的又暂停/点开广告,
+                        // 前几轮隔一轮点一次就够
+                        val doClick = pollCount <= 9 && pollCount % 3 == 1
+                        val js = """(function(){try{var out=[];var raw=[];
                             document.querySelectorAll('video').forEach(function(v){
                               try{v.muted=true;var p=v.play();if(p)p.catch(function(){})}catch(e){}
                               if(v.currentSrc)out.push(v.currentSrc);
@@ -277,44 +354,51 @@ object Sniffer {
                             document.querySelectorAll('source').forEach(function(s){
                               if(s.src)out.push(s.src);});
                             document.querySelectorAll('iframe').forEach(function(f){
-                              if(f.src)out.push(f.src);});
+                              if(f.src)raw.push(f.src);});
                             var og=document.querySelector('meta[property="og:video"],meta[property="og:video:url"]');
-                            if(og&&og.content)out.push(og.content);
+                            if(og&&og.content)raw.push(og.content);
                             try{performance.getEntriesByType('resource').forEach(function(r){
                               out.push(r.name);});}catch(e){}
                             try{var html=document.documentElement.innerHTML;
                               var re=/https?:\\/\\/[^\\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\\s"'<>\\]*)?/gi;
                               var m;var n=0;
-                              while((m=re.exec(html))&&n<20){out.push(m[0].replace(/\\\\\//g,'/'));n++;}
+                              while((m=re.exec(html))&&n<20){raw.push(m[0].replace(/\\\\\//g,'/').replace(/&amp;/g,'&'));n++;}
                             }catch(e){}
-                            var sels=['.vjs-big-play-button','.plyr__control--overlaid',
+                            var sels=$doClick?['.vjs-big-play-button','.plyr__control--overlaid',
                               '.dplayer-play-icon','.art-control-play','.jw-icon-display',
                               '[class*=play-btn]','[class*=playBtn]','[class*=btn-play]',
-                              '[id*=play]','[class*=play]'];
+                              '[id*=play]','[class*=play]']:[];
                             for(var i=0;i<sels.length;i++){
                               var b=document.querySelector(sels[i]);
                               if(b){try{b.click()}catch(e){}break;}}
-                            return JSON.stringify(out);}catch(e){return '[]'}})()"""
+                            return JSON.stringify({t:out,r:raw});}catch(e){return '{}'}})()"""
                         try {
                             wv.evaluateJavascript(js) { value ->
                                 if (done || value.isNullOrEmpty() || value == "null")
                                     return@evaluateJavascript
                                 try {
                                     val inner = JSONObject("{\"v\":$value}").optString("v")
-                                    val arr = JSONArray(inner)
+                                    val obj = JSONObject(inner)
+                                    val arr = obj.optJSONArray("t") ?: JSONArray()
                                     for (i in 0 until arr.length()) {
                                         val u = arr.optString(i)
-                                        if (isMedia(u)) onCandidate(u, emptyMap())
+                                        if (isMedia(u)) onCandidate(u, emptyMap(), true)
+                                        if (done) break
+                                    }
+                                    val raw = obj.optJSONArray("r") ?: JSONArray()
+                                    for (i in 0 until raw.length()) {
+                                        val u = raw.optString(i)
+                                        if (isMedia(u)) onCandidate(u, emptyMap(), false)
                                         if (done) break
                                     }
                                 } catch (e: Exception) { }
                             }
                         } catch (e: Exception) { }
-                        if (!done) handler.postDelayed(this, 500L)
+                        if (!done) handler.postDelayed(this, 1000L)
                     }
                 }
                 pollRunnable = poll
-                handler.postDelayed(poll, 300L)
+                handler.postDelayed(poll, 800L)
                 // 带源给的 Referer 打开播放页
                 val extra = HashMap<String, String>()
                 try {
