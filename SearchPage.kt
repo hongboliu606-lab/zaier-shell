@@ -95,9 +95,9 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         })
         // 崽搜Ai搜原位置改搜索记录入口(爸爸定版):点开看记录,
         // 点一条记录直接搜;再点一次回结果。搜索按钮挪到下面进度行右端。
-        top.addView(Ui.chip(context, "记录").apply {
-            textSize = 16f
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+        top.addView(Ui.chip(context, "搜索记录").apply {
+            textSize = 13f // 爸爸:改叫搜索记录,字缩小一点
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             layoutParams = LayoutParams(-2, -2)
             contentDescription = "搜索记录"
             setOnClickListener { toggleHistory() }
