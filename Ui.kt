@@ -195,6 +195,92 @@ object Ui {
             } catch (e: Exception) { PlayerView(ctx) }
         } else PlayerView(ctx)
 
+    /** 播放预载档位:off=关闭,standard=下一集预解析+直播上下台清单,
+     *  strong=再预热下一集清单和开头一小段(多耗一点流量)。 */
+    fun preloadMode(ctx: Context): String =
+        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+            .getString("preload_mode", "standard") ?: "standard"
+
+    private val warmPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var lastWarmUrl = ""
+    @Volatile private var lastWarmAt = 0L
+
+    /** 强力预载:后台有界预热下一集(清单+开头256KB),暖DNS/连接/CDN,
+     *  不整集下载、不落盘;同一地址10分钟内不重复。 */
+    fun warmPreload(ctx: Context, url: String, headerJson: String) {
+        if (preloadMode(ctx) != "strong") return
+        val u = url.trim()
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return
+        if (u.contains("://127.0.0.1") || u.contains("://localhost")) return
+        val now = System.currentTimeMillis()
+        if (u == lastWarmUrl && now - lastWarmAt < 10 * 60 * 1000) return
+        lastWarmUrl = u; lastWarmAt = now
+        val headers = LinkedHashMap<String, String>()
+        try {
+            val o = JSONObject(headerJson.ifEmpty { "{}" })
+            o.keys().forEach { k -> headers[k] = o.optString(k) }
+        } catch (e: Exception) { }
+        warmPool.execute {
+            try { warmOnce(u, headers, 0) } catch (e: Exception) { }
+        }
+    }
+
+    private fun warmOnce(url: String, headers: Map<String, String>, depth: Int) {
+        val isPlaylist = url.substringBefore('?').lowercase().endsWith(".m3u8")
+        val (bytes, finalUrl) = fetchBounded(url, headers,
+            if (isPlaylist) 512 * 1024 else 256 * 1024, !isPlaylist)
+        val text = try { String(bytes, Charsets.UTF_8) } catch (e: Exception) { "" }
+        if (!text.startsWith("#EXTM3U") || depth >= 2) return
+        val next = text.lineSequence().map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return
+        val resolved = try {
+            java.net.URI(finalUrl).resolve(next).toString()
+        } catch (e: Exception) { next }
+        warmOnce(resolved, headers, depth + 1)
+    }
+
+    private fun fetchBounded(url: String, headers: Map<String, String>,
+                             maxBytes: Int, range: Boolean): Pair<ByteArray, String> {
+        var cur = url
+        repeat(6) {
+            val conn = ShellProxy.openConnection(cur)
+            conn.connectTimeout = 5000; conn.readTimeout = 8000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent",
+                headers["User-Agent"] ?: headers["user-agent"] ?:
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+            headers.forEach { (k, v) ->
+                if (!k.equals("User-Agent", true) && !k.equals("Host", true) &&
+                    !k.equals("Content-Length", true) && v.isNotEmpty())
+                    conn.setRequestProperty(k, v)
+            }
+            if (range) conn.setRequestProperty("Range", "bytes=0-${maxBytes - 1}")
+            try {
+                val code = conn.responseCode
+                if (code in 301..308 && code != 304) {
+                    val loc = conn.getHeaderField("Location") ?: return ByteArray(0) to cur
+                    cur = try { java.net.URI(cur).resolve(loc).toString() }
+                          catch (e: Exception) { loc }
+                    return@repeat
+                }
+                if (code !in 200..299) return ByteArray(0) to cur
+                val out = java.io.ByteArrayOutputStream()
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(16384)
+                    while (out.size() < maxBytes) {
+                        val n = input.read(buf, 0,
+                            minOf(buf.size, maxBytes - out.size()))
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+                return out.toByteArray() to cur
+            } finally { conn.disconnect() }
+        }
+        return ByteArray(0) to cur
+    }
+
     fun setTheme(ctx: Context, key: String) {
         theme = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
         ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
