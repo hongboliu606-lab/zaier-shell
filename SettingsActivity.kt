@@ -1258,6 +1258,9 @@ class SettingsActivity : Activity() {
     // ---------- 插件(设置页单独一栏,只留已接入的) ----------
     private fun panelPlugins(body: LinearLayout) {
         val cardP = card()
+        cardP.addView(hintLabel("长按任意插件可选择更新或移除;有更新时 ✓ 会变成 ⬆️," +
+            "点两下更新图标就能更新。插件都内置在壳子里,不能单独卸载/更新," +
+            "移除是停用+清理它的数据,更新随壳子在线更新一起到。"))
         pySub = pluginRow(cardP, "🐍 Python 插件", "统计中…",
             "引擎:Chaquopy 17.2.0 · Python 3.11\n已装 pip 包:requests、pycryptodome\n" +
             "py 源:api 以 .py 结尾的站点,下载缓存到本地后运行,支持 localProxy 海报代理。")
@@ -1337,6 +1340,7 @@ class SettingsActivity : Activity() {
         cardP.addView(jarBtnRow)
         body.addView(cardP)
         loadPluginStats()
+        checkPluginUpdates() // 真查各插件最新版,有更新 ✓ 变 ⬆️
     }
 
     // ---------- 备份恢复 ----------
@@ -2469,14 +2473,29 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
-        head.addView(TextView(this).apply {
-            text = if (installed) "✓" else "✕"
+        val info = PLUGIN_INFO[name]
+        val disabled = info != null &&
+            prefs().getBoolean("plugin_disabled_" + info.key, false)
+        val statusIcon = TextView(this).apply {
+            text = if (installed && !disabled) "✓" else "✕"
             textSize = 20f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (installed) "#2E8B74" else "#BBBBBB"))
+            setTextColor(Color.parseColor(
+                if (installed && !disabled) "#2E8B74" else "#BBBBBB"))
             setPadding(dp(8), 0, dp(2), 0)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        })
+            contentDescription = name + "状态"
+            // 有更新时图标变 ⬆️,点两下就更新(爸爸定版)
+            var lastTap = 0L
+            setOnClickListener {
+                val now = System.currentTimeMillis()
+                if (info != null && pluginLatest[info.key] != null &&
+                    now - lastTap < 450) {
+                    lastTap = 0L; updatePlugin(name, info)
+                } else lastTap = now
+            }
+        }
+        if (info != null) pluginIcons[info.key] = statusIcon
+        head.addView(statusIcon)
         val arrow = TextView(this).apply {
             text = "›"; textSize = 20f
             setTextColor(Color.parseColor("#999999"))
@@ -2502,8 +2521,225 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         })
         card.addView(detailBox)
+        if (info != null) pluginSubs[info.key] = subTv
         head.setOnClickListener { toggleFold(detailBox, arrow) }
+        // 长按任意插件:选择更新或者移除(爸爸定版)
+        head.setOnLongClickListener {
+            if (info != null) showPluginMenu(name, info, installed)
+            true
+        }
         return subTv
+    }
+
+    // ---------- 插件更新/移除(长按) ----------
+    // 边界直说:插件都编译内置在壳子安装包里,手机上不能单独卸载某一个
+    // (包不会变小),也不能单独更新某一个;能真做的是:查到新版时标 ⬆️,
+    // 更新走壳子在线更新(崽儿升级插件重编译后发布);移除=停用该插件
+    // 功能+清理它下载的缓存/模型,对应源/功能随即不能用,可长按重新启用。
+    private data class PluginInfo(val key: String, val current: String?,
+                                  val metaPath: String?, val google: Boolean = false)
+    private val pluginIcons = HashMap<String, TextView>()
+    private val pluginSubs = HashMap<String, TextView>()
+    private val pluginLatest = HashMap<String, String>() // key -> 查到的新版
+
+    private fun showPluginMenu(name: String, info: PluginInfo, installed: Boolean) {
+        val disabled = prefs().getBoolean("plugin_disabled_" + info.key, false)
+        val latest = pluginLatest[info.key]
+        val items = arrayOf(
+            if (latest != null) "⬆️ 更新插件(有新版 $latest)" else "更新插件",
+            if (!installed) "移除插件(未接入,没得移除)"
+            else if (disabled) "重新启用插件" else "移除插件(停用+清理数据)")
+        android.app.AlertDialog.Builder(this)
+            .setTitle(name + (info.current?.let { " · 当前 $it" } ?: ""))
+            .setItems(items) { _, which ->
+                if (which == 0) updatePlugin(name, info)
+                else removePlugin(name, info, installed, disabled)
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun updatePlugin(name: String, info: PluginInfo) {
+        val latest = pluginLatest[info.key]
+        when {
+            info.metaPath == null -> android.app.AlertDialog.Builder(this)
+                .setTitle(name)
+                .setMessage("这个插件用的是手机系统自带引擎,没有单独的版本号," +
+                    "跟随系统更新,壳子这边没法单独更新它。")
+                .setPositiveButton("知道了", null).show()
+            latest != null -> android.app.AlertDialog.Builder(this)
+                .setTitle("$name 有新版 $latest")
+                .setMessage("当前 ${info.current}。插件内置在壳子里,不能在手机上" +
+                    "单独换新版;崽儿把插件升级重编译后,会随壳子在线更新一起到。" +
+                    "点下面检查壳子更新,有新版壳子更新完插件就是新的。")
+                .setPositiveButton("检查壳子更新") { _, _ ->
+                    Updater.check(this, false) }
+                .setNegativeButton("知道了", null).show()
+            else -> {
+                Toast.makeText(this, "正在查 $name 有没有新版…",
+                    Toast.LENGTH_SHORT).show()
+                thread {
+                    val v = fetchLatestVersion(info)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (v == null) Toast.makeText(this,
+                            "查不到 $name 的最新版(网络不通),稍后再试",
+                            Toast.LENGTH_LONG).show()
+                        else if (compareVersion(v, info.current ?: "0") > 0) {
+                            pluginLatest[info.key] = v; markPluginUpdate(info, v)
+                            updatePlugin(name, info)
+                        } else Toast.makeText(this,
+                            "$name 已是最新版 ${info.current}",
+                            Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun removePlugin(name: String, info: PluginInfo,
+                             installed: Boolean, disabled: Boolean) {
+        if (!installed) {
+            Toast.makeText(this, "$name 还没接入,没有可移除的",
+                Toast.LENGTH_SHORT).show(); return
+        }
+        if (disabled) {
+            prefs().edit().remove("plugin_disabled_" + info.key).apply()
+            pluginIcons[info.key]?.apply {
+                text = "✓"; setTextColor(Color.parseColor("#2E8B74")) }
+            Toast.makeText(this, "$name 已重新启用", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val effect = when (info.key) {
+            "python" -> "所有 py 源将不能用(崽源大部分站是 py 源)"
+            "js" -> "所有 js 源将不能用"
+            "jar" -> "所有 jar 源(csp_ 站)将不能用"
+            "mpv" -> "MPV 内核不能选,播放切回 EXO"
+            "quickjs" -> "JS 源改用 WebView 引擎"
+            "voice" -> "语音/字幕翻译关闭,已下载的识别模型删掉"
+            "ocr" -> "OCR 选图识字不能用"
+            "zxing" -> "网盘扫码线路出不了二维码"
+            else -> "对应功能不能用"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("移除 $name?")
+            .setMessage("插件内置在壳子安装包里,不能单独卸载、包也不会变小。" +
+                "移除能真做的是停用它并清理它下载的缓存/数据:$effect。" +
+                "以后长按这一行可重新启用。")
+            .setPositiveButton("停用并清理") { _, _ ->
+                prefs().edit().putBoolean("plugin_disabled_" + info.key, true).apply()
+                when (info.key) {
+                    "quickjs" -> prefs().edit().putString("js_engine", "webview").apply()
+                    "mpv" -> if (prefs().getString("default_player", "exo") == "mpv")
+                        prefs().edit().putString("default_player", "exo").apply()
+                    "voice" -> prefs().edit()
+                        .putBoolean("voice_translate_on", false)
+                        .putBoolean("subtitle_translate_on", false).apply()
+                }
+                val n = clearPluginData(info.key)
+                pluginIcons[info.key]?.apply {
+                    text = "✕"; setTextColor(Color.parseColor("#BBBBBB")) }
+                Toast.makeText(this,
+                    "$name 已停用" + if (n > 0) ",清理 $n 项数据" else "",
+                    Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun clearPluginData(key: String): Int {
+        var n = 0
+        fun del(f: File) { if (f.exists() && f.deleteRecursively()) n++ }
+        when (key) {
+            "python" -> File(filesDir, "spiders").listFiles()
+                ?.filter { it.name.endsWith(".py") }?.forEach { del(it) }
+            "js", "quickjs" -> File(filesDir, "spiders").listFiles()
+                ?.filter { it.name.endsWith(".js") }?.forEach { del(it) }
+            "jar" -> { del(File(filesDir, "jars")); del(File(codeCacheDir, "jar_opt")) }
+            "voice" -> del(File(filesDir, "voice"))
+        }
+        return n
+    }
+
+    /** 打开插件页就真查一遍各插件最新版(国内镜像优先),有更新 ✓ 变 ⬆️。 */
+    private fun checkPluginUpdates() {
+        thread {
+            for ((_, info) in PLUGIN_INFO) {
+                if (info.metaPath == null || info.current == null) continue
+                val v = fetchLatestVersion(info) ?: continue
+                if (compareVersion(v, info.current) > 0) {
+                    pluginLatest[info.key] = v
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) markPluginUpdate(info, v)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun markPluginUpdate(info: PluginInfo, latest: String) {
+        pluginIcons[info.key]?.apply {
+            text = "⬆️"; setTextColor(Color.parseColor("#E65100"))
+            contentDescription = "有更新 $latest,点两下更新"
+        }
+        pluginSubs[info.key]?.let { tv ->
+            if (!tv.text.contains("有更新"))
+                tv.text = tv.text.toString() + " · ⬆️ 有更新 $latest(点两下图标更新)"
+        }
+    }
+
+    private fun fetchLatestVersion(info: PluginInfo): String? {
+        val path = info.metaPath ?: return null
+        val bases = if (info.google) listOf(
+            "https://maven.aliyun.com/repository/google/",
+            "https://dl.google.com/dl/android/maven2/")
+        else listOf(
+            "https://maven.aliyun.com/repository/public/",
+            "https://repo.maven.apache.org/maven2/")
+        for (base in bases) {
+            try {
+                val conn = ShellProxy.openConnection(base + path + "/maven-metadata.xml")
+                conn.connectTimeout = 6000; conn.readTimeout = 8000
+                conn.setRequestProperty("User-Agent", "zaier-shell")
+                val xml = conn.inputStream.bufferedReader().readText()
+                conn.disconnect()
+                val versions = Regex("<version>([^<]+)</version>")
+                    .findAll(xml).map { it.groupValues[1].trim() }
+                    .filter { v -> listOf("alpha", "beta", "rc", "snapshot", "dev")
+                        .none { v.lowercase().contains(it) } }
+                    .toList()
+                if (versions.isNotEmpty())
+                    return versions.maxWithOrNull { a, b -> compareVersion(a, b) }
+            } catch (e: Exception) { }
+        }
+        return null
+    }
+
+    private fun compareVersion(a: String, b: String): Int {
+        fun parts(v: String) = v.split(Regex("[^0-9]+"))
+            .filter { it.isNotEmpty() }.map { it.toLongOrNull() ?: 0L }
+        val pa = parts(a); val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val d = (pa.getOrElse(i) { 0L }).compareTo(pb.getOrElse(i) { 0L })
+            if (d != 0) return d
+        }
+        return 0
+    }
+
+    companion object {
+        // 插件登记:当前版本与官方仓库路径(查更新用),与 build.gradle 对齐
+        private val PLUGIN_INFO = mapOf(
+            "Python 插件" to PluginInfo("python", "17.2.0", "com/chaquo/python/gradle"),
+            "JS 插件" to PluginInfo("js", null, null),
+            "Jar 插件" to PluginInfo("jar", null, null),
+            "NodeJS 插件" to PluginInfo("nodejs", null, null),
+            "MPV 插件" to PluginInfo("mpv", "0.5.1", "dev/jdtech/mpv/libmpv"),
+            "QuickJS 插件" to PluginInfo("quickjs", "0.9.2",
+                "app/cash/quickjs/quickjs-android"),
+            "OCR 插件" to PluginInfo("ocr", "16.0.1",
+                "com/google/mlkit/text-recognition-chinese", google = true),
+            "二维码插件" to PluginInfo("zxing", "3.5.3", "com/google/zxing/core"),
+            "语音/字幕翻译插件" to PluginInfo("voice", "0.3.75",
+                "com/alphacephei/vosk-android")
+        )
     }
 
     private fun loadPluginStats() {
