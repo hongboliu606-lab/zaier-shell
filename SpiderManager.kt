@@ -231,6 +231,19 @@ object SpiderManager {
     /** 下载 py(失败用缓存)并加载;回调在主线程,error 为 null 表示成功。 */
     fun loadSpider(ctx: Context, key: String, apiUrl: String, extend: String,
                    cb: (String?) -> Unit) {
+        // 插件页长按移除=停用:对应引擎的源直接报错,不偷偷照跑
+        val prefs = ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+        val apiPath0 = apiUrl.substringBefore('?')
+        val disabledPlugin = when {
+            JarSpider.isJarApi(apiUrl) -> "jar" to "Jar"
+            apiPath0.endsWith(".js", true) || apiPath0.endsWith(".hjs", true) ->
+                "js" to "JS"
+            else -> "python" to "Python"
+        }
+        if (prefs.getBoolean("plugin_disabled_" + disabledPlugin.first, false)) {
+            cb(disabledPlugin.second + " 插件已停用,去设置→插件长按重新启用")
+            return
+        }
         val fingerprint = spiderFingerprint(key, apiUrl, extend)
         if (loadedSpiders.contains(fingerprint)) { cb(null); return } // 已加载秒回
         if (JarSpider.isJarApi(apiUrl)) {
