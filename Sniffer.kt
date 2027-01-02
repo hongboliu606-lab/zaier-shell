@@ -191,8 +191,8 @@ object Sniffer {
                         .use { it.readText().take(2_000_000) }
                         .replace("\\/", "/").replace("\\u0026", "&")
                     val re = Regex(
-                        "https?://[^\s\"'<>\\\\]+?\\.(?:m3u8|mpd|mp4)" +
-                        "(?:\\?[^\s\"'<>\\\\]*)?", RegexOption.IGNORE_CASE)
+                        "https?://[^\\s\"'<>\\\\]+?\\.(?:m3u8|mpd|mp4)" +
+                        "(?:\\?[^\\s\"'<>\\\\]*)?", RegexOption.IGNORE_CASE)
                     for (m in re.findAll(html).take(20)) {
                         val cand = m.value
                         if (isMedia(cand)) handler.post { onCandidate(cand, emptyMap()) }
@@ -283,7 +283,7 @@ object Sniffer {
                             try{performance.getEntriesByType('resource').forEach(function(r){
                               out.push(r.name);});}catch(e){}
                             try{var html=document.documentElement.innerHTML;
-                              var re=/https?:\\/\\/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\s"'<>\\]*)?/gi;
+                              var re=/https?:\\/\\/[^\\s"'<>\\]+?\.(?:m3u8|mpd|mp4)(?:\?[^\\s"'<>\\]*)?/gi;
                               var m;var n=0;
                               while((m=re.exec(html))&&n<20){out.push(m[0].replace(/\\\\\//g,'/'));n++;}
                             }catch(e){}
