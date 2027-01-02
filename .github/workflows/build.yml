@@ -44,7 +44,11 @@ jobs:
           [ -x "$SDKM" ] || SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "platforms;android-37.0"
-          ln -sfn android-37.0 "$ANDROID_HOME/platforms/android-37" 2>/dev/null || ln -sfn android-37.0 "$ANDROID_SDK_ROOT/platforms/android-37"
+          SDKDIR="$(dirname "$(dirname "$(dirname "$(dirname "$SDKM")")")")"
+          echo "SDKDIR=$SDKDIR ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "$SDKDIR/platforms/" || true
+          ln -sfn android-37.0 "$SDKDIR/platforms/android-37"
+          ls -l "$SDKDIR/platforms/android-37/android.jar"
       - name: Build release APK
         env:
           ZAIER_STORE_PASSWORD: ${{ secrets.ZAIER_STORE_PASSWORD }}
