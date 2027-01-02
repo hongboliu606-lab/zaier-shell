@@ -163,9 +163,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         progRow.addView(stopBtn)
         // 普通搜索按钮:输入完点它才搜,按全局/本源开关范围
         progRow.addView(Ui.chip(context, "搜索", true).apply {
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(18), dp(6), dp(18), dp(6))
+            textSize = 13f // 爸爸:精准/全局/搜索三按钮字一样大,搜索别大
+            setPadding(dp(14), dp(5), dp(14), dp(5))
             layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
             contentDescription = "搜索"
             setOnClickListener { submit() }
