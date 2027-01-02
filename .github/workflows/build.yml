@@ -38,6 +38,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: 装 Android 37 平台(MPV 1.1 要求 compileSdk 37)
+        run: |
+          SDKM="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" "platforms;android-37"
       - name: Build release APK
         env:
           ZAIER_STORE_PASSWORD: ${{ secrets.ZAIER_STORE_PASSWORD }}
