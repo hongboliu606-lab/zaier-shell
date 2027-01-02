@@ -47,8 +47,14 @@ class DetailActivity : Activity() {
     private lateinit var playerView: PlayerView
     private var flags = listOf<String>()
     private var episodes = listOf<List<Pair<String, String>>>()
-    private var curLine = 0
+    private var curLine = 0 // 正在播/正在解析的线路(集数唯一真相)
     private var curEp = -1
+    private var viewLine = 0 // 选集区正在看的线路,点线路只看不播,不许改curLine
+    private var playSeq = 0 // 切集序号:旧解析回调回来直接扔,防播A集显示B集
+    private var resolvingEp = false // 解析中:播放器里还是旧集,禁止存进度到新集名下
+    private var playingLine = -1 // 播放器里真正在播的线路/集
+    private var playingEp = -1
+    private var endedHandled = false // 一集播完只处理一次,防重复ENDED跳集
     private var curUrl = ""
     private var prefetchKey = ""
     private var prefetchUrl = ""
@@ -129,18 +135,22 @@ class DetailActivity : Activity() {
         return Store.progressId(key, vid, ep.first)
     }
     private fun saveProgress() {
+        // 解析新集时播放器里还是旧集:这时存会把旧集位置写到新集名下,记忆全乱
+        if (resolvingEp || playingLine != curLine || playingEp != curEp) return
         val p = player ?: return
         val id = curProgressId(); if (id.isEmpty()) return
         try { Store.saveProgress(this, id, p.currentPosition, p.duration) } catch (e: Exception) { }
     }
     private fun onEnded() {
+        if (endedHandled || resolvingEp) return
+        endedHandled = true
         val id = curProgressId()
         if (id.isNotEmpty()) Store.clearProgress(this, id)
         val autoNext = getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_next", true)
         val eps = episodes.getOrNull(curLine) ?: emptyList()
         if (autoNext && curEp + 1 < eps.size) {
             status.text = "自动播放下一集…"
-            playEp(curLine, curEp + 1)
+            playEp(curLine, curEp + 1, startPos = 0L) // 自动下一集从头,不读它旧进度
         } else if (autoNext && isLiveStreamer() && siblingIndex + 1 < siblings.size) {
             // 直播类单集播完(主播下播):自动切下一位,不用返回列表
             status.text = "自动播放下一位…"
@@ -457,7 +467,8 @@ class DetailActivity : Activity() {
 
     /** 观看中直接换到列表里另一条(主播):不返回列表,播放器实例复用。 */
     private fun switchSiblingTo(idx: Int, keepUrl: String = "", keepPos: Long = 0L,
-                                keepPlaying: Boolean = true, keepEp: Int = 0) {
+                                keepPlaying: Boolean = true, keepEp: Int = 0,
+                                keepLine: Int = 0) {
         val sib = siblings.getOrNull(idx) ?: return
         saveProgress()
         siblingIndex = idx
@@ -478,7 +489,7 @@ class DetailActivity : Activity() {
         refreshSiblingBtns()
         updateDetailTopTitle()
         lowerScroll.smoothScrollTo(0, 0)
-        loadDetail(keepUrl, keepPos, keepPlaying, keepEp)
+        loadDetail(keepUrl, keepPos, keepPlaying, keepEp, keepLine)
     }
 
     /**
@@ -486,7 +497,8 @@ class DetailActivity : Activity() {
      * keepUrl 非空 = 全屏里已换好主播交回:接回同一播放器继续播,不重新解析不断缓冲。
      */
     private fun loadDetail(keepUrl: String = "", keepPos: Long = 0L,
-                           keepPlaying: Boolean = true, keepEp: Int = 0) {
+                           keepPlaying: Boolean = true, keepEp: Int = 0,
+                           keepLine: Int = 0) {
         detailOk = false; refreshSiblingBtns()
         val seq = ++detailSeq
         val args = JSONArray().put(JSONArray().put(vodId))
@@ -519,6 +531,7 @@ class DetailActivity : Activity() {
             parseLines(vod, autoPlay = keepUrl.isEmpty())
             refreshSiblingBtns()
             if (keepUrl.isNotEmpty() && episodes.isNotEmpty()) {
+                curLine = keepLine.coerceIn(0, maxOf(0, episodes.size - 1))
                 curEp = keepEp.coerceIn(0, maxOf(0, (episodes.getOrNull(curLine)?.size ?: 1) - 1))
                 syncEpUi()
                 curUrl = keepUrl
@@ -610,8 +623,10 @@ class DetailActivity : Activity() {
         status.text = if (waitSec > 0) "$why,${waitSec}秒后自动切到「$lineName」…"
             else "$why,自动切到「$lineName」…"
         Toast.makeText(this, "自动切线路:$lineName", Toast.LENGTH_SHORT).show()
-        detailHandler.postDelayed({ playEp(nextLine, target, 0, 3) },
-            waitSec * 1000L)
+        val seq0 = playSeq
+        detailHandler.postDelayed({
+            if (seq0 == playSeq) playEp(nextLine, target, 0, 3)
+        }, waitSec * 1000L)
     }
 
     private fun tryAutoSwitchSource(reason: String = "") {
@@ -759,26 +774,38 @@ class DetailActivity : Activity() {
             return
         }
         if (autoPlay) {
-            // 重进续上次那集(按集名对,集序变了也不错位),没有记录才第1集
+            // 重进续上次那集那条线(先按集名对,集序变了也不错位),没有记录才第1集
             val vid = vodId.ifEmpty { titleView.text.toString() }
             val last = Store.loadLastEp(this, key, vid)
+            var startLine = episodes.indices.firstOrNull {
+                episodes[it].isNotEmpty() } ?: 0
             var startEp = 0
             if (last != null) {
-                val eps0 = episodes.getOrNull(0) ?: emptyList()
-                val byName = eps0.indexOfFirst { it.first == last.second }
-                startEp = when {
-                    byName >= 0 -> byName
-                    last.first in eps0.indices -> last.first
-                    else -> 0
+                val savedLine = last.third.coerceIn(0, maxOf(0, episodes.size - 1))
+                val inSaved = episodes.getOrNull(savedLine)
+                    ?.indexOfFirst { it.first == last.second } ?: -1
+                if (inSaved >= 0) {
+                    startLine = savedLine; startEp = inSaved
+                } else {
+                    // 保存的线路没这集名:去其他线路按集名找
+                    for (li in episodes.indices) {
+                        val j = episodes[li].indexOfFirst { it.first == last.second }
+                        if (j >= 0) { startLine = li; startEp = j; break }
+                    }
+                    if (startEp == 0 && last.first in
+                        (episodes.getOrNull(savedLine)?.indices ?: IntRange.EMPTY)) {
+                        startLine = savedLine; startEp = last.first
+                    }
                 }
             }
-            showLine(0); playEp(0, startEp)
+            curLine = startLine; curEp = startEp
+            showLine(startLine); playEp(startLine, startEp)
         }
         else showLine(curLine.coerceIn(0, maxOf(0, episodes.size - 1)))
     }
 
     private fun showLine(i: Int) {
-        curLine = i
+        viewLine = i // 只切换选集区看哪条线,不动正在播的curLine/curEp
         lineRow.removeAllViews()
         flags.forEachIndexed { idx, flag ->
             val btn = Ui.chip(this, flag.ifEmpty { "线路${idx + 1}" })
@@ -853,18 +880,21 @@ class DetailActivity : Activity() {
             (if (eps.size > 1) Ui.t(this, "（共${eps.size}集）") else "")
     }
 
-    private fun playEp(line: Int, epIdx: Int, attempt: Int = 0, fallback: Int = 0) {
+    private fun playEp(line: Int, epIdx: Int, attempt: Int = 0, fallback: Int = 0,
+                       startPos: Long? = null) {
         val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return
+        val seq = ++playSeq
+        if (startPos != null) { pendingPos = startPos; pendingForce = true }
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
         badHandling = false
         playedOk = false; recoverTries = 0; stallSeq++; stallArmed = false
         curFallback = fallback
         if (fallback == 0 && attempt == 0) triedLines.clear()
         triedLines.add(line)
-        if (line != curLine || epIdx != curEp) saveProgress()
-        curLine = line; curEp = epIdx
+        if (line != curLine || epIdx != curEp) saveProgress() // 先存旧集,再换真相
+        curLine = line; curEp = epIdx; resolvingEp = true
         Store.saveLastEp(this, key,
-            vodId.ifEmpty { titleView.text.toString() }, epIdx, ep.first)
+            vodId.ifEmpty { titleView.text.toString() }, epIdx, ep.first, line)
         syncEpUi()
         // 看门狗:到设定时间还没出画面(一直缓冲/解析卡住)才自动切下一条线路,
         // 不一报错就乱切;出了画面(READY)在 syncPlaybackUi 里取消。
@@ -872,7 +902,7 @@ class DetailActivity : Activity() {
         val waitSec = getSharedPreferences("zaier", MODE_PRIVATE)
             .getInt("switch_interval_sec", 10)
         detailHandler.postDelayed({
-            if (wseq == watchSeq && !isFinishing && !isDestroyed && !playedOk &&
+            if (seq == playSeq && wseq == watchSeq && !isFinishing && !isDestroyed && !playedOk &&
                 player?.playWhenReady != false &&
                 player?.playbackState != Player.STATE_READY &&
                 player?.playbackState != Player.STATE_ENDED) {
@@ -887,9 +917,9 @@ class DetailActivity : Activity() {
             curUrl = prefetchUrl; curHeader = prefetchHeader
             curFormat = prefetchFormat; prefetchKey = ""; prefetchUrl = ""
             status.text = "正在播放 ${ep.first}"
-            val resumePos = if (pendingPos > 0) pendingPos
+            val resumePos = if (pendingForce || pendingPos > 0) pendingPos
                 else Store.loadProgress(this, curProgressId())
-            pendingPos = 0L
+            pendingPos = 0L; pendingForce = false
             startInline(curUrl, curHeader, resumePos)
             if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
             prefetchNext(line, epIdx)
@@ -899,12 +929,14 @@ class DetailActivity : Activity() {
         val flag = flags.getOrNull(line) ?: ""
         val args = JSONArray().put(flag).put(ep.second).put(JSONArray())
         SpiderManager.call(key, "playerContent", args) { result, err ->
-            if (isFinishing || isDestroyed) return@call
+            if (isFinishing || isDestroyed || seq != playSeq) return@call
             if (result == null) {
                 // 解析加强:失败自动重试一次;还失败且集地址是网页就嗅探兜底
                 if (attempt == 0) {
                     status.text = "解析失败,自动重试 ${ep.first} …"
-                    detailHandler.postDelayed({ playEp(line, epIdx, 1) }, 600)
+                    detailHandler.postDelayed({
+                        if (seq == playSeq) playEp(line, epIdx, 1)
+                    }, 600)
                 } else if (attempt == 1 && (ep.second.startsWith("http://") ||
                         ep.second.startsWith("https://"))) {
                     sniffFallback(line, epIdx, ep.first, ep.second, "{}", fallback)
@@ -957,20 +989,20 @@ class DetailActivity : Activity() {
                         return@sniff
                     }
                     playResolved(line, epIdx, ep.first, sniffed, headers,
-                        if (sniffed.contains(".m3u8", true)) "hls" else "", fallback)
+                        if (sniffed.contains(".m3u8", true)) "hls" else "", fallback, seq)
                 }
                 return@call
             }
             if (Ui.isImageUrl(url)) { onBadStream(line, epIdx, fallback); return@call }
             playResolved(line, epIdx, ep.first, url, headerJson,
-                result.optString("format"), fallback)
+                result.optString("format"), fallback, seq)
         }
     }
 
     /** 解析彻底失败时对集网页地址嗅探兜底。 */
     private fun sniffFallback(line: Int, epIdx: Int, epName: String,
                               pageUrl: String, headerJson: String,
-                              fallback: Int = 2) {
+                              fallback: Int = 2, seq: Int = playSeq) {
         status.text = "正在嗅探 $epName …"
         loadingView?.visibility = View.VISIBLE
         sniffCancel?.invoke()
@@ -983,7 +1015,7 @@ class DetailActivity : Activity() {
                 return@sniff
             }
             playResolved(line, epIdx, epName, sniffed, headers,
-                if (sniffed.contains(".m3u8", true)) "hls" else "", fallback)
+                if (sniffed.contains(".m3u8", true)) "hls" else "", fallback, seq)
         }
     }
 
@@ -1064,8 +1096,10 @@ class DetailActivity : Activity() {
         when {
             fallback < 1 -> {
                 status.text = "拿到的是图片,重新解析 $epName …"
+                val seq0 = playSeq
                 detailHandler.postDelayed({
-                    badHandling = false; playEp(line, epIdx, 0, 1)
+                    badHandling = false
+                    if (seq0 == playSeq) playEp(line, epIdx, 0, 1)
                 }, 500)
             }
             fallback < 2 -> {
@@ -1093,7 +1127,8 @@ class DetailActivity : Activity() {
     /** 拿到直链后统一播放(普通解析/嗅探共用)。 */
     private fun playResolved(line: Int, epIdx: Int, epName: String,
                              url: String, headerJson: String, format: String,
-                             fallback: Int = 0) {
+                             fallback: Int = 0, seq: Int = playSeq) {
+        if (seq != playSeq || line != curLine || epIdx != curEp) return // 旧集回调扔掉
         if (Ui.isImageUrl(url)) { onBadStream(line, epIdx, fallback); return }
         curUrl = url
         curHeader = headerJson
@@ -1105,9 +1140,9 @@ class DetailActivity : Activity() {
             curSiteName,
             curApiUrl,
             curExt))
-        val resumePos = if (pendingPos > 0) pendingPos
+        val resumePos = if (pendingForce || pendingPos > 0) pendingPos
             else Store.loadProgress(this, curProgressId())
-        pendingPos = 0L
+        pendingPos = 0L; pendingForce = false
         if (resumePos > 3000) status.text = "续播上次位置 ${resumePos / 60000}分${(resumePos / 1000) % 60}秒 · $epName"
         startInline(url, curHeader, resumePos)
         if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
@@ -1194,6 +1229,8 @@ class DetailActivity : Activity() {
 
     private fun startInline(url: String, headerJson: String, pos: Long = 0L,
                             autoPlay: Boolean = true) {
+        playingLine = curLine; playingEp = curEp
+        resolvingEp = false; endedHandled = false
         val headers = mutableMapOf<String, String>()
         try {
             val obj = JSONObject(headerJson)
@@ -1276,6 +1313,10 @@ class DetailActivity : Activity() {
     }
 
     private fun goFullscreen() {
+        if (resolvingEp) {
+            Toast.makeText(this, "正在解析这一集,等一下", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (curUrl.isEmpty()) {
             Toast.makeText(this, "还没开始播放", Toast.LENGTH_SHORT).show()
             return
@@ -1338,6 +1379,7 @@ class DetailActivity : Activity() {
     }
 
     private var pendingPos = 0L
+    private var pendingForce = false // pendingPos是定版位置(含0),不再读旧进度
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -1357,14 +1399,15 @@ class DetailActivity : Activity() {
             return
         }
         val sibIdx = data.getIntExtra("siblingIndex", siblingIndex)
+        val backUrl = data.getStringExtra("url") ?: ""
+        if (backUrl.isNotEmpty()) curUrl = backUrl // 全屏换过线路/地址也同步,防回小屏播旧址
+        if (Ui.handedHeader.isNotEmpty()) curHeader = Ui.handedHeader
         if (sibIdx != siblingIndex && sibIdx in siblings.indices) {
             // 全屏里换了主播:详情页同步到新主播,接回同一播放器继续播
-            curLine = line
-            switchSiblingTo(sibIdx, keepUrl = data.getStringExtra("url") ?: "",
-                keepPos = pos, keepPlaying = playing, keepEp = ep)
+            switchSiblingTo(sibIdx, keepUrl = backUrl,
+                keepPos = pos, keepPlaying = playing, keepEp = ep, keepLine = line)
         } else if ((ep != curEp || line != curLine) && ep >= 0) {
-            pendingPos = pos
-            playEp(line, ep)
+            playEp(line, ep, startPos = pos)
         } else if (Ui.handedPlayer != null) {
             // 全屏交回同一集播放器:直接接回小屏,缓冲不断,同步进度/播放状态
             if (ep >= 0) { curLine = line; curEp = ep }
@@ -1773,10 +1816,11 @@ class DetailActivity : Activity() {
                         val eps = episodes.getOrNull(idx) ?: emptyList()
                         var target = eps.indexOfFirst { it.first == curName }
                         if (target < 0) target = curEp.coerceIn(0, maxOf(0, eps.size - 1))
-                        pendingPos = player?.currentPosition ?: 0L
+                        val keepPos = if (resolvingEp) 0L
+                            else player?.currentPosition ?: 0L
                         Toast.makeText(this, "切换到线路:${flag.ifEmpty { "线路${idx + 1}" }}",
                             Toast.LENGTH_SHORT).show()
-                        playEp(idx, target)
+                        playEp(idx, target, startPos = keepPos)
                     }
                 }
             }
