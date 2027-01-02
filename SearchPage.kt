@@ -6,8 +6,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -52,8 +50,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     private val filterViews = LinkedHashMap<String, TextView>() // ""=全部
     var global = true
         private set
-    private var suppressWatch = false
-    private var pendingSearch: Runnable? = null
+    private var lastSubmittedKw = "" // 已点搜索搜过的词:切全局/本源只重搜它
     private var searchingNow = false
     private var curKw = "" // 本轮关键词:结果按它排精准度/去无关
 
@@ -88,21 +85,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(6), dp(8), dp(6), dp(8))
             layoutParams = LayoutParams(0, -2, 1f)
+            // 爸爸定版:不边打边搜,输入完点搜索(键盘搜索键/✨崽搜Ai搜)才搜
             setOnEditorActionListener { _, _, _ -> submit(); true }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    if (suppressWatch) return
-                    // 边打边搜:停手 800ms 自动搜,打字中不轰炸 151 站
-                    pendingSearch?.let { handler.removeCallbacks(it) }
-                    val kw = s?.toString()?.trim().orEmpty()
-                    if (kw.isEmpty()) { showIdle(); return }
-                    val r = Runnable { cb.onSearch(kw, global) }
-                    pendingSearch = r
-                    handler.postDelayed(r, 800)
-                }
-            })
         }
         top.addView(edit)
         top.addView(TextView(context).apply {
@@ -145,7 +129,9 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             setOnClickListener {
                 global = !global
                 text = Ui.t(context, if (global) "全局" else "本源")
-                submit() // 切范围立即按新范围重搜
+                // 切范围只重搜已点搜索搜过的词;刚打还没点搜索的不偷跑
+                if (edit.text.toString().trim() == lastSubmittedKw &&
+                    lastSubmittedKw.isNotEmpty()) submit()
             }
         }
         progRow.addView(scopeBtn)
@@ -207,9 +193,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     }
 
     private fun submit() {
-        pendingSearch?.let { handler.removeCallbacks(it) }
         val kw = edit.text.toString().trim()
-        if (kw.isNotEmpty()) cb.onSearch(kw, global)
+        if (kw.isNotEmpty()) { lastSubmittedKw = kw; cb.onSearch(kw, global) }
         else edit.requestFocus()
     }
 
@@ -224,8 +209,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                 }
         }
         if (kw.isEmpty()) return
-        suppressWatch = true; edit.setText(kw)
-        edit.setSelection(edit.text.length); suppressWatch = false
+        edit.setText(kw)
+        edit.setSelection(edit.text.length)
         submit()
     }
 
@@ -233,15 +218,14 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     fun open(prefill: String = "", autoSearch: Boolean = false) {
         visibility = VISIBLE
         // 再次打开不显示上次结果:结果/左列筛选/进度/状态全清
-        pendingSearch?.let { handler.removeCallbacks(it) }
-        searchingNow = false
+        searchingNow = false; lastSubmittedKw = ""
         items.clear(); filtered = emptyList(); filterSite = null
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
         stopBtn.visibility = GONE; progress.visibility = GONE
         statusTv.text = Ui.t(context, "输入片名开始搜索")
-        suppressWatch = true; edit.setText(prefill)
-        edit.setSelection(edit.text.length); suppressWatch = false
+        edit.setText(prefill)
+        edit.setSelection(edit.text.length)
         showIdle()
         edit.requestFocus()
         handler.postDelayed({
@@ -253,7 +237,6 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     }
 
     fun close() {
-        pendingSearch?.let { handler.removeCallbacks(it) }
         visibility = GONE
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager
@@ -489,8 +472,8 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                 layoutParams = LayoutParams(-2, -2).apply {
                     setMargins(dp(5), dp(5), dp(5), dp(5)) }
                 setOnClickListener {
-                    suppressWatch = true; edit.setText(kw)
-                    edit.setSelection(edit.text.length); suppressWatch = false
+                    edit.setText(kw)
+                    edit.setSelection(edit.text.length)
                     submit()
                 }
             })
