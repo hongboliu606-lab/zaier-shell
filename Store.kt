@@ -143,13 +143,12 @@ object Store {
         prefs(ctx).edit().remove("recents").apply()
     }
 
-    /** 关历史=无痕:旧观看/进度/上次集数/搜索一并清掉,不留痕迹。收藏不动。 */
+    /** 关观看历史=无痕:清旧观看/进度/上次集数。收藏不动;
+     *  搜索记录与观看历史分开,不清、不受无痕影响(爸爸定版)。 */
     fun clearTraces(ctx: Context) {
         val e = prefs(ctx).edit().remove("recents").remove("progress")
         for (k in prefs(ctx).all.keys) if (k.startsWith("lastep_")) e.remove(k)
         e.apply()
-        ctx.getSharedPreferences("zaier", Context.MODE_PRIVATE)
-            .edit().remove("search_history").apply()
     }
     fun isFav(ctx: Context, key: String, vodId: String): Boolean {
         val arr = read(ctx, "favs")
