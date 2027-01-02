@@ -131,27 +131,29 @@ class DetailActivity : Activity() {
             saveHandler.postDelayed(this, 5000)
         }
     }
-    private fun curProgressId(): String {
-        val ep = episodes.getOrNull(curLine)?.getOrNull(curEp) ?: return ""
-        if (key.isEmpty()) return ""
-        // vodId 为空的源用剧名兜底,不然进度根本存不下
-        val vid = vodId.ifEmpty {
-            if (::titleView.isInitialized) titleView.text.toString() else "" }
-        if (vid.isEmpty()) return ""
-        return Store.progressId(key, vid, ep.first)
+    private fun curTitle(): String =
+        if (::titleView.isInitialized) titleView.text.toString() else ""
+    private fun curProgressIds(line: Int = curLine, epIdx: Int = curEp): List<String> {
+        val ep = episodes.getOrNull(line)?.getOrNull(epIdx) ?: return emptyList()
+        if (key.isEmpty()) return emptyList()
+        val ids = mutableListOf<String>()
+        if (vodId.isNotEmpty()) ids.add(Store.progressId(key, vodId, ep.first))
+        val nt = Store.normTitle(curTitle())
+        if (nt.isNotEmpty()) ids.add(Store.progressId(key, "t:$nt", ep.first))
+        return ids
     }
+    private fun curProgressId(): String = curProgressIds().firstOrNull() ?: ""
     private fun saveProgress() {
         // 解析新集时播放器里还是旧集:这时存会把旧集位置写到新集名下,记忆全乱
         if (resolvingEp || playingLine != curLine || playingEp != curEp) return
         val p = player ?: return
-        val id = curProgressId(); if (id.isEmpty()) return
-        try { Store.saveProgress(this, id, p.currentPosition, p.duration) } catch (e: Exception) { }
+        val ids = curProgressIds(); if (ids.isEmpty()) return
+        try { Store.saveProgressAny(this, ids, p.currentPosition, p.duration) } catch (e: Exception) { }
     }
     private fun onEnded() {
         if (endedHandled || resolvingEp) return
         endedHandled = true
-        val id = curProgressId()
-        if (id.isNotEmpty()) Store.clearProgress(this, id)
+        Store.clearProgressAny(this, curProgressIds())
         val autoNext = getSharedPreferences("zaier", MODE_PRIVATE).getBoolean("auto_next", true)
         val eps = episodes.getOrNull(curLine) ?: emptyList()
         if (autoNext && curEp + 1 < eps.size) {
@@ -950,7 +952,7 @@ class DetailActivity : Activity() {
         if (autoPlay) {
             // 重进续上次那集那条线(先按集名对,集序变了也不错位),没有记录才第1集
             val vid = vodId.ifEmpty { titleView.text.toString() }
-            val last = Store.loadLastEp(this, key, vid)
+            val last = Store.loadLastEp(this, key, vid, titleView.text.toString())
             var startLine = episodes.indices.firstOrNull {
                 episodes[it].isNotEmpty() } ?: 0
             var startEp = 0
@@ -1101,8 +1103,8 @@ class DetailActivity : Activity() {
         triedLines.add(line)
         if (line != curLine || epIdx != curEp) saveProgress() // 先存旧集,再换真相
         curLine = line; curEp = epIdx; resolvingEp = true
-        Store.saveLastEp(this, key,
-            vodId.ifEmpty { titleView.text.toString() }, epIdx, ep.first, line)
+        Store.saveLastEp(this, key, vodId, epIdx, ep.first, line,
+            titleView.text.toString())
         syncEpUi()
         // 看门狗:到设定时间还没出画面(一直缓冲/解析卡住)才自动切下一条线路,
         // 不一报错就乱切;出了画面(READY)在 syncPlaybackUi 里取消。
@@ -1126,7 +1128,7 @@ class DetailActivity : Activity() {
             curFormat = prefetchFormat; prefetchKey = ""; prefetchUrl = ""
             status.text = "正在播放 ${ep.first}"
             val resumePos = if (pendingForce || pendingPos > 0) pendingPos
-                else Store.loadProgress(this, curProgressId())
+                else Store.loadProgressAny(this, curProgressIds())
             pendingPos = 0L; pendingForce = false
             startInline(curUrl, curHeader, resumePos)
             if (pendingFullscreen) { pendingFullscreen = false; goFullscreen() }
@@ -1349,7 +1351,7 @@ class DetailActivity : Activity() {
             curApiUrl,
             curExt))
         val resumePos = if (pendingForce || pendingPos > 0) pendingPos
-            else Store.loadProgress(this, curProgressId())
+            else Store.loadProgressAny(this, curProgressIds())
         pendingPos = 0L; pendingForce = false
         if (resumePos > 3000) status.text = "续播上次位置 ${resumePos / 60000}分${(resumePos / 1000) % 60}秒 · $epName"
         startInline(url, curHeader, resumePos)
