@@ -64,6 +64,7 @@ class LiveActivity : Activity() {
     private var startBrightness = 0.5f
     private var channelSwitched = false
     private lateinit var playerViewRef: PlayerView
+    private var liveRatio = "原屏" // 直播画幅,单独记住
     private var formatRetried = false
     private var failStreak = 0
     private var uaRetry = 0
@@ -112,6 +113,8 @@ class LiveActivity : Activity() {
         }
         playerViewRef = playerView
         root.addView(playerView)
+        liveRatio = prefs().getString("live_ratio", "原屏") ?: "原屏"
+        playerView.post { applyLiveRatio() }
 
         // 中央状态提示(加载中/失败)
         status = TextView(this).apply {
@@ -289,6 +292,19 @@ class LiveActivity : Activity() {
         ctrlBottom.addView(bottomBtn("☰ 选台") { setControl(false); setPanel(true) })
         ctrlBottom.addView(bottomBtn("⏮ 上一台") { step(-1); refreshCtrl() })
         ctrlBottom.addView(bottomBtn("下一台 ⏭") { step(1); refreshCtrl() })
+        // 画幅:点一下轮换原屏/裁剪/铺满/16:9/9:16/4:3,和其它键等宽均匀
+        val ratioBtn = bottomBtn("▭ 画幅·$liveRatio") { }
+        ratioBtn.contentDescription = "画幅"
+        ratioBtn.setOnClickListener {
+            val ratios = listOf("原屏", "裁剪", "铺满", "16:9", "9:16", "4:3")
+            liveRatio = ratios[(ratios.indexOf(liveRatio) + 1) % ratios.size]
+            prefs().edit().putString("live_ratio", liveRatio).apply()
+            ratioBtn.text = "▭ 画幅·$liveRatio"
+            applyLiveRatio()
+            hint.text = "画幅:$liveRatio"; hint.visibility = View.VISIBLE
+            handler.postDelayed({ hint.visibility = View.GONE }, 1500)
+        }
+        ctrlBottom.addView(ratioBtn)
         // 爸爸定版:换源在刷新前面,折叠能播这个台的全部源,点一下显示列表
         ctrlBottom.addView(bottomBtn("⇄ 换源") { showSourceSwitch() })
         ctrlBottom.addView(bottomBtn("⟳ 刷新") {
@@ -417,6 +433,38 @@ class LiveActivity : Activity() {
         loadLives()
     }
 
+
+    /** 直播画幅:原屏 FIT/裁剪 ZOOM/铺满 FILL/定框比例居中,照点播全屏。 */
+    private fun applyLiveRatio() {
+        if (!::playerViewRef.isInitialized) return
+        val parent = playerViewRef.parent as? View
+        val rw = parent?.width ?: 0; val rh = parent?.height ?: 0
+        when (liveRatio) {
+            "铺满" -> {
+                playerViewRef.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                playerViewRef.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+            }
+            "裁剪" -> {
+                playerViewRef.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                playerViewRef.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+            }
+            "16:9", "9:16", "4:3" -> {
+                playerViewRef.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                if (rw > 0 && rh > 0) {
+                    val f = when (liveRatio) {
+                        "16:9" -> 16 to 9; "9:16" -> 9 to 16; else -> 4 to 3 }
+                    var w = rw; var h = rw * f.second / f.first
+                    if (h > rh) { h = rh; w = rh * f.first / f.second }
+                    playerViewRef.layoutParams =
+                        FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+                }
+            }
+            else -> {
+                playerViewRef.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                playerViewRef.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)
+            }
+        }
+    }
 
     /** 换源:同名频道在各订阅/分组里的全部源折叠成列表,点一个切换播放。 */
     private fun showSourceSwitch() {
