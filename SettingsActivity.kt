@@ -1133,6 +1133,18 @@ class SettingsActivity : Activity() {
                 setCur(v)
             })
         }
+        val curRender = if (prefs().getString("render_mode", "surface") == "texture")
+            "兼容渲染" else "标准渲染"
+        section("画面渲染", curRender) { box, setCur ->
+            box.addView(hintLabel("标准渲染省电、帧更准、支持HDR(推荐);兼容渲染画面跟界面一起动," +
+                "个别手机黑屏/闪屏/小窗异常时换它试试。只对EXO详情小屏/全屏/直播生效," +
+                "IJK/MPV固定标准渲染;改完重新进播放生效。"))
+            box.addView(choiceRow(listOf("标准渲染", "兼容渲染"), curRender) { v ->
+                prefs().edit().putString("render_mode",
+                    if (v == "兼容渲染") "texture" else "surface").apply()
+                setCur(v)
+            })
+        }
         val curJs = if (prefs().getString("js_engine", "webview") == "quickjs")
             "QuickJS" else "WebView"
         section("JS 源引擎", curJs) { box, setCur ->
