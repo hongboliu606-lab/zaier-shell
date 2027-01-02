@@ -224,7 +224,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         if (kw.isNotEmpty()) {
             lastSubmittedKw = kw
             // 点搜索就先记进记录,不等搜完:本源没选源/全局没站
-            // 提前返回时也记,搜过就要在记录里看得到(无痕除外)
+            // 提前返回时也记;搜索记录与观看历史分开,无痕也记
             saveHistory(kw)
             cb.onSearch(kw, global)
         } else edit.requestFocus()
@@ -465,15 +465,18 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     // ---------- 历史 + 热搜胶囊 ----------
     private fun prefs() = context.getSharedPreferences("zaier", Context.MODE_PRIVATE)
+    // 搜索记录与观看历史不冲突:无痕(关观看历史)也照常记/显搜索记录
     private fun historyList(): MutableList<String> =
-        if (!prefs().getBoolean("history_enabled", true)) mutableListOf() // 无痕不显示搜索历史
-        else (prefs().getString("search_history", "") ?: "")
+        (prefs().getString("search_history", "") ?: "")
             .split("\n").filter { it.isNotBlank() }.toMutableList()
+
+    // 搜索记录单独开关(与观看历史无关):关了不再记新的,旧记录可清空
+    private fun searchHistoryEnabled() =
+        prefs().getBoolean("search_history_enabled", true)
 
     private fun saveHistory(kwIn: String) {
         val kw = kwIn.trim()
-        if (kw.isEmpty()) return
-        if (!prefs().getBoolean("history_enabled", true)) return // 无痕不记搜索
+        if (kw.isEmpty() || !searchHistoryEnabled()) return
         val list = historyList(); list.remove(kw); list.add(0, kw)
         // commit 立刻落盘:apply 是异步写,搜完马上在线更新/杀进程
         // 可能没来得及写,记录就丢了(爸爸:搜过不显示)
@@ -549,21 +552,40 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         idleScroll.visibility = VISIBLE
         idleBox.removeAllViews()
         if (showingHistory) {
-            // 记录视图:只出历史搜索记录
+            // 记录视图:只出历史搜索记录 + 单独开关(不跟观看历史绑)
             val history = historyList()
+            sectionTitle(Ui.t(context, "搜索记录"),
+                if (history.isNotEmpty()) Ui.t(context, "清空") else null) {
+                prefs().edit().remove("search_history").commit()
+                showIdle(force = true) // 清完还停在记录里看空了
+            }
+            idleBox.addView(LinearLayout(context).apply {
+                orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(2), dp(6), dp(8))
+                addView(TextView(context).apply {
+                    text = if (searchHistoryEnabled())
+                        "记录搜索:开(关观看历史也不影响)"
+                    else "记录搜索:关(新搜的不再记)"
+                    textSize = 14f; setTextColor(0xE6FFFFFF.toInt())
+                    layoutParams = LayoutParams(0, -2, 1f)
+                })
+                addView(Switch(context).apply {
+                    contentDescription = "搜索记录开关"
+                    isChecked = searchHistoryEnabled()
+                    setOnCheckedChangeListener { _, on ->
+                        prefs().edit().putBoolean(
+                            "search_history_enabled", on).commit()
+                        showIdle(force = true)
+                    }
+                })
+            })
             if (history.isNotEmpty()) {
-                sectionTitle(Ui.t(context, "历史"), Ui.t(context, "清空")) {
-                    prefs().edit().remove("search_history").commit()
-                    showIdle(force = true) // 清完还停在记录里看空了
-                }
                 addCapsules(history)
             } else {
-                sectionTitle(Ui.t(context, "历史"))
                 idleBox.addView(TextView(context).apply {
-                    // 无痕开着就明说为啥没记录,别让爸爸以为不好用
-                    text = if (!prefs().getBoolean("history_enabled", true))
-                        "无痕开着,不记搜索记录\n去设置→播放设置打开历史记录"
-                    else "还没有搜索记录,搜一次就有了"
+                    text = if (searchHistoryEnabled())
+                        "还没有搜索记录,搜一次就有了"
+                    else "搜索记录已关闭,打开上面开关才会记"
                     textSize = 14f
                     setTextColor(0xCCFFFFFF.toInt())
                     setPadding(dp(6), dp(4), dp(6), dp(8))
