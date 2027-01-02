@@ -64,6 +64,8 @@ class SettingsActivity : Activity() {
     private var detectBox: LinearLayout? = null
     private var detectTv: TextView? = null
     private var detectSeq = 0 // 批量检测作废标记(停止/重开)
+    // 导出备份时设的密码(留空=null=明文);选完文件写完立刻清,不常驻
+    private var pendingExportPassword: String? = null
 
     companion object {
         private const val REQ_EXPORT = 41
@@ -75,6 +77,7 @@ class SettingsActivity : Activity() {
         private const val REQ_PY_TREE = 47
         private const val REQ_JS_FILE = 48
         private const val REQ_JS_TREE = 49
+        private const val REQ_EXPORT_CRASH = 50
     }
 
     /** 选本地 json/txt/m3u 文件导入接口/直播。 */
@@ -106,6 +109,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this) // 崩溃日志(幂等;主页那边 Ui.loadTheme 里也装)
         Ui.loadTheme(this)
         SpiderManager.initCtx(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -573,7 +577,7 @@ class SettingsActivity : Activity() {
             visibility = View.GONE
         }
         cardLocal.addView(TextView(this).apply {
-            text = "▸ 本地源导入(自己加源)"; textSize = 15f
+            text = "▸ " + Ui.t(this@SettingsActivity, "本地源导入(自己加源)"); textSize = 15f
             contentDescription = "本地源导入,已折叠,点开展开"
             setTextColor(Color.parseColor("#222222"))
             setTypeface(typeface, Typeface.BOLD)
@@ -581,7 +585,8 @@ class SettingsActivity : Activity() {
             setOnClickListener {
                 val open = localContent.visibility != View.VISIBLE
                 localContent.visibility = if (open) View.VISIBLE else View.GONE
-                text = (if (open) "▾ " else "▸ ") + "本地源导入(自己加源)"
+                text = (if (open) "▾ " else "▸ ") +
+                    Ui.t(this@SettingsActivity, "本地源导入(自己加源)")
                 contentDescription = "本地源导入," +
                     if (open) "已展开,点收起" else "已折叠,点开展开"
             }
@@ -959,7 +964,7 @@ class SettingsActivity : Activity() {
         val curLang = if (prefs().getString("ui_lang", "zh") == "en")
             "English" else "中文"
         section("语言", curLang) { box, setCur ->
-            box.addView(hintLabel("界面语言(源站剧名/分类不翻)"))
+            box.addView(hintLabel("界面语言(源站剧名/分类不翻;长说明文字仍是中文)"))
             box.addView(choiceRow(listOf("中文", "English"), curLang) { pick ->
                 val v = if (pick == "English") "en" else "zh"
                 if (v != prefs().getString("ui_lang", "zh")) {
@@ -1104,7 +1109,7 @@ class SettingsActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     addView(TextView(this@SettingsActivity).apply {
-                        text = title; textSize = 15f
+                        text = Ui.t(this@SettingsActivity, title); textSize = 15f
                         setTextColor(Color.parseColor("#222222"))
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     })
@@ -1351,7 +1356,33 @@ class SettingsActivity : Activity() {
             setOnClickListener { importBackup() }
         })
         c.addView(row)
+        // 崩溃日志:保留最近几次,导出成文本(照导出备份一样选位置存,可存下载文件夹)
+        c.addView(hintLabel("崩溃日志保留最近${CrashLog.MAX_KEEP}次," +
+            "共 ${CrashLog.count(this)} 条;导出成文本文件存到你选的位置").apply {
+            setPadding(0, dp(16), 0, dp(8)) })
+        c.addView(Ui.chip(this, "🧾 导出崩溃日志").apply {
+            layoutParams = LinearLayout.LayoutParams(-2, -2)
+            setOnClickListener { exportCrashLog() }
+        })
         body.addView(c)
+    }
+
+    private fun exportCrashLog() {
+        if (CrashLog.count(this) == 0) {
+            Toast.makeText(this, Ui.t(this, "还没有崩溃日志"),
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "zaier-crash-log.txt")
+        }
+        try { startActivityForResult(intent, REQ_EXPORT_CRASH) }
+        catch (e: Exception) {
+            Toast.makeText(this, "打不开文件选择器:${e.message}",
+                Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun backupJson(): JSONObject {
@@ -1369,16 +1400,104 @@ class SettingsActivity : Activity() {
             .put("zaier_store", dump("zaier_store"))
     }
 
+    /** 导出备份:先弹框可选设密码(留空=照旧明文JSON;设了 PBKDF2+AES-GCM 加密)。 */
     private fun exportBackup() {
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/json"
-            putExtra(Intent.EXTRA_TITLE, "zaier-backup.json")
+        fun pwdEdit(hint: String) = EditText(this).apply {
+            this.hint = Ui.t(this@SettingsActivity, hint)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
         }
-        try { startActivityForResult(intent, REQ_EXPORT) }
-        catch (e: Exception) {
-            Toast.makeText(this, "打不开文件选择器:${e.message}",
-                Toast.LENGTH_LONG).show()
+        val pwd1 = pwdEdit("留空=不加密(明文JSON);设了密码,导入时必须输对,忘了找不回")
+        val pwd2 = pwdEdit("再输一次确认")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(pwd1); addView(pwd2)
+        }
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setTitle(Ui.t(this, "设置备份密码"))
+            .setView(box)
+            .setNegativeButton(Ui.t(this, "取消"), null)
+            .setPositiveButton(Ui.t(this, "导出备份"), null)
+            .show()
+        // 自己接确定键:两次不一样时不关框,让爸爸改对了再走
+        dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            .setOnClickListener {
+                val p1 = pwd1.text.toString()
+                if (p1.isNotEmpty() && p1 != pwd2.text.toString()) {
+                    Toast.makeText(this, Ui.t(this, "两次密码不一样"),
+                        Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                pendingExportPassword = p1.ifEmpty { null }
+                dlg.dismiss()
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (p1.isEmpty()) "application/json" else "text/plain"
+                    putExtra(Intent.EXTRA_TITLE,
+                        if (p1.isEmpty()) "zaier-backup.json"
+                        else "zaier-backup-encrypted.txt")
+                }
+                try { startActivityForResult(intent, REQ_EXPORT) }
+                catch (e: Exception) {
+                    pendingExportPassword = null
+                    Toast.makeText(this, "打不开文件选择器:${e.message}",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+    }
+
+    /** 导入加密备份时弹框输密码;输错提示并可再试,取消则什么都不恢复。 */
+    private fun promptImportPassword(text: String) {
+        if (isFinishing || isDestroyed) return
+        val pwd = EditText(this).apply {
+            hint = Ui.t(this@SettingsActivity, "输入备份密码")
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(Ui.t(this, "输入备份密码"))
+            .setMessage(Ui.t(this, "这个备份设了密码,输对才能恢复"))
+            .setView(pwd)
+            .setNegativeButton(Ui.t(this, "取消"), null)
+            .setPositiveButton(Ui.t(this, "导入恢复")) { _, _ ->
+                restoreFromText(text, pwd.text.toString())
+            }
+            .show()
+    }
+
+    /** 恢复一份备份文本:加密的先解密(后台线程,PBKDF2 要算一会儿)。 */
+    private fun restoreFromText(text: String, password: String?) {
+        thread {
+            var msg: String
+            var wrongPassword = false
+            try {
+                val plain = if (BackupCrypto.isEncrypted(text))
+                    BackupCrypto.decrypt(text, password ?: "") else text
+                restoreBackup(JSONObject(plain))
+                msg = Ui.t(this, "恢复成功,返回首页重新加载")
+            } catch (e: javax.crypto.AEADBadTagException) {
+                wrongPassword = true
+                msg = Ui.t(this, "密码不对,备份没恢复")
+            } catch (e: IllegalArgumentException) {
+                msg = "操作失败:${e.message}"
+            } catch (e: Exception) {
+                msg = "操作失败:${e.message}"
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (msg.startsWith("恢复成功") ||
+                    msg.startsWith("Restored")) {
+                    Ui.loadTheme(this)
+                    recreate()
+                } else if (wrongPassword) {
+                    promptImportPassword(text) // 输错再给一次机会
+                }
+            }
         }
     }
 
@@ -1441,8 +1560,14 @@ class SettingsActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val uri: Uri = data?.data ?: return
-        if (resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: run {
+            if (requestCode == REQ_EXPORT) pendingExportPassword = null
+            return
+        }
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_EXPORT) pendingExportPassword = null
+            return
+        }
         if (requestCode == REQ_IMPORT_VOD || requestCode == REQ_IMPORT_LIVE) {
             val kind = if (requestCode == REQ_IMPORT_VOD) "vod" else "live"
             Toast.makeText(this, "导入中…", Toast.LENGTH_SHORT).show()
@@ -1547,35 +1672,60 @@ class SettingsActivity : Activity() {
             }
             return
         }
+        if (requestCode == REQ_IMPORT) {
+            // 先读文件:加密备份要回主线程弹密码框,明文旧备份直接恢复
+            thread {
+                val text = try {
+                    contentResolver.openInputStream(uri)?.use {
+                        String(it.readBytes(), Charsets.UTF_8)
+                    }
+                } catch (e: Exception) { null }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (text == null) Toast.makeText(this,
+                        "操作失败:无法读取所选文件", Toast.LENGTH_LONG).show()
+                    else if (BackupCrypto.isEncrypted(text))
+                        promptImportPassword(text)
+                    else restoreFromText(text, null)
+                }
+            }
+            return
+        }
         thread {
             var msg: String
             try {
                 when (requestCode) {
                     REQ_EXPORT -> {
+                        val pwd = pendingExportPassword
+                        val plain = backupJson().toString(2)
+                        val out = if (pwd.isNullOrEmpty()) plain
+                            else BackupCrypto.encrypt(plain, pwd!!)
                         contentResolver.openOutputStream(uri)?.use {
-                            it.write(backupJson().toString(2).toByteArray())
+                            it.write(out.toByteArray(Charsets.UTF_8))
                         } ?: throw Exception("无法写入所选文件")
-                        msg = "备份已导出"
+                        msg = Ui.t(this, if (pwd.isNullOrEmpty())
+                            "备份已导出" else "备份已导出(已加密)")
                     }
-                    REQ_IMPORT -> {
-                        val text = contentResolver.openInputStream(uri)?.use {
-                            String(it.readBytes(), Charsets.UTF_8)
-                        } ?: throw Exception("无法读取所选文件")
-                        restoreBackup(JSONObject(text))
-                        msg = "恢复成功,返回首页重新加载"
+                    REQ_EXPORT_CRASH -> {
+                        val text = CrashLog.exportText(this)
+                        if (text.isEmpty()) throw Exception(
+                            Ui.t(this, "还没有崩溃日志"))
+                        contentResolver.openOutputStream(uri)?.use {
+                            it.write(text.toByteArray(Charsets.UTF_8))
+                        } ?: throw Exception("无法写入所选文件")
+                        msg = Ui.t(this, "崩溃日志已导出")
                     }
                     else -> msg = ""
                 }
             } catch (e: Exception) {
                 msg = "操作失败:${e.message}"
+            } finally {
+                if (requestCode == REQ_EXPORT) pendingExportPassword = null
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                if (requestCode == REQ_IMPORT && msg.startsWith("恢复成功")) {
-                    Ui.loadTheme(this)
-                    recreate()
-                }
+                if (msg.isNotEmpty())
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1929,13 +2079,13 @@ class SettingsActivity : Activity() {
     private fun panelCache(body: LinearLayout) {
         val cardC = card()
         val tv = TextView(this).apply {
-            text = "缓存占用计算中…"; textSize = 14f
+            text = Ui.t(this@SettingsActivity, "缓存占用计算中…"); textSize = 14f
             setTextColor(Color.parseColor("#333333"))
             setLineSpacing(dp(4).toFloat(), 1f)
         }
         cacheTv = tv
         cardC.addView(tv)
-        cardC.addView(hintLabel("总缓存封顶200MB,超了自动清最旧的;清除不影响收藏、历史、接口和主题").apply {
+        cardC.addView(hintLabel("总缓存封顶248MB(海报磁盘96MB),超了自动清最旧的;清除不影响收藏、历史、接口和主题").apply {
             setPadding(0, dp(8), 0, 0) })
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1984,7 +2134,7 @@ class SettingsActivity : Activity() {
         row.addView(Ui.chip(this, "检查更新", true).apply {
             setOnClickListener { Updater.check(this@SettingsActivity, false) } })
         row.addView(TextView(this).apply {
-            text = "启动时自动检查"; textSize = 14f
+            text = Ui.t(this@SettingsActivity, "启动时自动检查"); textSize = 14f
             setTextColor(Color.parseColor("#222222"))
             setPadding(dp(16), 0, dp(6), 0)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -2067,7 +2217,7 @@ class SettingsActivity : Activity() {
         }
         head.contentDescription = title + ",已折叠,点开展开"
         head.addView(TextView(this).apply {
-            text = title; textSize = 17f; setTextColor(Color.WHITE)
+            text = Ui.t(this@SettingsActivity, title); textSize = 17f; setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -2314,7 +2464,7 @@ class SettingsActivity : Activity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         head.addView(TextView(this).apply {
-            text = name; textSize = 16f
+            text = Ui.t(this@SettingsActivity, name); textSize = 16f
             setTextColor(Color.parseColor("#222222"))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -2427,7 +2577,7 @@ class SettingsActivity : Activity() {
             dirSize(externalCacheDir)
         return listOf(
             "▶️ 播放缓存(封顶64MB)" to exo,
-            "🖼 海报图片缓存" to (ImageLoader.memoryCacheBytes() + posters),
+            "🖼 海报图片缓存(磁盘封顶96MB)" to (ImageLoader.memoryCacheBytes() + posters),
             "🌐 其他缓存" to other,
             "🐍🟨 py/js 源缓存" to dirSize(File(filesDir, "spiders")),
             "☕ jar 缓存" to (dirSize(File(filesDir, "jars")) +
@@ -2452,8 +2602,9 @@ class SettingsActivity : Activity() {
         thread {
             val parts = cacheBreakdown()
             val total = parts.sumOf { it.second }
-            val text = parts.joinToString("\n") { "${it.first}:${fmtSize(it.second)}" } +
-                "\n合计:${fmtSize(total)}"
+            val text = parts.joinToString("\n") {
+                    "${Ui.t(this@SettingsActivity, it.first)}:${fmtSize(it.second)}" } +
+                "\n" + Ui.t(this@SettingsActivity, "合计") + ":${fmtSize(total)}"
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) tv.text = text
             }
