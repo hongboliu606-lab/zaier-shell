@@ -1225,7 +1225,7 @@ class SettingsActivity : Activity() {
         section("🕐 历史记录",
             "${if (histOn) "开" else "关"} · ${Store.recentCount(this)}条") { box, setCur ->
             val histLabel = TextView(this).apply {
-                text = "关=无痕:不记观看/进度(搜索记录单独记,不受影响),最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条"
+                text = "关=不记观看列表(记忆播放/搜索记录单独开关,不受影响),最多30条,当前 ${Store.recentCount(this@SettingsActivity)} 条"
                 textSize = 15f
                 setTextColor(Color.parseColor("#222222"))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
@@ -1243,7 +1243,7 @@ class SettingsActivity : Activity() {
                         setCur("${if (on) "开" else "关"} · " +
                             "${Store.recentCount(this@SettingsActivity)}条")
                         Toast.makeText(this@SettingsActivity,
-                            if (on) "历史记录已开启" else "无痕已开:不记观看/进度,搜索记录照常",
+                            if (on) "历史记录已开启" else "观看历史已关,记忆播放/搜索记录照常",
                             Toast.LENGTH_SHORT).show()
                     }
                 })
