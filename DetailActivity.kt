@@ -40,21 +40,6 @@ class DetailActivity : Activity() {
     private var autoSwitching = false
     private var autoSwitchSeq = 0
     private var manualSeq = 0 // 长按剧名手动选源搜索序号,关弹窗即作废旧回调
-    companion object {
-        // 长按剧名选源结果缓存(进程内,退详情重进也算):同一部剧+同一接口
-        // 10 分钟内再长按直接出上次列表,不全站重搜;过期/换剧/换接口重搜。
-        // 只存上次一部的结果;knownCurrent 是上次搜索时的当前源(当时没参与
-        // 搜索,切走后再长按它要能选回来),complete=false 是关弹窗时没找完
-        // 的半截结果(只在已找到至少一个源时才存,免得空列表卡住 10 分钟)。
-        private var manualCacheKey = ""
-        private var manualCacheAt = 0L
-        private var manualCacheComplete = false
-        private var manualCacheRows =
-            emptyList<Triple<SpiderManager.SiteEntry, JSONObject, Boolean>>()
-        private var manualCacheLabels = emptyList<String>()
-        private var manualCacheCurrent:
-            Pair<SpiderManager.SiteEntry, JSONObject>? = null
-    }
     // 手动换源要接的集:集名/集序/位置,新源详情回来在 parseLines 里对上同一集
     private var manualEpName = ""
     private var manualEpIndex = -1
@@ -100,7 +85,6 @@ class DetailActivity : Activity() {
             .getBoolean("show_quality", true)
         if (show && w > 0 && h > 0) {
             qualityView.text = "${w}×${h}"
-            qualityView.contentDescription = "画质 ${w}×${h}"
             qualityView.visibility = View.VISIBLE
         } else if (!show) qualityView.visibility = View.GONE
     }
@@ -218,7 +202,6 @@ class DetailActivity : Activity() {
         playerView = PlayerView(this).apply {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             useController = false
-            contentDescription = "播放画面,点按显示或隐藏顶栏"
         }
         val screenW = resources.displayMetrics.widthPixels
         playerBox.layoutParams = LinearLayout.LayoutParams(
@@ -226,15 +209,12 @@ class DetailActivity : Activity() {
         playerBox.addView(playerView, FrameLayout.LayoutParams(-1, -1))
         val fullBtn = Button(this).apply {
             text = Ui.t(this@DetailActivity, "⛶ 全屏"); isAllCaps = false; textSize = 15f
-            contentDescription = "全屏播放,可拖动位置"
             setTextColor(Color.WHITE)
             background = Ui.roundStroke(20, this@DetailActivity)
             setPadding(d(18), d(6), d(18), d(6)); minHeight = 0; minimumHeight = 0
             setOnClickListener { goFullscreen() }
         }
-        val loading = ProgressBar(this).apply {
-            visibility = View.VISIBLE; contentDescription = "正在加载"
-        }
+        val loading = ProgressBar(this).apply { visibility = View.VISIBLE }
         playerBox.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         loadingView = loading
         playerBox.addView(fullBtn, FrameLayout.LayoutParams(-2, -2,
@@ -303,7 +283,6 @@ class DetailActivity : Activity() {
         }
         detailTopBar.addView(TextView(this).apply {
             text = "‹返回"; textSize = 15f; setTextColor(Color.WHITE)
-            contentDescription = "返回"
             setPadding(d(6), d(4), d(6), d(4))
             setOnClickListener { finish() }
         })
@@ -335,7 +314,6 @@ class DetailActivity : Activity() {
         detailTopBar.addView(topIcon(PlayIcons.INFO, "视频数据") { showInfoDetail() })
         detailTopBar.addView(TextView(this).apply {
             text = "⋮"; textSize = 20f; setTextColor(Color.WHITE)
-            contentDescription = "更多菜单"
             gravity = Gravity.CENTER
             setPadding(0, d(6), 0, d(6))
             layoutParams = LinearLayout.LayoutParams(d(36), d(44))
@@ -349,7 +327,6 @@ class DetailActivity : Activity() {
             setPadding(d(8), d(3), d(8), d(3))
             visibility = View.GONE
             isClickable = false
-            contentDescription = "画质"
         }
         playerBox.addView(qualityView, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.START).apply {
@@ -395,13 +372,10 @@ class DetailActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(pad, d(14), pad, d(8))
             isClickable = true
-            contentDescription = "选集,已收起,点按展开"
             addView(epLabel)
-            setOnClickListener { v ->
+            setOnClickListener {
                 epExpanded = !epExpanded
                 epRow.visibility = if (epExpanded) View.VISIBLE else View.GONE
-                v.contentDescription =
-                    if (epExpanded) "选集,已展开,点按收起" else "选集,已收起,点按展开"
                 updateEpHead()
             }
         }
@@ -424,13 +398,11 @@ class DetailActivity : Activity() {
                 setMargins(pad, d(8), pad, d(2)) }
         }
         prevSibBtn = Ui.chip(this, "‹ 上一位").apply {
-            contentDescription = "上一位"
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(0, 0, d(10), 0) }
             setOnClickListener { switchSibling(-1) }
         }
         nextSibBtn = Ui.chip(this, "下一位 ›").apply {
-            contentDescription = "下一位"
             layoutParams = LinearLayout.LayoutParams(0, -2, 2f)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -490,18 +462,11 @@ class DetailActivity : Activity() {
         val prev = siblings.getOrNull(siblingIndex - 1)
         val next = siblings.getOrNull(siblingIndex + 1)
         prevSibBtn.text = if (prev != null) "‹ 上一$w" else "已是第一$w"
-        prevSibBtn.contentDescription =
-            if (prev != null) "上一$w" else "已是第一$w"
         prevSibBtn.alpha = if (prev != null) 1f else 0.45f
         nextSibBtn.text = when {
             next == null -> "已是最后一位".replace("位", w)
             next.second.isNotEmpty() -> "下一$w:${next.second} ›"
             else -> "下一$w ›"
-        }
-        nextSibBtn.contentDescription = when {
-            next == null -> "已是最后一位".replace("位", w)
-            next.second.isNotEmpty() -> "下一$w:${next.second}"
-            else -> "下一$w"
         }
         nextSibBtn.alpha = if (next != null) 1f else 0.45f
     }
@@ -614,7 +579,6 @@ class DetailActivity : Activity() {
                     Ui.dp(this@DetailActivity, 260), Ui.dp(this@DetailActivity, 260))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setBackgroundColor(Color.WHITE)
-                contentDescription = "登录二维码,用对应网盘 App 扫描"
             }
             when {
                 qrImg.startsWith("http") -> ImageLoader.load(iv, qrImg)
@@ -784,16 +748,9 @@ class DetailActivity : Activity() {
     private fun showManualSourcePicker() {
         val title = titleView.text.toString().trim()
         if (title.isEmpty()) return
-        val catalogAll = SpiderManager.siteCatalog
-        val catalog = catalogAll
+        val catalog = SpiderManager.siteCatalog
             .filter { it.key.isNotEmpty() && it.key != key }
-        // 缓存身份:剧名(归一化)+接口指纹(全部站点的 key/api),换剧/换接口不命中
-        val cacheKey = normTitle(title) + "|" + catalogAll.size + "|" +
-            catalogAll.joinToString(",") { "${it.key}|${it.apiUrl}" }.hashCode()
-        val cacheAge = System.currentTimeMillis() - manualCacheAt
-        val cacheHit = manualCacheKey == cacheKey &&
-            cacheAge in 0 until 10 * 60 * 1000L
-        if (catalog.isEmpty() && !cacheHit) {
+        if (catalog.isEmpty()) {
             Toast.makeText(this, "接口还没加载完,稍等再长按剧名",
                 Toast.LENGTH_SHORT).show()
             return
@@ -810,32 +767,8 @@ class DetailActivity : Activity() {
         rows.add(Triple(null, null, false))
         val labels = mutableListOf(
             "▶ 当前源:${curSiteName.ifEmpty { key }} · $title")
-        if (cacheHit) {
-            // 直接出上次列表不重搜:当前源那行去掉(已置顶占位),上次的当前源
-            // 若已切走则补回来能选回去;命中不刷新时间,满 10 分钟照样过期重搜
-            val cached = manualCacheRows.zip(manualCacheLabels)
-                .filter { it.first.first.key != key }.toMutableList()
-            val prev = manualCacheCurrent
-            if (prev != null && prev.first.key != key &&
-                cached.none { it.first.first.key == prev.first.key }) {
-                val row = Triple(prev.first, prev.second, false) to
-                    "${prev.first.name} · $title"
-                val firstFuzzy = cached.indexOfFirst { it.first.third }
-                if (firstFuzzy >= 0) cached.add(firstFuzzy, row) else cached.add(row)
-            }
-            cached.forEach { rows.add(it.first); labels.add(it.second) }
-        }
         val progress = TextView(this).apply {
-            text = if (cacheHit) {
-                val found = rows.size - 1
-                when {
-                    found == 0 -> "上次找的结果(10分钟内没重搜):其他源没找到《$title》"
-                    manualCacheComplete ->
-                        "上次找的结果(10分钟内没重搜):共 $found 个源能播,点一个切换(接同一集)"
-                    else ->
-                        "上次没找完的结果(10分钟内没重搜):已找到 $found 个源,点一个切换(接同一集)"
-                }
-            } else "正在去其他源找《$title》…已搜 0/${catalog.size} 站"
+            text = "正在去其他源找《$title》…已搜 0/${catalog.size} 站"
             textSize = 14f
             setPadding(Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 12),
                 Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 4))
@@ -867,27 +800,7 @@ class DetailActivity : Activity() {
                 epName = epName, epIndex = epIndex, pos = pos)
         }
         dialog.show()
-        if (cacheHit) return // 出上次列表即可,不全站重搜;关弹窗作废逻辑同上
         val norm = normTitle(title)
-        // 当前源本身确定能播这部剧:记进缓存,切走后再长按能选回来
-        val knownCurrent = if (key.isNotEmpty() && vodId.isNotEmpty())
-            SpiderManager.SiteEntry(key, curSiteName.ifEmpty { key },
-                curApiUrl, curExt) to JSONObject()
-                .put("vod_id", vodId).put("vod_name", title)
-                .put("vod_pic", curPic)
-        else null
-        fun snapshotCache(complete: Boolean) {
-            // 没找完又一个没找到不存,免得空列表把后面 10 分钟卡住;
-            // 关弹窗后迟到回调已被 seq 作废,不会再走到这里污染缓存
-            if (rows.size <= 1 && !complete) return
-            manualCacheKey = cacheKey
-            manualCacheAt = System.currentTimeMillis()
-            manualCacheComplete = complete
-            manualCacheRows = rows.drop(1).mapNotNull { (e, v, f) ->
-                if (e != null && v != null) Triple(e, v, f) else null }
-            manualCacheLabels = labels.drop(1).toList()
-            manualCacheCurrent = knownCurrent
-        }
         var done = 0; var inFlight = 0; var next = 0
         fun refreshProgress() {
             val found = rows.size - 1
@@ -937,7 +850,6 @@ class DetailActivity : Activity() {
                             adapter.notifyDataSetChanged()
                         }
                     }
-                    snapshotCache(complete = done >= catalog.size)
                     refreshProgress()
                     if (done < catalog.size) launch()
                 }
@@ -1109,8 +1021,6 @@ class DetailActivity : Activity() {
                 btn.background = Ui.round(Ui.BG_DARK, 10, this)
                 btn.setTextColor(Ui.ACCENT)
             }
-            btn.contentDescription = "线路:${flag.ifEmpty { "线路${idx + 1}" }}" +
-                if (idx == i) ",正在看这条线的选集" else ""
             btn.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                 setMargins(0, 0, Ui.dp(this@DetailActivity, 10), 0)
             }
@@ -1125,8 +1035,6 @@ class DetailActivity : Activity() {
                 btn.background = Ui.round(Ui.BG_DARK, 10, this)
                 btn.setTextColor(Ui.ACCENT)
             }
-            btn.contentDescription = "选集:${ep.first}" +
-                if (i == curLine && idx == curEp) ",正在播放" else ""
             btn.gravity = Gravity.CENTER_VERTICAL or Gravity.START
             btn.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(0, 0, 0, Ui.dp(this@DetailActivity, 8))
@@ -1996,7 +1904,17 @@ class DetailActivity : Activity() {
             append("\n播放地址: ${curUrl.ifEmpty { "(无)" }}")
         }
         val tv = TextView(this).apply {
-            text = info; textSize = 13f; setTextIsSelectable(true)
+            // 播放地址蓝色下划线,点地址直接复制;其余文字照常
+            text = Ui.blueCopyAddress(info, curUrl) { addr ->
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("播放地址", addr))
+                Toast.makeText(this@DetailActivity, "已复制播放地址",
+                    Toast.LENGTH_SHORT).show()
+            }
+            textSize = 13f
+            movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            highlightColor = Color.TRANSPARENT
             setPadding(Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 14),
                 Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 6))
         }
@@ -2304,12 +2222,8 @@ class DetailActivity : Activity() {
 
     override fun onDestroy() {
         sniffToken++; sniffCancel?.invoke(); sniffCancel = null
-        manualSeq++; autoSwitchSeq++ // 作废选源/自动切源的迟到回调,免得碰已销毁页面
         saveProgress()
-        // 两个 Handler 的延时回调全清(顶栏隐藏/切线路/搜索超时/定时存进度等),
-        // 不留回调在页面销毁后还跑
-        detailHandler.removeCallbacksAndMessages(null)
-        saveHandler.removeCallbacksAndMessages(null)
+        saveHandler.removeCallbacks(saveRunnable)
         wasPlaying = false
         Ui.detailAlive = false
         try { player?.stop() } catch (e: Exception) { }
