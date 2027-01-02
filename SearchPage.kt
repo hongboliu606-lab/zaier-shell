@@ -31,7 +31,9 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     private fun dp(v: Int) = Ui.dp(context, v)
     private val handler = Handler(Looper.getMainLooper())
-    val items = mutableListOf<JSONObject>()
+    val items = mutableListOf<JSONObject>() // 显示的(过滤排序后)
+    private val rawItems = mutableListOf<JSONObject>() // 原始结果:切精准/模糊重算用
+    private var precise = true // 精准搜索(默认)/模糊搜索,记住选择
     private var filtered: List<JSONObject> = emptyList()
     private var filterSite: String? = null // null=全部
     private lateinit var adapter: SearchAdapter
@@ -57,6 +59,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
 
     init {
+        precise = prefs().getBoolean("search_precise", true)
         orientation = VERTICAL
         Ui.applyBackground(context, this)
         isClickable = true // 吃掉触摸,不穿透到主页
@@ -122,6 +125,22 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             visibility = GONE
         }
         progRow.addView(siteCountTv)
+        progRow.addView(Ui.chip(context, if (precise) "精准" else "模糊", precise).apply {
+            textSize = 13f; setPadding(dp(12), dp(5), dp(12), dp(5))
+            layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
+            contentDescription = "精准搜索或模糊搜索"
+            setOnClickListener {
+                precise = !precise
+                prefs().edit().putBoolean("search_precise", precise).apply()
+                text = Ui.t(context, if (precise) "精准" else "模糊")
+                background = Ui.round(
+                    if (precise) Ui.ACCENT else Ui.BTN, 10, context)
+                setTextColor(if (precise) Ui.BG_DARK else Ui.BTN_TEXT)
+                // 已有结果立刻按新模式重算,不用重搜
+                pruneAndSort(); refreshFiltered(); updateFilters()
+                adapter.notifyDataSetChanged()
+            }
+        })
         scopeBtn = Ui.chip(context, "全局", true).apply {
             textSize = 13f; setPadding(dp(12), dp(5), dp(12), dp(5))
             layoutParams = LayoutParams(-2, -2).apply { setMargins(dp(6), 0, 0, 0) }
@@ -227,7 +246,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         visibility = VISIBLE
         // 再次打开不显示上次结果:结果/左列筛选/进度/状态全清
         searchingNow = false; lastSubmittedKw = ""
-        items.clear(); filtered = emptyList(); filterSite = null
+        items.clear(); rawItems.clear(); filtered = emptyList(); filterSite = null
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
         stopBtn.visibility = GONE; progress.visibility = GONE
@@ -256,7 +275,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     /** 开始一轮搜索:清旧结果,进度归零,切到结果页。 */
     fun beginSearch(kw: String) {
         curKw = kw.trim()
-        items.clear(); filtered = emptyList(); filterSite = null
+        items.clear(); rawItems.clear(); filtered = emptyList(); filterSite = null
         filterViews.clear(); filterBox.removeAllViews()
         adapter.notifyDataSetChanged()
         idleScroll.visibility = GONE
@@ -275,7 +294,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
      *  这样进度条数也是过滤后的真条数。 */
     fun addResults(listIn: List<JSONObject>, refreshUi: Boolean = true) {
         if (listIn.isEmpty()) return
-        items.addAll(listIn)
+        rawItems.addAll(listIn)
         pruneAndSort()
         if (!refreshUi) return
         refreshFiltered(); updateFilters()
@@ -326,11 +345,13 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     /** 去无关+同站重复,按精准分排:同名在最前,同分标题短的靠前
      *  (更接近原名),再同分保持搜到的先后(稳定排序不乱跳)。 */
     private fun pruneAndSort() {
-        if (curKw.isEmpty()) return
+        if (curKw.isEmpty()) { items.clear(); items.addAll(rawItems); return }
         val seen = HashSet<String>()
-        val scored = items.mapNotNull { vod ->
+        val scored = rawItems.mapNotNull { vod ->
             val score = matchScore(vod)
-            if (score == 0) null else vod to score
+            // 精准:只出标题对上关键词的(同名/开头/包含/分词全中);
+            // 模糊:宽松,沾边无关都留,按分排后面
+            if (precise && score < 70) null else vod to score
         }.filter { (vod, _) ->
             val id = vod.optString("vod_id")
             val key = siteOf(vod) + "|" +
