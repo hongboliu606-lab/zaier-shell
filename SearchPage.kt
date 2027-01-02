@@ -251,8 +251,43 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
         if (autoSearch) submit()
     }
 
+    /** 清掉本页所有延时任务(边打边搜的800ms、弹键盘的120ms):
+     *  关页/搜索结束/销毁都走这里,免得回调摸已关的页面。handler 本身可复用。 */
+    private fun clearHandler() {
+        handler.removeCallbacksAndMessages(null)
+        pendingSearch = null
+    }
+
+    /**
+     * 彻底清理:主页销毁时本页脱离窗口会自动调(onDetachedFromWindow),
+     * 主页那边不用改。清 handler、停搜索标记、放掉结果列表占的内存。
+     * 幂等,重复调没事;之后再 open() 仍能用(handler/控件都还在)。
+     */
+    fun destroy() {
+        clearHandler()
+        searchingNow = false
+        visibility = GONE
+        items.clear(); filtered = emptyList(); filterSite = null
+        filterViews.clear()
+        if (::filterBox.isInitialized) filterBox.removeAllViews()
+        if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+        if (::edit.isInitialized) {
+            try {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                    as? android.view.inputmethod.InputMethodManager
+                imm?.hideSoftInputFromWindow(edit.windowToken, 0)
+            } catch (e: Exception) { }
+            edit.clearFocus()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        destroy() // 主页 onDestroy 时搜索页跟着脱离窗口,在这里收尾
+        super.onDetachedFromWindow()
+    }
+
     fun close() {
-        pendingSearch?.let { handler.removeCallbacks(it) }
+        clearHandler()
         visibility = GONE
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager
@@ -315,7 +350,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
                 }
             }.also { filterBox.addView(it) }
         }
-        ensure("").text = "全部 (${items.size})"
+        ensure("").text = Ui.t(context, "全部 (${items.size})")
         for ((site, n) in counts) ensure(site).text = "$site ($n)"
         // 旧站不在本轮结果里就藏起来
         for ((key, tv) in filterViews) {
@@ -337,6 +372,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             progress.max = total; progress.progress = done
         }
         statusTv.text = if (done >= total) {
+            clearHandler()
             searchingNow = false; stopBtn.visibility = GONE
             progress.visibility = GONE
             if (count == 0) {
@@ -350,6 +386,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
 
     /** 本源搜索(单站)完成/失败。 */
     fun finishLocal(kw: String, count: Int, error: String?) {
+        clearHandler() // 搜索已结束,别让边打边搜的延时任务再触发一轮
         searchingNow = false; stopBtn.visibility = GONE; progress.visibility = GONE
         if (error != null) {
             statusTv.text = "搜索失败: $error"
@@ -365,6 +402,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
     }
 
     fun stopped() {
+        clearHandler()
         searchingNow = false; stopBtn.visibility = GONE; progress.visibility = GONE
         statusTv.text = "已停止 · 共 ${items.size} 条"
     }
@@ -518,7 +556,7 @@ class SearchPageView(ctx: Context, private val cb: Callbacks) : LinearLayout(ctx
             h.initial.setBackgroundColor(
                 palette[kotlin.math.abs(name.hashCode()) % palette.size])
             h.title.text = name
-            h.sub.text = "来源:${siteOf(vod)}"
+            h.sub.text = Ui.t(context, "来源:") + siteOf(vod)
             val extra = listOf(vod.optString("vod_remarks"),
                 vod.optString("vod_year"), vod.optString("vod_area"))
                 .filter { it.isNotBlank() }.distinct().joinToString(" · ")
