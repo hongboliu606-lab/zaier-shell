@@ -104,6 +104,10 @@ class BigHomeView(ctx: Context, private val cb: Callbacks) : FrameLayout(ctx) {
         override fun fling(velocityX: Int) {
             super.fling((velocityX * 1.8f).roundToInt())
         }
+        override fun onDetachedFromWindow() {
+            removeCallbacks(settleCheck) // 页面退出清延时回调,不漏
+            super.onDetachedFromWindow()
+        }
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> removeCallbacks(settleCheck)
