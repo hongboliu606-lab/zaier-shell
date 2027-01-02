@@ -39,6 +39,12 @@ class DetailActivity : Activity() {
     private val triedSiteKeys = mutableSetOf<String>()
     private var autoSwitching = false
     private var autoSwitchSeq = 0
+    private var manualSeq = 0 // 长按剧名手动选源搜索序号,关弹窗即作废旧回调
+    // 手动换源要接的集:集名/集序/位置,新源详情回来在 parseLines 里对上同一集
+    private var manualEpName = ""
+    private var manualEpIndex = -1
+    private var manualPos = 0L
+    private var hasManualTarget = false
     private var watchSeq = 0 // 出画面看门狗序号
     private lateinit var epRow: LinearLayout
     private lateinit var epLabel: TextView
@@ -289,6 +295,8 @@ class DetailActivity : Activity() {
             minWidth = 0
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                 setMargins(d(4), 0, d(2), 0) }
+            contentDescription = "剧名,长按看所有能播的源手动换源"
+            setOnLongClickListener { showManualSourcePicker(); true }
         }
         detailTopBar.addView(detailTopTitle)
         fun topIcon(kind: Int, desc: String, click: () -> Unit): ImageView =
@@ -334,6 +342,12 @@ class DetailActivity : Activity() {
         val pad = d(18)
         titleView = Ui.label(this, vodName, 26f, true).apply {
             setPadding(pad, d(16), pad, d(4))
+            // 爸爸定版:长按剧名显示所有能播这部剧的源,手动点选换源
+            contentDescription = "剧名,长按看所有能播的源手动换源"
+            setOnLongClickListener { showManualSourcePicker(); true }
+        }
+        val manualHint = Ui.label(this, "长按剧名:看所有能播的源,手动换源", 12f).apply {
+            setPadding(pad, 0, pad, d(2)); alpha = 0.7f
         }
         metaView = Ui.label(this, if (siteName.isNotEmpty()) "站源：$siteName" else "", 16f)
             .apply { setPadding(pad, 0, pad, d(6)) }
@@ -402,7 +416,7 @@ class DetailActivity : Activity() {
         val lower = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        lower.addView(titleView); lower.addView(metaView)
+        lower.addView(titleView); lower.addView(manualHint); lower.addView(metaView)
         lower.addView(sibRow)
         lower.addView(status)
         lower.addView(lineLabel); lower.addView(lineScroll)
@@ -419,6 +433,9 @@ class DetailActivity : Activity() {
         setContentView(root)
 
         loadDetail()
+        // 主页长按海报/剧名进来:直接弹手动选源列表
+        if (intent.getBooleanExtra("manualPicker", false))
+            titleView.post { showManualSourcePicker() }
     }
 
     /**
@@ -507,9 +524,15 @@ class DetailActivity : Activity() {
             val vod = result?.optJSONArray("list")?.optJSONObject(0)
             if (vod == null) {
                 loadingView?.visibility = View.GONE
-                status.text = "详情加载失败: " + SpiderManager.resultError(result, err, "详情返回为空")
                 refreshSiblingBtns()
-                tryAutoSwitchSource()
+                if (hasManualTarget) {
+                    // 手动选的源详情失败:不自动乱切,爸爸长按剧名再选
+                    hasManualTarget = false
+                    status.text = "这个源详情加载失败,长按剧名再选别的源"
+                } else {
+                    status.text = "详情加载失败: " + SpiderManager.resultError(result, err, "详情返回为空")
+                    tryAutoSwitchSource()
+                }
                 return@call
             }
             titleView.text = vod.optString("vod_name", titleView.text.toString())
@@ -717,9 +740,153 @@ class DetailActivity : Activity() {
         launch()
     }
 
-    /** 切到另一个源的同名片:换 key/vodId 重拉详情自动播,提示切到哪个源。 */
-    private fun switchToSource(entry: SpiderManager.SiteEntry, vod: JSONObject) {
-        triedSiteKeys.add(entry.key)
+    /**
+     * 长按剧名手动选源(爸爸定版):去全部源搜这部剧,能播的源边找边列,
+     * 当前源置顶标明,同名完全对上的排前面、疑似同名标「疑似」排后面;
+     * 点哪个切哪个,接同一集同一位置。不等全部搜完,关弹窗即停。
+     */
+    private fun showManualSourcePicker() {
+        val title = titleView.text.toString().trim()
+        if (title.isEmpty()) return
+        val catalog = SpiderManager.siteCatalog
+            .filter { it.key.isNotEmpty() && it.key != key }
+        if (catalog.isEmpty()) {
+            Toast.makeText(this, "接口还没加载完,稍等再长按剧名",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 记住现在播到哪集哪秒,切过去接着播;解析中播放器还是旧集,不取位置防串
+        val epName = episodes.getOrNull(curLine)?.getOrNull(curEp)?.first ?: ""
+        val epIndex = curEp
+        val pos = if (!resolvingEp && playingLine == curLine && playingEp == curEp)
+            (player?.currentPosition ?: 0L) else 0L
+        val seq = ++manualSeq
+        autoSwitchSeq++; autoSwitching = false // 手动选时停掉自动切源搜索
+        // rows: (源, 片, 是否疑似);null 源 = 当前源占位行
+        val rows = mutableListOf<Triple<SpiderManager.SiteEntry?, JSONObject?, Boolean>>()
+        rows.add(Triple(null, null, false))
+        val labels = mutableListOf(
+            "▶ 当前源:${curSiteName.ifEmpty { key }} · $title")
+        val progress = TextView(this).apply {
+            text = "正在去其他源找《$title》…已搜 0/${catalog.size} 站"
+            textSize = 14f
+            setPadding(Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 12),
+                Ui.dp(this@DetailActivity, 20), Ui.dp(this@DetailActivity, 4))
+        }
+        val listView = ListView(this)
+        val adapter = ArrayAdapter(this,
+            android.R.layout.simple_list_item_1, labels)
+        listView.adapter = adapter
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(progress)
+            addView(listView, LinearLayout.LayoutParams(-1,
+                (resources.displayMetrics.heightPixels * 0.55).toInt()))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("手动换源 · 《$title》")
+            .setView(box)
+            .setNegativeButton("不换了", null)
+            .create()
+        dialog.setOnDismissListener { if (seq == manualSeq) manualSeq++ }
+        listView.setOnItemClickListener { _, _, which, _ ->
+            val (entry, vod, _) = rows.getOrNull(which) ?: return@setOnItemClickListener
+            if (entry == null || vod == null) {
+                Toast.makeText(this, "这就是现在播的源", Toast.LENGTH_SHORT).show()
+                return@setOnItemClickListener
+            }
+            dialog.dismiss()
+            switchToSource(entry, vod, manual = true,
+                epName = epName, epIndex = epIndex, pos = pos)
+        }
+        dialog.show()
+        val norm = normTitle(title)
+        var done = 0; var inFlight = 0; var next = 0
+        fun refreshProgress() {
+            val found = rows.size - 1
+            progress.text = if (done >= catalog.size)
+                if (found > 0) "找完了:共 $found 个源能播,点一个切换(接同一集)"
+                else "找完了:其他源没找到《$title》"
+            else "正在找…已搜 $done/${catalog.size} 站,找到 $found 个源,点一个就能切"
+        }
+        fun launch() {
+            while (inFlight < 12 && next < catalog.size && seq == manualSeq) {
+                val entry = catalog[next++]
+                inFlight++
+                var finished = false
+                fun finish(list: JSONArray?) {
+                    if (finished) return
+                    finished = true; inFlight--; done++
+                    if (seq != manualSeq) return
+                    if (list != null) {
+                        var exact: JSONObject? = null
+                        var fuzzy: JSONObject? = null
+                        for (j in 0 until list.length()) {
+                            val vod = list.optJSONObject(j) ?: continue
+                            val n = normTitle(vod.optString("vod_name"))
+                            if (n.isEmpty()) continue
+                            if (n == norm) { exact = vod; break }
+                            if (fuzzy == null &&
+                                (n.contains(norm) || norm.contains(n))) fuzzy = vod
+                        }
+                        val vod = exact ?: fuzzy
+                        if (vod != null) {
+                            val isFuzzy = exact == null
+                            val extra = listOf(vod.optString("vod_remarks"),
+                                vod.optString("vod_year"))
+                                .filter { it.isNotEmpty() }.distinct()
+                                .joinToString(" · ")
+                            val label = (if (isFuzzy) "疑似:" else "") +
+                                "${entry.name} · ${vod.optString("vod_name")}" +
+                                if (extra.isNotEmpty()) "($extra)" else ""
+                            // 同名排疑似前面:插到第一个疑似行之前
+                            var at = rows.size
+                            if (!isFuzzy) {
+                                val firstFuzzy = rows.indexOfFirst { it.third }
+                                if (firstFuzzy >= 0) at = firstFuzzy
+                            }
+                            rows.add(at, Triple(entry, vod, isFuzzy))
+                            labels.add(at, label)
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                    refreshProgress()
+                    if (done < catalog.size) launch()
+                }
+                detailHandler.postDelayed({ finish(null) }, 10000)
+                SpiderManager.loadSpider(this, entry.key, entry.apiUrl, entry.ext) { err ->
+                    if (finished) return@loadSpider
+                    if (err != null) { finish(null); return@loadSpider }
+                    SpiderManager.call(entry.key, "searchContent",
+                        JSONArray().put(title).put(true)) { result, _ ->
+                        finish(result?.optJSONArray("list"))
+                    }
+                }
+            }
+        }
+        refreshProgress()
+        launch()
+    }
+
+    /** 集名里抠集号:第4集/第4-4集/4 -> 4,手动换源对同一集用。 */
+    private fun epNumber(name: String): Int? =
+        Regex("第\\s*(\\d+)").find(name)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("^(\\d+)\\s*$").find(name.trim())?.groupValues?.get(1)?.toIntOrNull()
+
+    /** 切到另一个源的同名片:换 key/vodId 重拉详情自动播,提示切到哪个源。
+     *  manual=true 是长按剧名手动选的:接同一集同一位置,失败不自动乱切。 */
+    private fun switchToSource(entry: SpiderManager.SiteEntry, vod: JSONObject,
+                               manual: Boolean = false, epName: String = "",
+                               epIndex: Int = -1, pos: Long = 0L) {
+        saveProgress() // 先存旧源这集位置,再换
+        if (manual) {
+            // 手动选的不受自动切源最多3个限制;旧源记下,免得自动兜底又切回去
+            val oldKey = key
+            triedSiteKeys.clear()
+            triedSiteKeys.add(oldKey); triedSiteKeys.add(entry.key)
+            manualEpName = epName; manualEpIndex = epIndex; manualPos = pos
+            hasManualTarget = true
+        } else triedSiteKeys.add(entry.key)
         key = entry.key
         vodId = vod.optString("vod_id")
         curSiteName = entry.name
@@ -730,14 +897,21 @@ class DetailActivity : Activity() {
         flags = emptyList(); episodes = emptyList()
         lineRow.removeAllViews(); epRow.removeAllViews()
         metaView.text = "站源：${entry.name}"
-        status.text = "已自动切到 ${entry.name} 播放…"
+        status.text = if (manual) "已手动切到 ${entry.name},接同一集播放…"
+            else "已自动切到 ${entry.name} 播放…"
         Toast.makeText(this, "已切到 ${entry.name}", Toast.LENGTH_SHORT).show()
         loadingView?.visibility = View.VISIBLE
         SpiderManager.loadSpider(this, key, curApiUrl, curExt) { err ->
             if (isFinishing || isDestroyed) return@loadSpider
             if (err != null) {
-                status.text = "${entry.name} 加载失败,继续找其他源…"
-                tryAutoSwitchSource()
+                if (manual) {
+                    hasManualTarget = false
+                    loadingView?.visibility = View.GONE
+                    status.text = "${entry.name} 加载失败,长按剧名再选别的源"
+                } else {
+                    status.text = "${entry.name} 加载失败,继续找其他源…"
+                    tryAutoSwitchSource()
+                }
             } else loadDetail()
         }
     }
@@ -798,8 +972,42 @@ class DetailActivity : Activity() {
                     }
                 }
             }
-            curLine = startLine; curEp = startEp
-            showLine(startLine); playEp(startLine, startEp)
+            if (hasManualTarget) {
+                // 长按剧名手动换源:优先接同一集(集名对上 > 集号对上 > 同集序),
+                // 位置带过去;对不上才用上面重进续集的算法,不乱跳集
+                hasManualTarget = false
+                var found: Pair<Int, Int>? = null
+                if (manualEpName.isNotEmpty()) {
+                    for (li in episodes.indices) {
+                        val j = episodes[li].indexOfFirst { it.first == manualEpName }
+                        if (j >= 0) { found = li to j; break }
+                    }
+                    if (found == null) {
+                        val num = epNumber(manualEpName)
+                        if (num != null) for (li in episodes.indices) {
+                            val j = episodes[li].indexOfFirst {
+                                epNumber(it.first) == num }
+                            if (j >= 0) { found = li to j; break }
+                        }
+                    }
+                }
+                if (found == null && manualEpIndex >= 0) {
+                    val li = episodes.indices.firstOrNull {
+                        episodes[it].isNotEmpty() } ?: 0
+                    if (episodes.getOrNull(li)?.isNotEmpty() == true)
+                        found = li to manualEpIndex.coerceIn(
+                            0, episodes[li].size - 1)
+                }
+                if (found != null) { startLine = found.first; startEp = found.second }
+                curLine = startLine; curEp = startEp
+                showLine(startLine)
+                playEp(startLine, startEp,
+                    startPos = if (manualPos > 0) manualPos else null)
+                manualPos = 0L; manualEpName = ""; manualEpIndex = -1
+            } else {
+                curLine = startLine; curEp = startEp
+                showLine(startLine); playEp(startLine, startEp)
+            }
         }
         else showLine(curLine.coerceIn(0, maxOf(0, episodes.size - 1)))
     }
